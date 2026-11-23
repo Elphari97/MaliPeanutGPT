@@ -1231,7 +1231,9 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
     if (!p) { VRED_ONCE("scaled depth copy (format %d): no pipeline (push descriptors: %d): not done", d->f.vk, V.push_desc); return 0; }
     uint32_t sw, sh; level_size(s, ss.mipLevel, &sw, &sh);
     float pc[6] = {(float)(x1 - x0) / sw, 0, 0, (float)(y1 - y0) / sh, (float)x0 / sw, (float)y0 / sh};   // uv = m * p + t, p = 0..1 over the viewport
-    VkViewport v = {(float)dr.offset.x, (float)dr.offset.y, (float)dr.extent.width, (float)dr.extent.height, 0, 1};
+    float vy = (float)dr.offset.y, vh = (float)dr.extent.height;
+    if (vka_origin_ll()) { vy += vh; vh = -vh; }
+    VkViewport v = {(float)dr.offset.x, vy, (float)dr.extent.width, vh, 0, 1};
     vka_barrier(g_cb);
     for (uint32_t i = 0; i < ds.layerCount; i++) {
         VkImageView sv = vka_view(s, s->f.view ? s->f.view : s->f.vk, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, ss.mipLevel, 1, ss.baseArrayLayer + i, 1, NULL);
@@ -1252,6 +1254,43 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
     vka_dyn_invalidate();   // its pipeline replaced the draws' state
     static _Atomic int n; if (!atomic_exchange(&n, 1)) VLOG("scaled depth copy drawn (format %d has no BLIT_DST): serial %llu level %u → serial %llu level %u, %ux%u", d->f.vk,
                                                             (unsigned long long)s->serial, ss.mipLevel, (unsigned long long)d->serial, ds.mipLevel, dr.extent.width, dr.extent.height);
+    return 1;
+}
+static int t2t_depth_plane_copy(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, const p_copy_t2t *c, int nz, int s3, int d3) {
+    VkDeviceSize span_sz = (VkDeviceSize)c->sr.width * (VkDeviceSize)c->sr.height * 4 * (VkDeviceSize)nz;
+    vka_span sp;
+    if (!vka_scratch(span_sz, 16, &sp)) return 0;
+    VkImageSubresourceLayers ss_d = ss, ds_d = ds;
+    ss_d.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    ds_d.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+    VkBufferImageCopy src_bic = {
+        .bufferOffset = sp.off,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = ss_d,
+        .imageOffset = {c->sr.xoffset, c->sr.yoffset, s3 ? c->sr.zoffset : 0},
+        .imageExtent = {(uint32_t)c->sr.width, (uint32_t)c->sr.height, s3 ? (uint32_t)nz : 1}
+    };
+    VkBufferImageCopy dst_bic = {
+        .bufferOffset = sp.off,
+        .bufferRowLength = 0,
+        .bufferImageHeight = 0,
+        .imageSubresource = ds_d,
+        .imageOffset = {c->dr.xoffset, c->dr.yoffset, d3 ? c->dr.zoffset : 0},
+        .imageExtent = {(uint32_t)c->dr.width, (uint32_t)c->dr.height, d3 ? (uint32_t)nz : 1}
+    };
+    vk.vkCmdCopyImageToBuffer(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, sp.buf, 1, &src_bic);
+    vka_barrier(g_cb);
+    vk.vkCmdCopyBufferToImage(g_cb, sp.buf, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &dst_bic);
+    vka_barrier(g_cb);
+    vka_img_written(d);
+    g_stat_ops++;
+    static _Atomic int noted;
+    if (!atomic_exchange(&noted, 1)) {
+        VLOG("depth plane copy via staging buffer: serial %llu -> serial %llu, %ux%ux%u",
+             (unsigned long long)s->serial, (unsigned long long)d->serial,
+             (uint32_t)c->sr.width, (uint32_t)c->sr.height, (uint32_t)nz);
+    }
     return 1;
 }
 static struct { VkFormat f; VkPipeline p; } g_ccp[8]; static int g_nccp;
@@ -1396,12 +1435,18 @@ static void copy_t2t(const p_copy_t2t *c) {
         VkFormat bdf = d->f.vk;
         if (sa == VK_IMAGE_ASPECT_COLOR_BIT && !s3 && !d3 && nz == 1 && (fd || (tsf.srgb != tdf.srgb && tdf.srgb))) bdf = tdf.srgb ? tdf.view : tdf.vk;
         VkFormatProperties dp; vk.vkGetPhysicalDeviceFormatProperties(V.pd, bdf, &dp);   // PEANUTS: bdf (upstream: d->f.vk)
-        int path = t2t_path(0, tsf.kind, tdf.kind, tsf.bw > 1 || tdf.bw > 1, s->samples > 1 || d->samples > 1, (dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0);   // PEANUTS: tsf / tdf (above), the textures' formats where upstream asks the images'
+        int exact_depth = (c->sr.width == c->dr.width && c->sr.height == c->dr.height && !(c->flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT)) && s->samples == d->samples && tsf.kind >= 3 && tdf.kind >= 3 && tsf.kind != tdf.kind);
+        int path = t2t_path(exact_depth, tsf.kind, tdf.kind, tsf.bw > 1 || tdf.bw > 1, s->samples > 1 || d->samples > 1, (dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) != 0);   // PEANUTS: tsf / tdf (above), the textures' formats where upstream asks the images'
         if (path == T2T_NONE) {
             VRED_ONCE("texture copy %#x → %#x needs a draw (integer, compressed, multisampled, stencil, or into a format that is no blit destination, VkFormat %d)", c->src->d.format, c->dst->d.format, bdf); return; }   // PEANUTS: bdf
         int x0 = c->sr.xoffset, x1 = x0 + c->sr.width, y0 = c->sr.yoffset, y1 = y0 + c->sr.height, t;
         if (c->flags & NVN_COPY_FLAGS_MIRROR_X_BIT) { t = x0; x0 = x1; x1 = t; }
         if (c->flags & NVN_COPY_FLAGS_MIRROR_Y_BIT) { t = y0; y0 = y1; y1 = t; }
+        if (path == T2T_DEPTH_PLANE) {
+            if (t2t_depth_plane_copy(s, d, ss, ds, c, nz, s3, d3)) return;
+            path = (tsf.kind >= 3 && tdf.kind == 3) ? T2T_DEPTH_DRAW : T2T_NONE;
+            if (path == T2T_NONE) return;
+        }
         if (path == T2T_DEPTH_DRAW) {
             if (!t2t_depth_draw(s, d, ss, ds, x0, y0, x1, y1, (VkRect2D){{c->dr.xoffset, c->dr.yoffset}, {(uint32_t)c->dr.width, (uint32_t)c->dr.height}})) return;
             vka_img_written(d); g_stat_ops++; vka_barrier(g_cb); return;

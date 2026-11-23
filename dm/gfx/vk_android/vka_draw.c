@@ -1278,7 +1278,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (run > V.sb_range) run = V.sb_range;
     uint64_t sync_sz = size ? size : run;
     if (sync_sz > 2 * 1024 * 1024) sync_sz = 2 * 1024 * 1024;   // Mali staging: clamp unbounded SSBO shadow sync to 2 MiB
-    vka_mali_sync_to_gpu(addr, sync_sz);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
+    vka_mali_sync_ro(addr, sync_sz);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
@@ -3164,7 +3164,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
             uint64_t idx_sync = ind ? (ibytes ? ibytes : 65536) : ibytes;
             if (idx_sync > 2 * 1024 * 1024) idx_sync = 2 * 1024 * 1024;
-            vka_mali_sync_to_gpu(di->ibuf, idx_sync);   // Mali staging: sync index buffer region before bind
+            if (run && ibytes) vka_mali_sync_ro(di->ibuf, idx_sync);   // Mali staging: sync index buffer region before bind
         }
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;

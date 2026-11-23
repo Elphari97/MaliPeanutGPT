@@ -1049,11 +1049,15 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     unsigned lv = c->has_view && c->view.set_levels ? c->view.base_level : 0, l0 = c->has_view && c->view.set_layers ? c->view.min_layer : 0;
     vka_tex_soft_copy(im, to_tex ? (int)lv : -1, g_cb);   // (a soft texture copied from, or into at level 0: made whole first)
     if (!vka_img_lv(im, &lv) || c->r.width <= 0 || c->r.height <= 0) return;
-    size_t row = S.copy_stride ? (size_t)S.copy_stride : (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb, rows = (size_t)(c->r.height + f->bh - 1) / f->bh;
+    int native_bw = f->bw, native_bh = f->bh, native_bpb = f->bpb;
+    if (im->mali_bc_dec) {
+        native_bpb = nvn_fmt_bpb(im->d.format, &native_bw, &native_bh);
+    }
+    size_t row = S.copy_stride ? (size_t)S.copy_stride : (size_t)((c->r.width + native_bw - 1) / native_bw) * native_bpb, rows = (size_t)(c->r.height + native_bh - 1) / native_bh;
     size_t img = S.copy_img_stride ? (size_t)S.copy_img_stride : row * rows;
     int is3d = im->depth > 1 || c->tex->d.target == NVN_TEXTURE_TARGET_3D, nz = c->r.depth > 0 ? c->r.depth : 1;
-    if (row % f->bpb) { VRED_ONCE("buffer copy row stride %zu is not a whole number of %u-byte blocks", row, f->bpb); return; }
-    uint64_t span = img * (size_t)(nz - 1) + row * (rows - 1) + (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
+    if (row % native_bpb) { VRED_ONCE("buffer copy row stride %zu is not a whole number of %u-byte blocks", row, native_bpb); return; }
+    uint64_t span = img * (size_t)(nz - 1) + row * (rows - 1) + (size_t)((c->r.width + native_bw - 1) / native_bw) * native_bpb;
     if (im->mali_bc_dec) {
         if (!to_tex) {
             VRED_ONCE("CopyTextureToBuffer from Mali software-decoded BCn texture not supported; skipped");
@@ -1082,8 +1086,8 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             return;
         }
 
-        uint32_t grid_w = (c->r.width + f->bw - 1) / f->bw;
-        size_t packed_pitch = (size_t)grid_w * f->bpb;
+        uint32_t grid_w = (c->r.width + native_bw - 1) / native_bw;
+        size_t packed_pitch = (size_t)grid_w * native_bpb;
         size_t packed_slice = packed_pitch * rows;
         uint8_t *packed_buf = (row == packed_pitch) ? NULL : malloc(packed_slice);
 

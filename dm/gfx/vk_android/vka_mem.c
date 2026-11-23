@@ -1089,6 +1089,21 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
     if (size > 16 * 1024 * 1024) size = 16 * 1024 * 1024;   // Clamp unbounded syncs
 
+    pthread_rwlock_rdlock(&g_rw);
+    int i = sg_find((uintptr_t)addr);
+    if (i >= 0 && (uintptr_t)addr < g_sg[i].hi && g_sg[i].mali_mapped) {
+        uint64_t avail = g_sg[i].hi - (uintptr_t)addr;
+        if (size > avail) size = avail;
+        memcpy((uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)addr - g_sg[i].lo),
+               (const void *)(uintptr_t)addr, (size_t)size);
+    }
+    pthread_rwlock_unlock(&g_rw);
+}
+
+void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size) return;
+    if (size > 16 * 1024 * 1024) size = 16 * 1024 * 1024;   // Clamp unbounded syncs
+
     uint32_t ep = atomic_load_explicit(&g_mali_sync_epoch, memory_order_relaxed);
     uint32_t h = (uint32_t)(((addr >> 6) ^ (addr >> 14)) & (MALI_SYNC_CACHE_SIZE - 1));
 

@@ -132,7 +132,7 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
         if (V.mali_staging && vka_bc_is_bcn(nf)) {
             if (nf == 0x4F || nf == 0x50) {
-                *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
+                *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, 8, (uint8_t)bw, (uint8_t)bh};
                 static _Atomic int logged_bc6;
                 if (!atomic_exchange(&logged_bc6, 1))
                     VLOG("Mali: BC6H format %#x mapped to RGBA16_SFLOAT with CPU software decompression fallback", nf);
@@ -1324,8 +1324,12 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
     int is3d = d->target == NVN_TEXTURE_TARGET_3D;
     for (uint32_t i = 0; i < im->levels && cb; i++) {
         uint32_t lv = i + im->base, w = im->w >> i ? im->w >> i : 1, h = im->h >> i ? im->h >> i : 1;
-        uint32_t bx = (w + f->bw - 1) / f->bw, by = (h + f->bh - 1) / f->bh;
-        size_t pitch = (size_t)bx * f->bpb;
+        int native_bw = f->bw, native_bh = f->bh, native_bpb = f->bpb;
+        if (im->mali_bc_dec) {
+            native_bpb = nvn_fmt_bpb(d->format, &native_bw, &native_bh);
+        }
+        uint32_t bx = (w + native_bw - 1) / native_bw, by = (h + native_bh - 1) / native_bh;
+        size_t pitch = (size_t)bx * native_bpb;
         // Bands: block rows and storage bytes of each (a 3D level: one band of all of it)
         uint32_t band_rows = by; uint64_t band_bytes = 0;
         if (is3d || nvn_deswizzle_block_rows(d, lv) != (int)by || nvn_deswizzle_bands(d, lv, &band_rows, &band_bytes)) band_rows = by, band_bytes = 0;
@@ -1364,7 +1368,7 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                 if (!st) continue;
                 any = 1;
                 size_t sz = (size_t)(y1 - y0) * pitch * (is3d ? (im->depth >> i ? im->depth >> i : 1) : 1);
-                uint32_t py0 = y0 * f->bh, py1 = y1 * f->bh > h ? h : y1 * f->bh;
+                uint32_t py0 = y0 * native_bh, py1 = y1 * native_bh > h ? h : y1 * native_bh;
                 uint32_t dz = is3d ? (im->depth >> i ? im->depth >> i : 1) : 1;
                 if (im->mali_bc_dec) {
                     uint32_t run_h = py1 - py0;

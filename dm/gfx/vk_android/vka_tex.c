@@ -132,14 +132,14 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
         if (V.mali_staging && vka_bc_is_bcn(nf)) {
             if (nf == 0x4F || nf == 0x50) {
-                *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, 8, (uint8_t)bw, (uint8_t)bh};
+                *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, 8, 1, 1};
                 static _Atomic int logged_bc6;
                 if (!atomic_exchange(&logged_bc6, 1))
                     VLOG("Mali: BC6H format %#x mapped to RGBA16_SFLOAT with CPU software decompression fallback", nf);
                 return 1;
             }
             int srgb = vka_bc_is_srgb(nf);
-            *o = (vka_fmt){VK_FORMAT_R8G8B8A8_UNORM, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, 0, (uint8_t)srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
+            *o = (vka_fmt){VK_FORMAT_R8G8B8A8_UNORM, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, 0, (uint8_t)srgb, 4, 1, 1};
             static _Atomic int logged_bc;
             if (!atomic_exchange(&logged_bc, 1))
                 VLOG("Mali: BCn format %#x mapped to RGBA8 (view %d) with CPU software decompression fallback", nf, o->view);
@@ -577,6 +577,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     VkImageUsageFlags u = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (ff & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) u |= VK_IMAGE_USAGE_SAMPLED_BIT;
     if ((ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) && !compressed(f)) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if (im->mali_bc_dec && (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if ((ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && (d->flags & NVN_TEXTURE_FLAGS_IMAGE)) u |= VK_IMAGE_USAGE_STORAGE_BIT;
     // Views in another format: only an 8-bit / BC / ASTC UNORM image as its sRGB twin (NVN sRGB formats are stored as UNORM, and UNORM textures have sRGB views; the
@@ -624,7 +625,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     // such a view: without this bit its 2D view was refused outright, "no view of shape 0x1", and it read as unbound)
     if (is3d && (u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) fl |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
     // Zero-shared images (below): a large GPU-content image the caller makes (g_zwant: vka_tex_get, its content ST_ZERO) is made to alias the zeroed memory of its create info
-    int zs = g_zwant && VKA_ENV("DM_VK_ZSHARE", 1) && vkz_candidate(t->L.size, (uint64_t)(VKA_ENVF("DM_VK_ZSHARE_MB", 4.0) * 1048576.0),
+    int zs = g_zwant && !im->mali_bc_dec && VKA_ENV("DM_VK_ZSHARE", 1) && vkz_candidate(t->L.size, (uint64_t)(VKA_ENVF("DM_VK_ZSHARE_MB", 4.0) * 1048576.0),
                                                                     vkz_max(f->kind >= 3, V.driver_id == VK_DRIVER_ID_MESA_TURNIP, (int64_t)VKA_ENVF("DM_VK_ZSHARE_MAX_MB", -1.0)), res, im->samples, is3d, compressed(f),
                                                                     (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_DISPLAY)) != 0);
     if (zs) fl |= VK_IMAGE_CREATE_ALIAS_BIT;
@@ -756,7 +757,8 @@ static int storage_mode(const tex_t *t, const uint8_t *c, const vka_fmt *f, int 
     // memory where nothing is mapped (no host alias on Android), so mem_any and the other checks below must not read it
     int sp = 0; unsigned pf = 0; if (t->pool && !nvn_pool_live(t->pool, &pf, &sp)) return ST_ZERO;   // a finalized pool: its memory may be unmapped (treg_dead)
     if (sp) return sparse_sampled(t, f) ? ST_SPARSE : ST_ZERO;
-    int linear = (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0, comp = compressed(f);
+    int linear = (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0;
+    int comp = compressed(f) || (V.mali_staging && vka_bc_is_bcn(d->format));
     int is_vid = t->mem && dm_codec_is_video_mem(t->mem, t->L.size, NULL);
     // PEANUTS begin: profile tex_dirty_upload on Android. hle_nvn.c ft_add write-protected every texture it registered at nvnTextureInitialize, and nvn_ft_poll found the CPU's
     // writes at each submission; Tears of the Kingdom faulted about 102,000 times on pages the CPU was still filling before any first use. Its pages are protected here instead,
@@ -1325,9 +1327,9 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
     int is3d = d->target == NVN_TEXTURE_TARGET_3D;
     for (uint32_t i = 0; i < im->levels && cb; i++) {
         uint32_t lv = i + im->base, w = im->w >> i ? im->w >> i : 1, h = im->h >> i ? im->h >> i : 1;
-        int native_bw = f->bw, native_bh = f->bh, native_bpb = f->bpb;
-        if (im->mali_bc_dec) {
-            native_bpb = nvn_fmt_bpb(d->format, &native_bw, &native_bh);
+        int native_bw = 4, native_bh = 4, native_bpb = nvn_fmt_bpb(d->format, &native_bw, &native_bh);
+        if (!im->mali_bc_dec) {
+            native_bw = f->bw; native_bh = f->bh; native_bpb = f->bpb;
         }
         uint32_t bx = (w + native_bw - 1) / native_bw, by = (h + native_bh - 1) / native_bh;
         size_t pitch = (size_t)bx * native_bpb;
@@ -1849,6 +1851,8 @@ static int first_mode(const tex_t *t, const vka_fmt *f, int cpu) {
     int samples = t->d.samples > 1 ? t->d.samples : 1, vpool = t->pool && pool_sparse(t->pool);
     uint64_t seen; uint8_t *c = samples == 1 && t->mem && !vpool ? gw_content(t->mem, t->L.size, &seen) : NULL;   // the content the mode's "holds data" checks look at
     int mode = samples == 1 ? storage_mode(t, c ? c : t->mem, f, cpu, g_first_sampled, g_first_copy_src) : ST_ZERO;   // PEANUTS: g_first_copy_src
+    if (V.mali_staging && vka_bc_is_bcn(t->d.format) && mode == ST_ZERO && t->mem && mem_any_mapped(c ? c : t->mem, t))
+        mode = ST_TRACK;
     free(c);
     return mode;
 }
@@ -2230,7 +2234,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             im->vmin = vmin;
             live_add(im);
             if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_created_locked(im);   // PEANUTS: texture readback: nothing of it is copied out before this batch is on the queue (vka_readback.inc)
-            if (compressed(&im->f) && im->mem) { // PEANUTS (PR #167)
+            if ((compressed(&im->f) || im->mali_bc_dec) && im->mem) { // PEANUTS (PR #167)
                 int lk_bc; for (vka_img *o = live_first(im->mem, &lk_bc); o; o = live_next(o, im->mem, &lk_bc))
                     if (o->gpu_owned && bc_alias_match(o, im)) bc_sync_queue_locked(o);
             }

@@ -1062,7 +1062,17 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         vka_mali_sync_to_gpu(c->src, span);
         uint8_t *bc_src = malloc(span);
         if (!bc_src) return;
-        if (!vka_cpu_read(c->src, bc_src, span)) memcpy(bc_src, (const void *)(uintptr_t)c->src, span);
+        /* Mali staging: clamp guest memcpy to the placed segment's boundary to avoid reading past the pool's guard page.
+         * vka_addr_run returns how many bytes from c->src are inside the placed segment (at most span).
+         * If the full span is placed, cpu_read succeeds and we are done.  When only part of it is placed
+         * (address near the end of the pool), copy the available bytes and zero-fill the rest so the BCn
+         * decoder always receives a fully-initialised buffer of exactly `span` bytes. */
+        if (!vka_cpu_read(c->src, bc_src, span)) {
+            VkBuffer _b; VkDeviceSize _o;
+            uint64_t safe = vka_addr_run(c->src, span, &_b, &_o);
+            if (safe > 0) memcpy(bc_src, (const void *)(uintptr_t)c->src, (size_t)safe);
+            if (safe < span) memset(bc_src + safe, 0, span - (size_t)safe);
+        }
 
         size_t rgba_span = (size_t)c->r.width * c->r.height * 4 * (size_t)nz;
         vka_span s_rgba;

@@ -13,6 +13,7 @@
 #include "vka_qsched.h"
 #include "vka_skipwarn.h"
 #include "vka_warmnote.h"   // PEANUTS
+#include "vka_bc_dec.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1053,6 +1054,58 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     int is3d = im->depth > 1 || c->tex->d.target == NVN_TEXTURE_TARGET_3D, nz = c->r.depth > 0 ? c->r.depth : 1;
     if (row % f->bpb) { VRED_ONCE("buffer copy row stride %zu is not a whole number of %u-byte blocks", row, f->bpb); return; }
     uint64_t span = img * (size_t)(nz - 1) + row * (rows - 1) + (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
+    if (im->mali_bc_dec) {
+        if (!to_tex) {
+            VRED_ONCE("CopyTextureToBuffer from Mali software-decoded BCn texture not supported; skipped");
+            return;
+        }
+        vka_mali_sync_to_gpu(c->src, span);
+        uint8_t *bc_src = malloc(span);
+        if (!bc_src) return;
+        if (!vka_cpu_read(c->src, bc_src, span)) memcpy(bc_src, (const void *)(uintptr_t)c->src, span);
+
+        size_t rgba_span = (size_t)c->r.width * c->r.height * 4 * (size_t)nz;
+        vka_span s_rgba;
+        if (!vka_scratch(rgba_span, 16, &s_rgba)) {
+            free(bc_src);
+            return;
+        }
+
+        uint32_t grid_w = (c->r.width + f->bw - 1) / f->bw;
+        size_t packed_pitch = (size_t)grid_w * f->bpb;
+        size_t packed_slice = packed_pitch * rows;
+        uint8_t *packed_buf = (row == packed_pitch) ? NULL : malloc(packed_slice);
+
+        for (int z = 0; z < nz; z++) {
+            const uint8_t *slice_src = bc_src + (size_t)z * img;
+            if (packed_buf) {
+                for (size_t y = 0; y < rows; y++) {
+                    memcpy(packed_buf + y * packed_pitch, slice_src + y * row, packed_pitch);
+                }
+                slice_src = packed_buf;
+            }
+            uint8_t *slice_dst = s_rgba.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * 4);
+            vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
+        }
+        free(packed_buf);
+        free(bc_src);
+
+        VkBufferImageCopy rg[64]; int n = 0;
+        for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++) {
+            VkDeviceSize off = s_rgba.off + (size_t)z * ((size_t)c->r.width * c->r.height * 4);
+            rg[n++] = (VkBufferImageCopy){
+                off, 0, 0,
+                {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1},
+                {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0},
+                {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}
+            };
+        }
+        vk.vkCmdCopyBufferToImage(g_cb, s_rgba.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg);
+        vka_img_written(im);
+        g_stat_ops++;
+        vka_barrier(g_cb);
+        return;
+    }
     VkBuffer b; VkDeviceSize o;
     if (!vka_addr(c->src, span, &b, &o, NULL)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }
     vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4

@@ -133,9 +133,10 @@ Toàn bộ cơ chế sẽ được bọc nghiêm ngặt sau cờ môi trường 
    - Kết quả: Khi các hàm vẽ gọi `vka_addr(addr, ...)`, hệ thống sẽ trả về thành công `s.buf` và offset chính xác mà không bị báo lỗi `UNPLACED`.
 
 ### Giai đoạn 4: Đồng bộ dữ liệu CPU ↔ GPU (Staging Synchronization)
-1. **CPU -> GPU (Vertex, Index, Uniform, Indirect Buffers):**
+1. **CPU -> GPU (Vertex, Index, Uniform, Indirect Buffers & Texture Upload):**
    - Trước khi thực thi mỗi batch lệnh vẽ trong `vka_draw.c` / `vka_exec.c`:
    - Duyệt các buffer range đang hoạt động (`vbuf`, `ibuf`, `ubo`) và đồng bộ dữ liệu từ địa chỉ guest RAM sang vùng nhớ `s.mapped` tương ứng.
+   - **Texture Upload:** Đồng bộ shadow buffer trước các lệnh upload texture (`vkCmdCopyBufferToImage`) nếu `vka_tex.c` đọc từ nguồn `vka_addr`.
 2. **GPU -> CPU (Compute Storage Buffers / Transform Feedback):**
    - Đối với các bộ nhớ GPU ghi nhận đầu ra, thiết lập rào cản (`VkBufferMemoryBarrier`) và sao chép ngược từ shadow buffer về guest RAM sau khi lệnh hoàn tất để CPU có thể đọc được kết quả chính xác.
 

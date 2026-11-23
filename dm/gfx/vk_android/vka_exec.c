@@ -1063,7 +1063,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             VRED_ONCE("CopyTextureToBuffer from Mali software-decoded BCn texture not supported; skipped");
             return;
         }
-        vka_mali_sync_to_gpu(c->src, span);
+        if (!vka_tex_gw_since(c->src, span, 0)) vka_mali_sync_to_gpu(c->src, span);
         uint8_t *bc_src = malloc(span);
         if (!bc_src) return;
         /* Mali staging: clamp guest memcpy to the placed segment's boundary to avoid reading past the pool's guard page.

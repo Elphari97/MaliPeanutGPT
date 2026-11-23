@@ -132,14 +132,14 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
         if (V.mali_staging && vka_bc_is_bcn(nf)) {
             if (nf == 0x4F || nf == 0x50) {
-                *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, 8, (uint8_t)bw, (uint8_t)bh};
+                *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, 8, 1, 1};
                 static _Atomic int logged_bc6;
                 if (!atomic_exchange(&logged_bc6, 1))
                     VLOG("Mali: BC6H format %#x mapped to RGBA16_SFLOAT with CPU software decompression fallback", nf);
                 return 1;
             }
             int srgb = vka_bc_is_srgb(nf);
-            *o = (vka_fmt){VK_FORMAT_R8G8B8A8_UNORM, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, 0, (uint8_t)srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
+            *o = (vka_fmt){VK_FORMAT_R8G8B8A8_UNORM, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, 0, (uint8_t)srgb, 4, 1, 1};
             static _Atomic int logged_bc;
             if (!atomic_exchange(&logged_bc, 1))
                 VLOG("Mali: BCn format %#x mapped to RGBA8 (view %d) with CPU software decompression fallback", nf, o->view);
@@ -858,6 +858,7 @@ int vka_tex_gw_tbuf_pending(uint64_t addr, uint64_t n) {
 // GPU will read (vka_draw.c tbuf_view's copy kept for the submission)
 uint64_t vka_tex_gw_seq(void) { pthread_mutex_lock(&g_tmu); uint64_t s = g_gwseq - 1; pthread_mutex_unlock(&g_tmu); return s; }
 int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
+    if (!n || !g_ngw) return 0;
     int r = 0;
     pthread_mutex_lock(&g_tmu);
     for (int i = g_ngw - 1; i >= 0 && !r; i--) r = g_gw[i].seq > seq && g_gw[i].lo < addr + n && addr < g_gw[i].hi;
@@ -2439,7 +2440,8 @@ static int img_own(vka_img *im, VkCommandBuffer cb);
 static void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (callers hold g_tmu)
     // Mali staging: sync the texture's guest RAM region into the shadow buffer before reading t->mem via CPU.
     // This is a no-op when V.mali_staging == 0 or when t->mem is not in a Mali shadow segment.
-    vka_mali_sync_to_gpu((uintptr_t)t->mem, t->L.size);
+    if (!vka_tex_gw_since((uintptr_t)t->mem, t->L.size, 0))
+        vka_mali_sync_to_gpu((uintptr_t)t->mem, t->L.size);
     // PEANUTS: the storage's texels are the texture's size: a scaled image is made 1x first (vka_resscale.inc); when that cannot be done now, the upload is left out
     if (im->rsc && rs_set_locked(im, cb, 0, RS_WHY_UPLOAD, 0) <= 0) { vka_rs_st.skip++; VRED_ONCE("res scale: an upload into scaled texture serial %llu was left out (it could not be made 1x then)", (unsigned long long)im->serial); return; }
     if (im->m.z) img_own(im, cb);   // a CPU write into a zero-shared image's storage (vka_tex_prepare): memory of its own before the upload
@@ -2597,6 +2599,7 @@ static void wb_cancel_locked(vka_img *im) {
 }
 
 static int tiled_wb_kind(const vka_img *im) {
+    if (im->mali_bc_dec) return 0;
     unsigned pf;
     int sparse;
     unsigned flags = im->d.flags;

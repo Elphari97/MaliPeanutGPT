@@ -251,6 +251,10 @@ void *vka_mem_mapped(size_t n);   // no placed maps: a mapped allocation as a se
 int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max);   // the placed segments by address (guest range and device address); the count
 uint64_t vka_mem_sink(void);   // raw global memory's sink for accesses in no pool (entry 0 of its table); 0 if none
 uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan memory now (and the peak)
+// Mali shadow buffer sync (DM_VK_MALI_STAGING): copy [addr, addr+size) between guest RAM and the shadow buffer.
+// No-ops when V.mali_staging == 0 or when addr is not in a Mali shadow segment. Caller must NOT hold g_rw.
+void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);    // guest RAM → shadow buffer (before GPU reads it)
+void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);  // shadow buffer → guest RAM (after GPU writes it, e.g. compute SSBO)
 
 // ---------- Textures (vka_tex.c) ----------
 typedef struct {

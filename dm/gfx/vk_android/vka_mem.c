@@ -1065,6 +1065,37 @@ static uint64_t part_gran(void) {
     return (uint64_t)v;
 }
 static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && (V.placed || V.fd_alias || V.mali_staging); }
+
+// Mali shadow buffer sync helpers (DM_VK_MALI_STAGING=1).
+// Copy the guest RAM region [addr, addr+size) into the Mali shadow buffer (to_gpu) or the reverse (from_gpu).
+// No-ops when mali_staging is off or when addr is not in a Mali shadow segment (mali_mapped == NULL).
+// Size is clamped to the segment's remaining bytes. Caller must NOT hold g_rw.
+void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size) return;
+    pthread_rwlock_rdlock(&g_rw);
+    int i = sg_find((uintptr_t)addr);
+    if (i >= 0 && (uintptr_t)addr < g_sg[i].hi && g_sg[i].mali_mapped) {
+        uint64_t avail = g_sg[i].hi - (uintptr_t)addr;
+        if (size > avail) size = avail;
+        memcpy((uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)addr - g_sg[i].lo),
+               (const void *)(uintptr_t)addr, (size_t)size);
+    }
+    pthread_rwlock_unlock(&g_rw);
+}
+void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size) return;
+    pthread_rwlock_rdlock(&g_rw);
+    int i = sg_find((uintptr_t)addr);
+    if (i >= 0 && (uintptr_t)addr < g_sg[i].hi && g_sg[i].mali_mapped) {
+        uint64_t avail = g_sg[i].hi - (uintptr_t)addr;
+        if (size > avail) size = avail;
+        memcpy((void *)(uintptr_t)addr,
+               (const uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)addr - g_sg[i].lo),
+               (size_t)size);
+    }
+    pthread_rwlock_unlock(&g_rw);
+}
+
 // Place [mem, mem+size) (page aligned out): its segments into *l (which may list some already: they take no second reference). Caller holds g_pl. *lg: the placed total
 // crossed a 256 MiB step since the last line (*tot). *mine: the bytes this call placed
 static int place_pool(uintptr_t mem, uint64_t size, seglist *l, int *lg, uint64_t *tot, uint64_t *mine_out) {

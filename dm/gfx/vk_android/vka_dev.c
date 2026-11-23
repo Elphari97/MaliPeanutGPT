@@ -313,6 +313,9 @@ static int init_once(void) {
         char why[160]; V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why);
         VLOG("exported guest memory alias: %s (%s; DM_VK_FD_ALIAS=0: off)", V.fd_alias ? "on" : "unavailable", why);
     }
+    { const char *mali_env = getenv("DM_VK_MALI_STAGING");
+      V.mali_staging = mali_env && (atoi(mali_env) > 0 || !strcmp(mali_env, "true"));
+      if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (DM_VK_MALI_STAGING=1)"); }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
     VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");
@@ -420,7 +423,10 @@ static int init_once(void) {
          V.push_desc ? "yes" : "no", V.max_push, V.vin_dyn ? "yes" : "no", V.null_desc ? "yes" : "no", V.idx8 ? "yes" : "no", V.divisor ? "yes" : "no", V.logic_op ? "yes" : "no",
          V.dual_src ? "yes" : "no", V.geom ? "yes" : "no", V.tess ? "yes" : "no", (unsigned long long)V.ub_align, (unsigned long long)V.ub_range, (unsigned long long)V.sb_align, V.subgroup_size, V.subgroup_min, V.subgroup_max);
     void vka_driver_notes(void); vka_driver_notes();   // what driver_open did before the log was open (the Turnip UBWC hint)
-    if (!V.placed && !V.fd_alias) VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
+    if (!V.placed && !V.fd_alias) {
+        if (V.mali_staging) VLOG("no placed maps or exported guest memory alias: running with shadow/staging buffers (DM_VK_MALI_STAGING=1)");
+        else VRED("no placed maps or exported guest memory alias: guest memory stays anonymous and the GPU sees no memory pool");
+    }
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
     vka_rs_init();   // PEANUTS: DM_RES_SCALE, and the device's depth blits said in the log (vka_tex.c vka_resscale.inc)
     vka_present_init();

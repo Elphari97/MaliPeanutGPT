@@ -45,7 +45,9 @@
 static void fb_placed(uintptr_t lo, uintptr_t hi);           // File-backed pools (below): a placement took [lo, hi) from the file
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalized (back 1: its pieces go back to anonymous memory) or released (0: dropped)
 typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias;
-                 VkDeviceSize boff; } seg_t;   // PEANUTS: boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
+                 VkDeviceSize boff;
+                 void *mali_mapped; } seg_t;   // PEANUTS: boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
+                                               // mali_mapped: non-NULL on a Mali shadow/staging buffer (DM_VK_MALI_STAGING): the persistent vkMapMemory pointer (lo is the guest address, NOT touched/remapped)
 static seg_t *g_sg; static int g_nsg, g_sgcap;   // sorted by lo, disjoint
 // Bumped (under g_rw for writing) whenever a segment comes or goes: the replay's per-thread lookup cache (vka_addr, vka_addr_run) holds while it stands
 static _Atomic uint64_t g_sg_gen = 1;
@@ -499,6 +501,39 @@ static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (mtl_pool_add's attribution: other threads place while it waits)
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
+    // Mali shadow/staging buffer path (DM_VK_MALI_STAGING=1): allocate a host-visible shadow buffer and copy guest RAM into it.
+    // The guest address [lo, hi) is never remapped or mprotect'd: Rule 1 (no HLE/CPU loader interference) is strictly observed.
+    if (V.mali_staging) {
+        if (!(s.buf = seg_buffer(n))) { VRED("pool memory %#lx+%#llx: Mali shadow buffer vkCreateBuffer failed", (unsigned long)lo, (unsigned long long)n); return 0; }
+        VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, s.buf, &mr);
+        // Find a HOST_VISIBLE | HOST_COHERENT memory type that the buffer accepts
+        uint32_t mt = UINT32_MAX;
+        for (uint32_t i = 0; i < V.memp.memoryTypeCount && mt == UINT32_MAX; i++) {
+            if (!(mr.memoryTypeBits >> i & 1)) continue;
+            VkMemoryPropertyFlags f = V.memp.memoryTypes[i].propertyFlags;
+            if ((f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
+                     (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) mt = i;
+        }
+        if (mt == UINT32_MAX) { VRED("pool memory %#lx+%#llx: Mali shadow buffer: no HOST_VISIBLE|HOST_COHERENT memory type (bits %#x)", (unsigned long)lo, (unsigned long long)n, mr.memoryTypeBits); vk.vkDestroyBuffer(V.dev, s.buf, NULL); return 0; }
+        VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = V.bda ? &af : NULL, .allocationSize = mr.size, .memoryTypeIndex = mt};
+        if ((r = vk.vkAllocateMemory(V.dev, &ai, NULL, &s.mem))) { VRED("pool memory %#lx+%#llx: Mali shadow buffer vkAllocateMemory %d", (unsigned long)lo, (unsigned long long)n, r); vk.vkDestroyBuffer(V.dev, s.buf, NULL); return 0; }
+        vk.vkBindBufferMemory(V.dev, s.buf, s.mem, 0);
+        void *p = NULL;
+        if ((r = vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &p)) || !p) { VRED("pool memory %#lx+%#llx: Mali shadow buffer vkMapMemory %d", (unsigned long)lo, (unsigned long long)n, r); vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); return 0; }
+        // Initial fill: copy guest RAM into shadow buffer (lo is readable; guest pages are anonymous host-visible memory, Rule 1: no mprotect/remap)
+        memcpy(p, (const void *)lo, n);
+        s.mali_mapped = p;
+        if (V.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
+        if (!lock_whole()) pthread_rwlock_wrlock(&g_rw);
+        sg_insert(&s);
+        g_placed_bytes += n; if (g_placed_bytes > g_placed_peak) g_placed_peak = g_placed_bytes; t_place_bytes += n;
+        if (!lock_whole()) pthread_rwlock_unlock(&g_rw);
+        static _Atomic int ns_logged;
+        if (atomic_fetch_add(&ns_logged, 1) < 4) VLOG("Mali shadow buffer %#lx+%#llx mapped at %p (DM_VK_MALI_STAGING)", (unsigned long)lo, (unsigned long long)n, p);
+        vka_mem_grew(n);
+        return 1;
+    }
     vka_fd_memory exported = {.fd = -1};
     if (V.fd_alias) {
         fd_alias_gpu_probe();
@@ -624,7 +659,11 @@ static void detach(int i, segvec *v) {   // caller holds g_pl, and g_rw for writ
 _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroyed: views made over segment buffers (vka_tbuf.c) are made again
 static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     atomic_fetch_add(&vka_seg_gen, 1);
-    if (waited) { if (s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem); vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return; }
+    if (waited) {
+        if (s->mali_mapped) vk.vkUnmapMemory(V.dev, s->mem);   // Mali shadow buffer: unmap before destroy
+        else if (s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem);
+        vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return;
+    }
     static _Atomic int nk; if (atomic_fetch_add(&nk, 1) < 8) VRED("giving back pool memory %#lx+%#zx: the GPU is not known to be done with it (fence %llu%s): its Vulkan memory is kept, not freed",
                                                                (unsigned long)s->lo, (size_t)(s->hi - s->lo), (unsigned long long)fence, vka_hung() ? ", GPU hang" : " not reached in the hang time");
 }
@@ -689,6 +728,13 @@ static void unplace(const seg_t *sp) {
     seg_t s = *sp; size_t n = s.hi - s.lo;
     uint64_t fence = vka_fence_last();
     int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
+    // Mali shadow/staging buffer path: no guest address was remapped, so there is nothing to swap back.
+    // Simply free the Vulkan resources; the guest pages at [lo, hi) remain intact (Rule 1).
+    if (s.mali_mapped) {
+        static int nl; if (nl++ < 4) VLOG("Mali shadow buffer %#lx+%#zx given back (DM_VK_MALI_STAGING)", (unsigned long)s.lo, n);
+        seg_free(&s, waited, fence);
+        return;
+    }
     prun pr0[MAXRUN], *pr = pr0; int npr = prot_runs(s.lo, s.hi, pr, MAXRUN), nread = npr, exact = prot_known(pr, &npr, s.lo, s.hi);   // PEANUTS: pr may be the list below
     // PEANUTS begin: runs that were not read are taken as readable, and the copy below would fault on a hole the host holds inaccessible (a segment split by the
     // tracker and by holes has more runs than one read takes): then each hole's own runs, the placed parts between them read-write as before
@@ -1018,7 +1064,7 @@ static uint64_t part_gran(void) {
     if (v < 0) { int64_t m = VKA_ENV("DM_VK_PLACE_GRANULE_MB", 16); if (m < 1) m = 1; v = m << 20; uintptr_t al = pg_align(); v = (v + (int64_t)al - 1) & ~(int64_t)(al - 1); }
     return (uint64_t)v;
 }
-static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && (V.placed || V.fd_alias); }
+static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && (V.placed || V.fd_alias || V.mali_staging); }
 // Place [mem, mem+size) (page aligned out): its segments into *l (which may list some already: they take no second reference). Caller holds g_pl. *lg: the placed total
 // crossed a 256 MiB step since the last line (*tot). *mine: the bytes this call placed
 static int place_pool(uintptr_t mem, uint64_t size, seglist *l, int *lg, uint64_t *tot, uint64_t *mine_out) {

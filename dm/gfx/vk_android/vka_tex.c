@@ -131,11 +131,11 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
         if (V.mali_staging && vka_bc_is_bcn(nf)) {
-            VkFormat vk = vka_bc_is_srgb(nf) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-            *o = (vka_fmt){vk, vk, 0, (uint8_t)vka_bc_is_srgb(nf), (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
+            int srgb = vka_bc_is_srgb(nf);
+            *o = (vka_fmt){VK_FORMAT_R8G8B8A8_UNORM, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, 0, (uint8_t)srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
             static _Atomic int logged_bc;
             if (!atomic_exchange(&logged_bc, 1))
-                VLOG("Mali: BCn format %#x mapped to RGBA8 (VkFormat %d) with CPU software decompression fallback", nf, vk);
+                VLOG("Mali: BCn format %#x mapped to RGBA8 (view %d) with CPU software decompression fallback", nf, o->view);
             return 1;
         }
         static uint64_t logged[4]; unsigned b = (unsigned)nf & 255;
@@ -1260,6 +1260,20 @@ static int zero_rows(vka_img *im, VkCommandBuffer cb, uint32_t i, uint32_t ly, u
     if (n) vk.vkCmdCopyBufferToImage(cb, g_zbuf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, rg);
     return 1;
 }
+// Zero texels without staging for RGBA8 (Mali BCn decompression): rows directly from g_zbuf
+static int zero_rows_rgba8(vka_img *im, VkCommandBuffer cb, uint32_t i, uint32_t ly, uint32_t w, uint32_t h, uint32_t py0, uint32_t py1) {
+    uint32_t row_bytes = w * 4;
+    uint32_t per = (uint32_t)(ZHALF / row_bytes);
+    if (!per || !zero_src()) return 0;
+    VkBufferImageCopy rg[64]; uint32_t n = 0;
+    for (uint32_t py = py0; py < py1; py += per) {
+        uint32_t pye = (py + per < py1) ? (py + per) : py1;
+        rg[n++] = (VkBufferImageCopy){0, 0, 0, {im->aspect, i, ly, 1}, {0, (int32_t)py, 0}, {w, pye - py, 1}};
+        if (n == 64) { vk.vkCmdCopyBufferToImage(cb, g_zbuf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, rg); n = 0; }
+    }
+    if (n) vk.vkCmdCopyBufferToImage(cb, g_zbuf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, rg);
+    return 1;
+}
 // Tiles across image level i of a sparse residency image (its tile width in texels from the format's granularity)
 static uint32_t rs_ntx(const vka_img *im, uint32_t i) { uint32_t w = im->w >> i ? im->w >> i : 1; return (w + im->rs_tw - 1) / im->rs_tw; }
 // Image level i is bound tile by tile, and its bands are its rows of 64 KB tiles (one band = one tile high, tiles across x 64 KB): 1. A tiled level whose bands are not that
@@ -1336,7 +1350,7 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
             if (bind_only) continue;
             for (uint32_t k = 0, k1; k < nb && cb; k = k1) {
                 int st = bst[k]; k1 = k + 1;
-                size_t maxrun = (im->mali_bc_dec ? 4u : 16u) << 20; if (maxrun < (size_t)band_rows * pitch) maxrun = (size_t)band_rows * pitch;
+                size_t maxrun = (im->mali_bc_dec ? 1u : 16u) << 20; if (maxrun < (size_t)band_rows * pitch) maxrun = (size_t)band_rows * pitch;
                 while (k1 < nb && (size_t)(k1 + 1 - k) * band_rows * pitch <= maxrun && bst[k1] == st) k1++;
                 if (!band_bytes) k1 = nb;
                 uint32_t y0 = k * band_rows, y1 = k1 * band_rows < by ? k1 * band_rows : by;
@@ -1348,6 +1362,10 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                 if (im->mali_bc_dec) {
                     uint32_t run_h = py1 - py0;
                     size_t rgba_sz = (size_t)w * run_h * 4 * dz;
+                    if (st == 1 && !is3d && zero_rows_rgba8(im, cb, i, ly, w, h, py0, py1)) {
+                        zeroed += rgba_sz;
+                        continue;
+                    }
                     vka_span s;
                     if (!vka_scratch(rgba_sz, 16, &s)) {
                         VRED("sparse texture serial %llu: no scratch memory for level %u layer %u (%zu bytes)", (unsigned long long)im->serial, lv, ly, rgba_sz);

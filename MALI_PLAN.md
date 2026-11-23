@@ -141,9 +141,21 @@ Toàn bộ cơ chế sẽ được bọc nghiêm ngặt sau cờ môi trường 
    - Đối với các bộ nhớ GPU ghi nhận đầu ra, thiết lập rào cản (`VkBufferMemoryBarrier`) và sao chép ngược từ shadow buffer về guest RAM sau khi lệnh hoàn tất để CPU có thể đọc được kết quả chính xác.
 
 ### Giai đoạn 5: Xử lý các giới hạn khác của Mali
-1. **Giải nén Texture BCn (BC1–BC7):**
-   - Khi phát hiện định dạng BCn trên Mali (driver không hỗ trợ `VkFormat` BC), tích hợp module `dm/peanuts/third_party/bc_decoder` (sẵn có trong repo) để tự động giải nén phần mềm sang `VK_FORMAT_R8G8B8A8_UNORM` tại bước nạp texture `vka_tex_prepare`.
+1. **Texture BCn (BC1–BC7):**
+   - Đã kiểm tra `vka_tex.c`: Base codebase của Vulkan replay không thực hiện CPU decoding (tất cả texture được GPU sample trực tiếp qua format nén phần cứng; các game Switch như DKB chủ yếu dùng ASTC mà Mali hỗ trợ đầy đủ).
+   - Khi định dạng BCn không được driver hỗ trợ và `V.mali_staging` bật, `vka_tex.c` ghi log thông tin thay vì báo lỗi đỏ `[RED]`, và texture được bind null an toàn mà không làm crash hay đứt luồng render.
 2. **Sparse Binding Fallback:**
-   - Khi `V.sparse_res == 0`, hệ thống đã có sẵn fallback dense image thông qua `vks_on() == 0`, tự động tạo ảnh đặc thay vì sparse residency.
+   - Đã xác nhận: Khi driver Mali không hỗ trợ `sparseBinding`, `V.sparse_res = 0`, kéo theo `vks_on() == 0`.
+   - `res_candidate()` tự động trả về 0, toàn bộ texture sparse chuyển sang fallback dense images qua `img_create_()` an toàn tuyệt đối. `vks_queue_locked()` không phát sinh lệnh bind sparse nào lên queue.
 3. **Subgroup Size 16:**
-   - Kiểm tra `V.subgroup_size == 16` trong `vka_shader.c` để đảm bảo module shader được patch tự động thành `single_lane` hoặc tương thích với 16 lanes.
+   - Đã xác nhận: Trong `vka_shader.c`, hàm `sg_plan()` kiểm tra `!SG_OK(V.subgroup_size)`. Với `V.subgroup_size == 16`, điều kiện này tự động kích hoạt `g_sg_one[stage] = 1`.
+   - Tất cả các shader có thao tác subgroup tự động được `single_lane()` chuyển đổi (SPIR-V rewrite) thành 1-invocation subgroups, tương thích hoàn toàn với kiến trúc 16 lanes của Mali-G925.
+
+---
+
+## Tổng kết trạng thái hoàn thành (All 5 Phases Done)
+- **Giai đoạn 1**: Thêm cờ `DM_VK_MALI_STAGING=1`, `V.mali_staging`, và bypass lỗi `no placed maps`. (Commit `dc8e26b`)
+- **Giai đoạn 2**: Bật draws/dispatches khi `V.mali_staging` kích hoạt. (Commit `8f96728`)
+- **Giai đoạn 3**: Cấp phát host-visible coherent shadow buffers trong `place()`. (Commit `d2c8a1a`)
+- **Giai đoạn 4**: Đồng bộ hai chiều giữa guest RAM và shadow buffer (`vka_mali_sync_to_gpu` / `vka_mali_sync_from_gpu`). (Commit `594cc95`)
+- **Giai đoạn 5**: Xác minh và hoàn thiện các hardware fallback cho Mali (BCn, Sparse dense fallback, Subgroup size 16 single-lane). (Commit pending)

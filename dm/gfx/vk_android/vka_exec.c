@@ -1074,9 +1074,10 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             if (safe < span) memset(bc_src + safe, 0, span - (size_t)safe);
         }
 
-        size_t rgba_span = (size_t)c->r.width * c->r.height * 4 * (size_t)nz;
-        vka_span s_rgba;
-        if (!vka_scratch(rgba_span, 16, &s_rgba)) {
+        uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(im->d.format);
+        size_t dec_span = (size_t)c->r.width * c->r.height * dst_bpp * (size_t)nz;
+        vka_span s_dec;
+        if (!vka_scratch(dec_span, 16, &s_dec)) {
             free(bc_src);
             return;
         }
@@ -1094,7 +1095,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
                 }
                 slice_src = packed_buf;
             }
-            uint8_t *slice_dst = s_rgba.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * 4);
+            uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
             vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
         }
         free(packed_buf);
@@ -1102,7 +1103,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
 
         VkBufferImageCopy rg[64]; int n = 0;
         for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++) {
-            VkDeviceSize off = s_rgba.off + (size_t)z * ((size_t)c->r.width * c->r.height * 4);
+            VkDeviceSize off = s_dec.off + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
             rg[n++] = (VkBufferImageCopy){
                 off, 0, 0,
                 {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1},
@@ -1110,7 +1111,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
                 {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}
             };
         }
-        vk.vkCmdCopyBufferToImage(g_cb, s_rgba.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg);
+        vk.vkCmdCopyBufferToImage(g_cb, s_dec.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg);
         vka_img_written(im);
         g_stat_ops++;
         vka_barrier(g_cb);

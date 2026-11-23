@@ -1070,8 +1070,37 @@ static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && 
 // Copy the guest RAM region [addr, addr+size) into the Mali shadow buffer (to_gpu) or the reverse (from_gpu).
 // No-ops when mali_staging is off or when addr is not in a Mali shadow segment (mali_mapped == NULL).
 // Size is clamped to the segment's remaining bytes. Caller must NOT hold g_rw.
+
+#define MALI_SYNC_CACHE_SIZE 128
+typedef struct {
+    uint64_t lo;
+    uint64_t hi;
+    uint32_t epoch;
+} mali_sync_entry;
+
+static mali_sync_entry g_mali_sync_cache[MALI_SYNC_CACHE_SIZE];
+static _Atomic uint32_t g_mali_sync_epoch = 1;
+
+void vka_mali_sync_reset(void) {
+    atomic_fetch_add_explicit(&g_mali_sync_epoch, 1, memory_order_relaxed);
+}
+
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
+    if (size > 16 * 1024 * 1024) size = 16 * 1024 * 1024;   // Clamp unbounded syncs
+
+    uint32_t ep = atomic_load_explicit(&g_mali_sync_epoch, memory_order_relaxed);
+    uint32_t h = (uint32_t)(((addr >> 6) ^ (addr >> 14)) & (MALI_SYNC_CACHE_SIZE - 1));
+
+    for (int k = 0; k < 4; k++) {
+        uint32_t idx = (h + k) & (MALI_SYNC_CACHE_SIZE - 1);
+        if (g_mali_sync_cache[idx].epoch == ep &&
+            g_mali_sync_cache[idx].lo <= addr &&
+            g_mali_sync_cache[idx].hi >= (addr + size)) {
+            return;
+        }
+    }
+
     pthread_rwlock_rdlock(&g_rw);
     int i = sg_find((uintptr_t)addr);
     if (i >= 0 && (uintptr_t)addr < g_sg[i].hi && g_sg[i].mali_mapped) {
@@ -1079,11 +1108,15 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
         if (size > avail) size = avail;
         memcpy((uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)addr - g_sg[i].lo),
                (const void *)(uintptr_t)addr, (size_t)size);
+        g_mali_sync_cache[h].lo = addr;
+        g_mali_sync_cache[h].hi = addr + size;
+        g_mali_sync_cache[h].epoch = ep;
     }
     pthread_rwlock_unlock(&g_rw);
 }
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
+    vka_mali_sync_reset();
     pthread_rwlock_rdlock(&g_rw);
     int i = sg_find((uintptr_t)addr);
     if (i >= 0 && (uintptr_t)addr < g_sg[i].hi && g_sg[i].mali_mapped) {

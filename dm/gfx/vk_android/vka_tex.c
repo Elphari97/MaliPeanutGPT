@@ -131,6 +131,13 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
         if (V.mali_staging && vka_bc_is_bcn(nf)) {
+            if (nf == 0x4F || nf == 0x50) {
+                *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
+                static _Atomic int logged_bc6;
+                if (!atomic_exchange(&logged_bc6, 1))
+                    VLOG("Mali: BC6H format %#x mapped to RGBA16_SFLOAT with CPU software decompression fallback", nf);
+                return 1;
+            }
             int srgb = vka_bc_is_srgb(nf);
             *o = (vka_fmt){VK_FORMAT_R8G8B8A8_UNORM, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, 0, (uint8_t)srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
             static _Atomic int logged_bc;
@@ -1260,9 +1267,9 @@ static int zero_rows(vka_img *im, VkCommandBuffer cb, uint32_t i, uint32_t ly, u
     if (n) vk.vkCmdCopyBufferToImage(cb, g_zbuf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, rg);
     return 1;
 }
-// Zero texels without staging for RGBA8 (Mali BCn decompression): rows directly from g_zbuf
-static int zero_rows_rgba8(vka_img *im, VkCommandBuffer cb, uint32_t i, uint32_t ly, uint32_t w, uint32_t h, uint32_t py0, uint32_t py1) {
-    uint32_t row_bytes = w * 4;
+// Zero texels without staging for BCn decompression: rows directly from g_zbuf
+static int zero_rows_bcn(vka_img *im, VkCommandBuffer cb, uint32_t i, uint32_t ly, uint32_t w, uint32_t h, uint32_t py0, uint32_t py1, uint32_t bpp) {
+    uint32_t row_bytes = w * bpp;
     uint32_t per = (uint32_t)(ZHALF / row_bytes);
     if (!per || !zero_src()) return 0;
     VkBufferImageCopy rg[64]; uint32_t n = 0;
@@ -1361,19 +1368,20 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                 uint32_t dz = is3d ? (im->depth >> i ? im->depth >> i : 1) : 1;
                 if (im->mali_bc_dec) {
                     uint32_t run_h = py1 - py0;
-                    size_t rgba_sz = (size_t)w * run_h * 4 * dz;
-                    if (st == 1 && !is3d && zero_rows_rgba8(im, cb, i, ly, w, h, py0, py1)) {
-                        zeroed += rgba_sz;
+                    uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(d->format);
+                    size_t dec_sz = (size_t)w * run_h * dst_bpp * dz;
+                    if (st == 1 && !is3d && zero_rows_bcn(im, cb, i, ly, w, h, py0, py1, dst_bpp)) {
+                        zeroed += dec_sz;
                         continue;
                     }
                     vka_span s;
-                    if (!vka_scratch(rgba_sz, 16, &s)) {
-                        VRED("sparse texture serial %llu: no scratch memory for level %u layer %u (%zu bytes)", (unsigned long long)im->serial, lv, ly, rgba_sz);
+                    if (!vka_scratch(dec_sz, 16, &s)) {
+                        VRED("sparse texture serial %llu: no scratch memory for level %u layer %u (%zu bytes)", (unsigned long long)im->serial, lv, ly, dec_sz);
                         goto out;
                     }
                     if (st == 1) {
-                        memset(s.ptr, 0, rgba_sz);
-                        zeroed += rgba_sz;
+                        memset(s.ptr, 0, dec_sz);
+                        zeroed += dec_sz;
                     } else {
                         uint64_t so = off + BAND_OFF(k), sl = band_bytes ? BAND_OFF(k1) - BAND_OFF(k) : len;
                         if (so + sl > off + len) sl = off + len - so;
@@ -1397,11 +1405,11 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                         }
                         for (uint32_t iz = 0; iz < dz; iz++) {
                             const uint8_t *src_slice = bc_linear + iz * ((size_t)(y1 - y0) * pitch);
-                            uint8_t *dst_slice = s.ptr + iz * ((size_t)w * run_h * 4);
+                            uint8_t *dst_slice = s.ptr + iz * ((size_t)w * run_h * dst_bpp);
                             vka_bc_decode(d->format, src_slice, dst_slice, w, run_h);
                         }
                         free(bc_linear);
-                        up += rgba_sz;
+                        up += dec_sz;
                     }
                     VkBufferImageCopy c = {s.off, 0, 0, {im->aspect, i, ly, 1}, {0, (int32_t)py0, 0}, {w, run_h, dz}};
                     vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -2463,20 +2471,21 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                     VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
                     free(bc_linear); free(part); return;
                 }
-                size_t rgba_piece = (size_t)w * h * 4 * z;
+                uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(d->format);
+                size_t dec_piece = (size_t)w * h * dst_bpp * z;
                 vka_span s;
-                if (!vka_scratch(rgba_piece, 16, &s)) {
+                if (!vka_scratch(dec_piece, 16, &s)) {
                     free(bc_linear); free(part); return;
                 }
                 for (uint32_t iz = 0; iz < z; iz++) {
                     const uint8_t *src_slice = bc_linear + iz * (bc_pitch * bc_by);
-                    uint8_t *dst_slice = s.ptr + iz * ((size_t)w * h * 4);
+                    uint8_t *dst_slice = s.ptr + iz * ((size_t)w * h * dst_bpp);
                     vka_bc_decode(d->format, src_slice, dst_slice, w, h);
                 }
                 free(bc_linear);
                 VkBufferImageCopy c = {s.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
                 vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-                bytes += rgba_piece;
+                bytes += dec_piece;
                 if (!(cb = vka_up_point(cb))) { free(part); *nbytes = bytes; return; }
             } else {
                 vka_span s; if (!vka_scratch(piece, 16, &s)) { free(part); return; }

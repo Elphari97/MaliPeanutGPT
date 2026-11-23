@@ -255,6 +255,7 @@ uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan mem
 // No-ops when V.mali_staging == 0 or when addr is not in a Mali shadow segment. Caller must NOT hold g_rw.
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);    // guest RAM → shadow buffer (before GPU reads it)
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);  // shadow buffer → guest RAM (after GPU writes it, e.g. compute SSBO)
+void vka_mali_sync_reset(void);                             // invalidate Mali shadow sync cache
 
 // ---------- Textures (vka_tex.c) ----------
 typedef struct {

@@ -161,6 +161,7 @@ static void tbc_reset(void);   // PEANUTS: (below)
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
     rp_miss_reset();
+    vka_mali_sync_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
     drv_memo_reset();   // the last submission's scratch spans go with its fence
     tbc_reset();   // PEANUTS: so do the copies of read-only texel buffers (tbuf_view)
@@ -292,6 +293,7 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     }
     if (dst + n > UB.hi) UB.hi = dst + n;
     UB.seq++; UB.m_valid = 0;
+    vka_mali_sync_reset();
     vka_tex_gw_update(dst, n, data);
     { void inst_reset_on_ub(void); inst_reset_on_ub(); }
     return 1;
@@ -1270,11 +1272,13 @@ static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, 
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
 static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
-    vka_mali_sync_to_gpu(addr, size ? size : V.sb_range);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     VkBuffer b; VkDeviceSize o;
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
+    uint64_t sync_sz = size ? size : run;
+    if (sync_sz > 2 * 1024 * 1024) sync_sz = 2 * 1024 * 1024;   // Mali staging: clamp unbounded SSBO shadow sync to 2 MiB
+    vka_mali_sync_to_gpu(addr, sync_sz);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
@@ -3155,10 +3159,12 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             ijoin = 0; ib = i_ib; io = i_io; it = i_it;
         } else if (icand) { ib = i_ib; io = i_io; it = i_it; }   // inst_ib checked the direct draw's entire range
         else {
-            vka_mali_sync_to_gpu(di->ibuf, ind ? V.sb_range : ibytes);   // Mali staging: sync index buffer region before bind
             uint64_t run = vka_gpu_addr_run(di->ibuf, ind ? UINT64_MAX : ibytes, &ib, &io);   // PEANUTS: bounded index range
             ibytes = vkdi_index_span(run, (unsigned)isz, (uint32_t)di->count, ind != 0);
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
+            uint64_t idx_sync = ind ? (ibytes ? ibytes : 65536) : ibytes;
+            if (idx_sync > 2 * 1024 * 1024) idx_sync = 2 * 1024 * 1024;
+            vka_mali_sync_to_gpu(di->ibuf, idx_sync);   // Mali staging: sync index buffer region before bind
         }
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;

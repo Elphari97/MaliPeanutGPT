@@ -2310,7 +2310,11 @@ static int inst_ib(const p_draw_idx *di, VkBuffer *ib, VkDeviceSize *io, VkIndex
     size_t isz = di->itype == 0 ? 1 : di->itype == 1 ? 2 : 4;
     if (*it == VK_INDEX_TYPE_UINT8 && !V.idx8) return 0;
     // PEANUTS: Resolve index buffers through sparse pools too.
-    return di->count > 0 && vka_gpu_addr(di->ibuf, isz * (uint64_t)di->count, ib, io) && !(*io % isz);
+    if (!(di->count > 0 && vka_gpu_addr(di->ibuf, isz * (uint64_t)di->count, ib, io) && !(*io % isz))) return 0;
+    uint64_t idx_sync = isz * (uint64_t)di->count;
+    if (idx_sync > 16 * 1024 * 1024) idx_sync = 16 * 1024 * 1024;
+    if (di->ibuf && idx_sync) vka_mali_sync_ro(di->ibuf, idx_sync);
+    return 1;
 }
 typedef struct { uint64_t pt[9], ps[6], n, tot; } dprof;
 static void dprof_take(dprof *last, dprof *d) {   // the timed draws since the reader's last reading
@@ -3187,7 +3191,12 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             vin_bind(d); VBC.valid = 0;
             if (!sets_push(&lay, VK_PIPELINE_BIND_POINT_GRAPHICS, 0)) { g_skipped++; return; }
             ijoin = 0; ib = i_ib; io = i_io; it = i_it;
-        } else if (icand) { ib = i_ib; io = i_io; it = i_it; }   // inst_ib checked the direct draw's entire range
+        } else if (icand) {
+            ib = i_ib; io = i_io; it = i_it;
+            uint64_t idx_sync = ibytes;
+            if (idx_sync > 16 * 1024 * 1024) idx_sync = 16 * 1024 * 1024;
+            if (di->ibuf && idx_sync) vka_mali_sync_ro(di->ibuf, idx_sync);
+        }
         else {
             uint64_t run = vka_gpu_addr_run(di->ibuf, ind ? UINT64_MAX : ibytes, &ib, &io);   // PEANUTS: bounded index range
             ibytes = vkdi_index_span(run, (unsigned)isz, (uint32_t)di->count, ind != 0);

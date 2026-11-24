@@ -601,10 +601,11 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
         static const VkFormat cand_4b[] = {
             VK_FORMAT_R8G8B8A8_UNORM,
             VK_FORMAT_B10G11R11_UFLOAT_PACK32,
+            VK_FORMAT_A2B10G10R10_UNORM_PACK32,
             VK_FORMAT_R32_SFLOAT,
             VK_FORMAT_B8G8R8A8_UNORM,
         };
-        for (int c = 0; c < 4 && im->fl.nx < VKFL_MAX; c++) {
+        for (int c = 0; c < (int)(sizeof cand_4b / sizeof *cand_4b) && im->fl.nx < VKFL_MAX; c++) {
             VkFormat cf = cand_4b[c];
             if (cf == f->vk || cf == alt || vkfl_has(&im->fl, (uint32_t)f->vk, (uint32_t)cf)) continue;
             VkFormatFeatureFlags cff = feats(cf);

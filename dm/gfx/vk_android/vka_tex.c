@@ -1192,6 +1192,14 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
     if (r0 >= r1) r0 = 0, r1 = by;
     im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);   // stamp, protect, then read (upload_tracked)
     img_edges_take(im);
+    if (V.mali_staging && t->mem && t->L.size) {
+        size_t sync_off = (size_t)r0 * st, sync_len = (size_t)(r1 - r0) * st;
+        if (sync_off < t->L.size) {
+            if (sync_off + sync_len > t->L.size) sync_len = t->L.size - sync_off;
+            if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
+            if (sync_len) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
+        }
+    }
     if (tbuf) { tbuf_rows_copy(im, t, cb, r0, r1, &g_rows_up); return 1; }   // PEANUTS: tbuf (see above)
     vka_span s; if (!vka_scratch(pitch * (r1 - r0), 16, &s)) return 1;
     for (uint32_t y = r0; y < r1; y++) memcpy(s.ptr + (size_t)(y - r0) * pitch, t->mem + (size_t)y * st, pitch);
@@ -1216,6 +1224,11 @@ static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb,
     im->gw_seen = seen;
     im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);   // stamp, protect, then read (upload_tracked)
     img_edges_take(im);
+    if (V.mali_staging && t->mem && t->L.size && lo < hi && lo < t->L.size) {
+        size_t sync_len = hi > t->L.size ? t->L.size - lo : hi - lo;
+        if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
+        if (sync_len) vka_mali_sync_to_gpu((uintptr_t)t->mem + lo, sync_len);
+    }
     uint64_t up = 0;
     uint8_t *bst = NULL; uint32_t bst_cap = 0;
     for (uint32_t lv = 0; lv < im->levels; lv++) {

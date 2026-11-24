@@ -546,7 +546,7 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
                 };
                 vk.vkCmdCopyImageToBuffer(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &bic);
             }
-            vka_tex_redo_img(R.bc[k].im);
+            vka_img_written(R.bc[k].im);
         }
     }
     R.nbc = 0; vka_barrier(g_cb);

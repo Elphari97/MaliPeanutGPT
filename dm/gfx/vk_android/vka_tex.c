@@ -2758,13 +2758,7 @@ void vka_img_written_at(vka_img *im, int color_level, const char *file, int line
     if (!im->gpu_owned && im->m.size >= big_min()) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 64)   // large images: the first GPU write (DM_VK_BIGIMG_MB)
         VLOG("large image serial %llu %ux%u layers %u format %#x (%.1f MiB): first GPU write at frame %llu (%s:%d), sampled by %u draws before, %u other textures over its storage", (unsigned long long)im->serial,
              im->w, im->h, im->layers, im->d.format, im->m.size / 1048576.0, (unsigned long long)vka_frame(), file, line, im->nsamp, im->novl); }
-    if (!im->mali_bc_dec) {
-        im->gpu_owned = 1;
-    } else {
-        im->gpu_owned = 0;
-        im->cpu_dirty = 0;
-        redo_add_locked(im);
-    }
+    im->gpu_owned = 1;
     im->last_fence = vka_fence_last();
     bc_sync_queue_locked(im); // PEANUTS (PR #167)
     if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_written_locked(im);   // PEANUTS: texture readback: the write, its batch and (from the site's vka_rb_color) a colour target's use are noted, once a companion has asked for a texture
@@ -4001,17 +3995,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             if (!src) continue;   // PEANUTS: cancelled by bc_cancel_locked (its pool was dropped)
             if (src->inited && !img_pool_dead(src) && src->mem) {
                 int lk_bc; for (vka_img *dst = live_first(src->mem, &lk_bc); dst; dst = live_next(dst, src->mem, &lk_bc)) {
-                    if (!dst->inited || img_pool_dead(dst) || !bc_alias_match(src, dst)) continue;
-                    if (dst->mali_bc_dec) {
-                        dst->gpu_owned = 0;
-                        dst->cpu_dirty = 0;
-                        redo_add_locked(dst);
-                        static _Atomic int n_bc_mali;
-                        if (atomic_fetch_add(&n_bc_mali, 1) < 8)
-                            VLOG("bc alias sync (Mali): marked dst serial=%llu for re-upload and CPU decode",
-                                 (unsigned long long)dst->serial);
-                        continue;
-                    }
+                    if (!dst->inited || img_pool_dead(dst) || dst->mali_bc_dec || !bc_alias_match(src, dst)) continue;
                     if (!any_bc) { vka_barrier(cb); any_bc = 1; }
                     // PEANUTS: every mip (bc_alias_match requires the same count): level l of the uncompressed image holds one texel per block of the alias's level l
                     VkImageCopy reg[16]; uint32_t nreg = 0;

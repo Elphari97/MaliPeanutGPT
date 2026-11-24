@@ -1555,7 +1555,7 @@ static int link_now_on(void) { static int v = -1; if (v < 0) v = VKA_ENV("DM_VK_
 static uint64_t prec_hash(const prec *r) {
     uint64_t h = 0;
     for (unsigned i = 0; i < r->n && i < 6; i++) h += fnv(r->md[i], 8, 1469598103934665603ull) * 0x9e3779b97f4a7c15ull;
-    h ^= fnv(&r->fs_variant, sizeof *r - offsetof(prec, fs_variant), 1469598103934665603ull) * (r->fs_variant | r->alpha_func | r->a2c | r->depth_clamp | r->poly_mode | r->vin_u | r->vin_s | (r->samples > 1) ? 1 : 0);
+    h ^= fnv(&r->fs_variant, sizeof *r - offsetof(prec, fs_variant), 1469598103934665603ull) * (r->fs_variant | r->alpha_func | r->a2c | r->depth_clamp | r->poly_mode | r->vin_u | r->vin_s | (r->samples > 1 ? 1 : 0));
     return h ? h : 1;
 }
 static int pl_add(uint64_t h) {   // 1 = new; under g_pl_mu

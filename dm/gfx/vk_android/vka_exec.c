@@ -1257,6 +1257,11 @@ static int t2t_depth_draw(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, V
     return 1;
 }
 static int t2t_depth_plane_copy(vka_img *s, vka_img *d, VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, const p_copy_t2t *c, int nz, int s3, int d3) {
+    int s_d32 = (s->f.vk == VK_FORMAT_D32_SFLOAT || s->f.vk == VK_FORMAT_D32_SFLOAT_S8_UINT);
+    int d_d32 = (d->f.vk == VK_FORMAT_D32_SFLOAT || d->f.vk == VK_FORMAT_D32_SFLOAT_S8_UINT);
+    int s_d24 = (s->f.vk == VK_FORMAT_D24_UNORM_S8_UINT || s->f.vk == VK_FORMAT_X8_D24_UNORM_PACK32);
+    int d_d24 = (d->f.vk == VK_FORMAT_D24_UNORM_S8_UINT || d->f.vk == VK_FORMAT_X8_D24_UNORM_PACK32);
+    if (!((s_d32 && d_d32) || (s_d24 && d_d24) || (s->f.vk == d->f.vk))) return 0;
     VkDeviceSize span_sz = (VkDeviceSize)c->sr.width * (VkDeviceSize)c->sr.height * 4 * (VkDeviceSize)nz;
     vka_span sp;
     if (!vka_scratch(span_sz, 16, &sp)) return 0;

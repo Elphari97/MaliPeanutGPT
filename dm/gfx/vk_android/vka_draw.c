@@ -1309,6 +1309,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!vka_tex_gw_since(addr, sync_sz, 0))
         vka_mali_sync_ro(addr, sync_sz);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     uint64_t desc_range = size ? (size <= run ? size : run) : (V.mali_staging ? sync_sz : run);
+    if (V.mali_staging && desc_range > sync_sz) desc_range = sync_sz;
     *bi = (VkDescriptorBufferInfo){b, o, desc_range}; return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
@@ -2117,9 +2118,15 @@ static void vin_bind(const vka_dstate *d) {
     for (uint32_t st = 0; st < 16; st++) if (VI.used >> st & 1) {   // each stream at its address, as far as it is bound and placed
         VkBuffer b = g_zero.buf; VkDeviceSize o = g_zero.off, sz = 65536;
         uint64_t addr = d->vbuf[st].address, size = d->vbuf[st].size;
-        if (addr && size) { vka_mali_sync_to_gpu(addr, size);   // Mali staging: sync guest RAM into shadow buffer before bind
-                            VkBuffer cb; VkDeviceSize co; uint64_t run = vka_gpu_addr_run(addr, size, &cb, &co);   // PEANUTS: a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)
-                    if (run) { b = cb; o = co; sz = run; } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); } }   // PEANUTS: counted
+        if (addr && size) {
+            VkBuffer cb; VkDeviceSize co; uint64_t run = vka_gpu_addr_run(addr, size, &cb, &co);   // PEANUTS: a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)
+            if (run) {
+                uint64_t sync_sz = size <= run ? size : run;
+                if (sync_sz > 16 * 1024 * 1024) sync_sz = 16 * 1024 * 1024;
+                vka_mali_sync_ro(addr, sync_sz);   // Mali staging: epoch-cached sync into shadow buffer before bind
+                b = cb; o = co; sz = run;
+            } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); }
+        }
         vb_set(st, b, o, sz, &n0, &nn, rb, ro, rs);
     }
     if (VI.zero) vb_set(VI.zb, g_zero.buf, g_zero.off, 65536, &n0, &nn, rb, ro, rs);
@@ -3201,7 +3208,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             uint64_t run = vka_gpu_addr_run(di->ibuf, ind ? UINT64_MAX : ibytes, &ib, &io);   // PEANUTS: bounded index range
             ibytes = vkdi_index_span(run, (unsigned)isz, (uint32_t)di->count, ind != 0);
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
-            uint64_t idx_sync = ind ? (ibytes ? ibytes : 65536) : ibytes;
+            uint64_t idx_sync = ind ? (run < 16 * 1024 * 1024 ? run : 16 * 1024 * 1024) : ibytes;
             if (idx_sync > run) idx_sync = run;
             if (idx_sync > 16 * 1024 * 1024) idx_sync = 16 * 1024 * 1024;
             if (run && idx_sync) vka_mali_sync_ro(di->ibuf, idx_sync);   // Mali staging: sync index buffer region before bind

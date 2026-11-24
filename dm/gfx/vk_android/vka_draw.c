@@ -528,6 +528,7 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
         if (!R.bc[k].im->mali_bc_dec) {
             VkImageCopy rc = bcrt_region(R.bc[k].im, R.bc[k].lv, R.bc[k].l0, R.bc[k].nl, R.bc[k].bw, R.bc[k].bh, 1);
             vk.vkCmdCopyImage(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc);
+            vka_img_written(R.bc[k].im);
         } else if (R.bc[k].im->mem) {
             uint32_t lv = R.bc[k].lv;
             uint64_t off = nvn_tex_level_offset(&R.bc[k].im->d, lv);
@@ -545,8 +546,8 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
                 };
                 vk.vkCmdCopyImageToBuffer(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &bic);
             }
+            vka_tex_redo_img(R.bc[k].im);
         }
-        vka_img_written(R.bc[k].im);
     }
     R.nbc = 0; vka_barrier(g_cb);
 }
@@ -1302,11 +1303,13 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
-    uint64_t sync_sz = size ? size : run;
-    if (sync_sz > 2 * 1024 * 1024) sync_sz = 2 * 1024 * 1024;   // Mali staging: clamp unbounded SSBO shadow sync to 2 MiB
+    uint64_t max_sync = 16 * 1024 * 1024;
+    uint64_t sync_sz = size ? (size <= run ? size : run) : (run > max_sync ? max_sync : run);
+    if (sync_sz > max_sync) sync_sz = max_sync;
     if (!vka_tex_gw_since(addr, sync_sz, 0))
         vka_mali_sync_ro(addr, sync_sz);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
-    *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
+    uint64_t desc_range = size ? (size <= run ? size : run) : (V.mali_staging ? sync_sz : run);
+    *bi = (VkDescriptorBufferInfo){b, o, desc_range}; return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
 // bytes binds the same scratch span (DM_VK_DRV_MEMO, live, default 1). Each draw used to fill a fresh 2.5 KB span per segment it reads (memset and fill into scratch, under

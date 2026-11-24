@@ -1279,9 +1279,54 @@ static int t2t_depth_plane_copy(vka_img *s, vka_img *d, VkImageSubresourceLayers
         .imageOffset = {c->dr.xoffset, c->dr.yoffset, d3 ? c->dr.zoffset : 0},
         .imageExtent = {(uint32_t)c->dr.width, (uint32_t)c->dr.height, d3 ? (uint32_t)nz : 1}
     };
+    VkImageMemoryBarrier ib_src = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = s->img,
+        .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, ss.mipLevel, 1, ss.baseArrayLayer, ss.layerCount}
+    };
+    vk.vkCmdPipelineBarrier(g_cb,
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        0, 0, NULL, 0, NULL, 1, &ib_src);
+
     vk.vkCmdCopyImageToBuffer(g_cb, s->img, VK_IMAGE_LAYOUT_GENERAL, sp.buf, 1, &src_bic);
-    vka_barrier(g_cb);
+
+    VkBufferMemoryBarrier bb = {
+        .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = sp.buf,
+        .offset = sp.off,
+        .size = span_sz
+    };
+    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 1, &bb, 0, NULL);
+
     vk.vkCmdCopyBufferToImage(g_cb, sp.buf, d->img, VK_IMAGE_LAYOUT_GENERAL, 1, &dst_bic);
+
+    VkImageMemoryBarrier ib_dst = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .image = d->img,
+        .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, ds.mipLevel, 1, ds.baseArrayLayer, ds.layerCount}
+    };
+    vk.vkCmdPipelineBarrier(g_cb,
+        VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        0, 0, NULL, 0, NULL, 1, &ib_dst);
+
     vka_barrier(g_cb);
     vka_img_written(d);
     g_stat_ops++;

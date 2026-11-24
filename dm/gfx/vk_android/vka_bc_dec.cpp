@@ -120,9 +120,9 @@ extern "C" int vka_bc_decode(int nvn_format, const uint8_t *src, uint8_t *dst, u
         for (uint64_t i = 0; i < pixels; ++i) {
             uint8_t v = narrow[i];
             dst[i * 4 + 0] = v;
-            dst[i * 4 + 1] = v;
-            dst[i * 4 + 2] = v;
-            dst[i * 4 + 3] = v;
+            dst[i * 4 + 1] = 0;
+            dst[i * 4 + 2] = 0;
+            dst[i * 4 + 3] = 255;
         }
     } else if (is_bc5) {
         std::vector<uint8_t> narrow(pixels * 2, 0);

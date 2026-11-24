@@ -593,6 +593,28 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     // PEANUTS: tbuf (see above). A buffer texture's integer format takes its float twin in the list, a float one its uint twin: the translator declares a fetched texture float
     // when it has no type answer, and KTGL takes the bits back with as_type<int> (nvn_mtl.m tbuf_view_format), so the view of the shader's class (class_twin) is there without waiting for the pair to be learned
     if (tbuf && ubwc && f->kind <= 2) { VkFormat tw = class_twin(f->vk, f->kind ? 0 : 1); if (tw && !vkfl_has(&im->fl, (uint32_t)f->vk, (uint32_t)tw) && im->fl.nx < VKFL_MAX) im->fl.x[im->fl.nx++] = (uint32_t)tw; }
+    // 4-byte color targets (render target or storage intent): add compatible 32-bit formats to format list if device supports them
+    VkImageType it = is3d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
+    int is_4b_rt = ubwc && f->bpb == 4 && !compressed(f) && f->kind <= 2 &&
+                   ((u & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) || rt_storage || (d->flags & NVN_TEXTURE_FLAGS_IMAGE));
+    if (is_4b_rt) {
+        static const VkFormat cand_4b[] = {
+            VK_FORMAT_R8G8B8A8_UNORM,
+            VK_FORMAT_B10G11R11_UFLOAT_PACK32,
+            VK_FORMAT_R32_SFLOAT,
+            VK_FORMAT_B8G8R8A8_UNORM,
+        };
+        for (int c = 0; c < 4 && im->fl.nx < VKFL_MAX; c++) {
+            VkFormat cf = cand_4b[c];
+            if (cf == f->vk || cf == alt || vkfl_has(&im->fl, (uint32_t)f->vk, (uint32_t)cf)) continue;
+            VkFormatFeatureFlags cff = feats(cf);
+            if (!(cff & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) continue;
+            VkImageFormatProperties cip;
+            VkImageUsageFlags u_test = (cff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) ? u : (u & ~(VkImageUsageFlags)VK_IMAGE_USAGE_STORAGE_BIT);
+            if (vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, cf, it, VK_IMAGE_TILING_OPTIMAL, u_test, VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT, &cip)) continue;
+            im->fl.x[im->fl.nx++] = (uint32_t)cf;
+        }
+    }
     uint32_t fls[2 + VKFL_MAX]; int nfl = ubwc ? vkfl_entries(&im->fl, (uint32_t)f->vk, fls) : 0;   // (own format first, no UNDEFINED entry)
     VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, .viewFormatCount = (uint32_t)nfl, .pViewFormats = (const VkFormat *)fls};
     VkImageCreateFlags fl = nfl || im->fl.any ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0;
@@ -631,7 +653,6 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
                                                                     (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_DISPLAY)) != 0);
     if (zs) fl |= VK_IMAGE_CREATE_ALIAS_BIT;
     if (g_rswant) { im->w = vkrs_dim(im->w, vka_rs_q); im->h = vkrs_dim(im->h, vka_rs_q); im->rsc = 1; zs = 0; fl &= ~(VkImageCreateFlags)VK_IMAGE_CREATE_ALIAS_BIT; }   // PEANUTS: a scaled render target (vka_resscale.inc): its format list above is the texture's own size's, so it shares as before
-    VkImageType it = is3d ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     VkImageFormatProperties ip;
     for (int k = 0; k < 3 && vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, f->vk, it, VK_IMAGE_TILING_OPTIMAL, u, fl, &ip); k++) {
         u &= k == 0 ? ~(VkImageUsageFlags)VK_IMAGE_USAGE_STORAGE_BIT : ~(VkImageUsageFlags)(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);

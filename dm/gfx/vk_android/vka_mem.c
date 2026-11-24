@@ -724,17 +724,36 @@ static void holes_cut(uintptr_t lo, uintptr_t hi, int rw_held) {   // no address
 }
 static int compact(uintptr_t lo, uintptr_t hi, int rw_held);
 // PEANUTS end
+static void mali_seg_destroy(void *arg) {
+    seg_t *s = (seg_t *)arg;
+    if (s) {
+        if (s->mali_mapped) vk.vkUnmapMemory(V.dev, s->mem);
+        vk.vkDestroyBuffer(V.dev, s->buf, NULL);
+        vk.vkFreeMemory(V.dev, s->mem, NULL);
+        free(s);
+    }
+}
 static void unplace(const seg_t *sp) {
     seg_t s = *sp; size_t n = s.hi - s.lo;
-    uint64_t fence = vka_fence_last();
-    int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
     // Mali shadow/staging buffer path: no guest address was remapped, so there is nothing to swap back.
-    // Simply free the Vulkan resources; the guest pages at [lo, hi) remain intact (Rule 1).
+    // Defer Vulkan resource cleanup asynchronously via vka_after to avoid blocking/deadlock on in-flight submissions;
+    // the guest pages at [lo, hi) remain intact (Rule 1).
     if (s.mali_mapped) {
         static int nl; if (nl++ < 4) VLOG("Mali shadow buffer %#lx+%#zx given back (DM_VK_MALI_STAGING)", (unsigned long)s.lo, n);
-        seg_free(&s, waited, fence);
+        atomic_fetch_add(&vka_seg_gen, 1);
+        seg_t *copy = malloc(sizeof *copy);
+        if (copy) {
+            *copy = s;
+            vka_after(vka_fence_last() + 1, mali_seg_destroy, copy);
+        } else {
+            uint64_t fence = vka_fence_last();
+            int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
+            seg_free(&s, waited, fence);
+        }
         return;
     }
+    uint64_t fence = vka_fence_last();
+    int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
     prun pr0[MAXRUN], *pr = pr0; int npr = prot_runs(s.lo, s.hi, pr, MAXRUN), nread = npr, exact = prot_known(pr, &npr, s.lo, s.hi);   // PEANUTS: pr may be the list below
     // PEANUTS begin: runs that were not read are taken as readable, and the copy below would fault on a hole the host holds inaccessible (a segment split by the
     // tracker and by holes has more runs than one read takes): then each hole's own runs, the placed parts between them read-write as before

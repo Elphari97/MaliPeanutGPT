@@ -3193,8 +3193,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             ibytes = vkdi_index_span(run, (unsigned)isz, (uint32_t)di->count, ind != 0);
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
             uint64_t idx_sync = ind ? (ibytes ? ibytes : 65536) : ibytes;
-            if (idx_sync > 2 * 1024 * 1024) idx_sync = 2 * 1024 * 1024;
-            if (run && ibytes) vka_mali_sync_ro(di->ibuf, idx_sync);   // Mali staging: sync index buffer region before bind
+            if (idx_sync > run) idx_sync = run;
+            if (idx_sync > 16 * 1024 * 1024) idx_sync = 16 * 1024 * 1024;
+            if (run && idx_sync) vka_mali_sync_ro(di->ibuf, idx_sync);   // Mali staging: sync index buffer region before bind
         }
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;

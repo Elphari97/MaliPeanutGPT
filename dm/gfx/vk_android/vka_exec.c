@@ -1288,7 +1288,7 @@ static int t2t_depth_plane_copy(vka_img *s, vka_img *d, VkImageSubresourceLayers
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .image = s->img,
-        .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, ss.mipLevel, 1, ss.baseArrayLayer, ss.layerCount}
+        .subresourceRange = {s->aspect, ss.mipLevel, 1, ss.baseArrayLayer, ss.layerCount}
     };
     vk.vkCmdPipelineBarrier(g_cb,
         VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -1320,15 +1320,15 @@ static int t2t_depth_plane_copy(vka_img *s, vka_img *d, VkImageSubresourceLayers
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .image = d->img,
-        .subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, ds.mipLevel, 1, ds.baseArrayLayer, ds.layerCount}
+        .subresourceRange = {d->aspect, ds.mipLevel, 1, ds.baseArrayLayer, ds.layerCount}
     };
     vk.vkCmdPipelineBarrier(g_cb,
         VK_PIPELINE_STAGE_TRANSFER_BIT,
-        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         0, 0, NULL, 0, NULL, 1, &ib_dst);
 
-    vka_barrier(g_cb);
     vka_img_written(d);
+    vka_barrier(g_cb);
     g_stat_ops++;
     static _Atomic int noted;
     if (!atomic_exchange(&noted, 1)) {

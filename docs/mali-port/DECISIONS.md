@@ -1,0 +1,21 @@
+# Architectural Decisions & Checkpoints
+
+## Decisions
+
+### ADR-001: Authoritative Project Memory Location (`2026-11-26`)
+- **Context**: `dm/tools/tests/test_docs.py` enforces a strict 1,500-word maximum on `AGENTS.md` (currently right at the limit) and validates relative links across Markdown files. Root files `PROJECT_CONTEXT.md` and `MALI_PLAN.md` contain legacy notes including unverified claims (e.g., wrong game title FC 24/25 instead of FC 27, external `build_test` path, pre-`d44b76a` test state).
+- **Decision**: Keep `AGENTS.md` concise (`<= 1500` words) as the entry-point rulebook pointing to `docs/mali-port/`. Maintain detailed verified state, roadmap, and decisions under `docs/mali-port/`. Keep `PROJECT_CONTEXT.md` and `MALI_PLAN.md` untouched in the tree (rule: never delete existing working files) and mark them superseded in `docs/mali-port/README.md`.
+
+### ADR-002: Software BCn Decoder License Check (`2026-11-26`)
+- **Context**: `dm/peanuts/third_party/bc_decoder` (`bc_decoder.h`, `bc_decoder.cpp`) is already integrated in `android/host/CMakeLists.txt` via `vka_bc_dec.cpp`.
+- **Verification**: Header states `SPDX-License-Identifier: MPL-2.0` (Skyline Team, derived from SwiftShader). `android/README.md` notes the default Android APK (with Lossless Scaling framegen `NX_LSFG=ON`) is distributed under `GPL-3.0-or-later`. MPL-2.0 files are compatible for use under the existing project structure; keep license headers intact.
+
+### ADR-003: Preservation of Adreno/Turnip Path (`2026-11-26`)
+- **Decision**: All Mali-specific fallbacks and staging/copy-mode paths remain strictly gated by capability checks or `V.mali_staging` (`DM_VK_MALI_STAGING=1`), leaving Adreno (`placed` / `fd_alias`) and Turnip paths functionally unaltered.
+
+## Git Checkpoints
+
+| Commit | Branch | Milestone | Summary | Verification |
+|---|---|---|---|---|
+| `aad5e71` | `exp-gpt` | Baseline | Independent `dev.nxnative.peanutmali.gpt` (`Peanut Mali GPT`) identity over `52f0934` | `git diff` verified |
+| *(pending)* | `mali-port-dev` | Phase 01 | Preservation audit, `.gitignore` rules, `AGENTS.md`, and `docs/mali-port/` baseline checkpoint | `test_docs.py`, `test_android_games.py`, `test_vk_android_abi.py` |

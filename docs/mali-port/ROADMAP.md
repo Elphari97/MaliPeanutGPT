@@ -1,0 +1,38 @@
+# MaliPeanutGPT — Milestone Roadmap
+
+Only execute the currently assigned milestone. Do not advance automatically without user confirmation.
+
+## Milestone 0 — Initialization & Project Memory (CURRENT)
+- **Goal**: Establish persistent project documentation (`AGENTS.md`, `docs/mali-port/*`), verify workspace/git state against historical notes, and verify build toolchain availability without modifying the Vulkan renderer.
+- **Status**: Complete (pending user review).
+
+## Milestone 1 — Reproduce APK Build & Device Baseline Verification
+- **Goal**: Build `Peanut Mali GPT` (`dev.nxnative.peanutmali.gpt`, `-PnxGames=0100C49025D3E000`) cleanly from `HEAD` (`aad5e71`), install on Xiaomi 15T Pro (no root), and verify exact runtime behavior and logs for EA SPORTS FC 27 (`0100C49025D3E000`).
+- **Deliverables**:
+  - Verified APK build instructions (Windows + `GRADLE_USER_HOME` / signing / `nxPackEngine` status).
+  - Real device run log, `logcat`, Readiness output, and symptom confirmation (`DM_VK_MALI_STAGING=1` vs default).
+  - Updated `STATE.md` distinguishing actual `HEAD` behavior from the older APK report.
+
+## Milestone 2 — Mali-G925 Stock Driver Capability Probe & Zero-Copy Analysis
+- **Goal**: Collect full Vulkan capability facts from Xiaomi 15T Pro's stock Mali-G925 driver (extensions, memory types, `VK_EXT_external_memory_host`, `VK_EXT_map_memory_placed`, `VK_KHR_external_memory_fd`, `AHardwareBuffer`, format properties, subgroup properties) and implement honest readiness reporting (`vka_readiness.c`) without faking capabilities.
+- **Decision Gate**: Determine whether functional zero-copy memory is supported on stock Mali-G925 driver or whether Copy Mode (shadow/staging) is required.
+
+## Milestone 3 — Correct Guest↔GPU Memory Architecture (Zero-Copy and/or Copy Mode)
+- **Goal**: Fix memory synchronization root causes:
+  - Resolve virtual/sparse pool addresses (`vka_gpu_addr_run` / `nvn_sparse_run`) before shadow sync (or zero-copy mapping).
+  - Fix `vka_mali_sync_ro` cache indexing, size limits (>16 MiB), and synchronization.
+  - Implement required GPU->CPU synchronization (`vka_mali_sync_from_gpu` / indirect / readback paths) where GPU writes are observed by CPU or sparse/virtual aliases.
+  - Implement functional zero-copy if Milestone 2 proves hardware/driver support, with clean Copy Mode fallback.
+- **Constraint**: Preserve Adreno/Turnip behavior (`mali_staging == 0` / non-Mali path unchanged).
+
+## Milestone 4 — Root-Cause Graphics Fixes (Menus, Banners/Intro, Pitch, Players, Outlines)
+- **Goal**: Using device logs, `DM_VK_*` diagnostics, and `DM_NVN_CAPTURE` / `nxreplay`, isolate and fix each verified rendering bug:
+  - Missing menus & black/striped banners/intro graphics (check `bcrt` flush/update path, `mali_bc_dec`, linear pitch/stride, `copy_t2t`/`copy_bt`, UI render targets).
+  - Invisible pitch, invisible players, outlines-only objects (check sparse buffer sync, indirect/MDI draws, descriptor bindings, subgroup 1-lane rewrites, depth/stencil copies, `prewarm`/PSO compilation).
+- **Constraint**: Fix root causes, no silent skips or fake stubs.
+
+## Milestone 5 — Complete Graphics Verification & Adreno Regression Audit
+- **Goal**: Verify full match rendering on Xiaomi 15T Pro (menus, intro, banners, pitch, players, stadium, HUD) and verify Adreno/Turnip code paths remain clean and unaffected (`git diff` audit + unit tests).
+
+## Milestone 6 — Performance & Memory Optimization
+- **Goal**: Only after complete graphics are restored: optimize memory type selection (`HOST_CACHED`), incremental/dirty-tracked sync instead of redundant `memcpy`, BCn decode caching/threading, and frame pacing on Dimensity 9400+ / Mali-G925.

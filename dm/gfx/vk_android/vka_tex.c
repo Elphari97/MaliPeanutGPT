@@ -893,6 +893,22 @@ int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+int vka_tex_gw_pending_fence(uint64_t addr, uint64_t n, uint64_t since_seq, int *need_flush, uint64_t *wait_fence) {
+    *need_flush = 0; *wait_fence = 0;
+    if (!n || !g_ngw) return 0;
+    uint64_t done = vka_done();
+    int any = 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int i = g_ngw - 1; i >= 0; i--) {
+        if (g_gw[i].seq <= since_seq) break;
+        if (g_gw[i].lo < addr + n && addr < g_gw[i].hi) {
+            if (!g_gw[i].fence) { *need_flush = 1; any = 1; break; }
+            if (g_gw[i].fence > done) { if (g_gw[i].fence > *wait_fence) *wait_fence = g_gw[i].fence; any = 1; }
+        }
+    }
+    pthread_mutex_unlock(&g_tmu);
+    return any;
+}
 // PEANUTS end
 // Stores through raw global memory (an address the shader loaded: dmsh_abi.h DMSH_GMEM_LOG_*) land where only the GPU knows: each draw or dispatch with such stores gets a write
 // log of its own, read once its submission is done; its pools (or, in an older ABI's page-hash log, its pages) become writes of unknown bytes, done (the images over them are
@@ -1198,7 +1214,10 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
         if (sync_off < t->L.size) {
             if (sync_off + sync_len > t->L.size) sync_len = t->L.size - sync_off;
             if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
-            if (sync_len) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
+            if (sync_len) {
+                if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 0)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
+                else vka_mali_sync_invalidate_range((uintptr_t)t->mem + sync_off, sync_len);
+            }
         }
     }
     if (tbuf) { tbuf_rows_copy(im, t, cb, r0, r1, &g_rows_up); return 1; }   // PEANUTS: tbuf (see above)
@@ -1228,7 +1247,10 @@ static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb,
     if (V.mali_staging && t->mem && t->L.size && lo < hi && lo < t->L.size) {
         size_t sync_len = hi > t->L.size ? t->L.size - lo : hi - lo;
         if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
-        if (sync_len) vka_mali_sync_to_gpu((uintptr_t)t->mem + lo, sync_len);
+        if (sync_len) {
+            if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 0)) vka_mali_sync_to_gpu((uintptr_t)t->mem + lo, sync_len);
+            else vka_mali_sync_invalidate_range((uintptr_t)t->mem + lo, sync_len);
+        }
     }
     uint64_t up = 0;
     uint8_t *bst = NULL; uint32_t bst_cap = 0;
@@ -4064,6 +4086,38 @@ static void mali_bc_alias_sync_locked(VkCommandBuffer cb, vka_img *src, vka_img 
              (unsigned long long)dst->serial, dst->w, dst->h, dst->d.format, nreg, (const void *)src->mem);
 }
 
+typedef struct { uint64_t serial, bytes; uint32_t w, h, fmt, tgt, gw_n, dirty_n; } m5c_tex_stat_t;
+enum { M5C_TSTAT_N = 64 };
+static m5c_tex_stat_t g_m5c_tstat[M5C_TSTAT_N];
+static int g_m5c_ntstat;
+static uint64_t g_m5c_prep_n, g_m5c_gw_sync_ns, g_m5c_gw_up_ns, g_m5c_dirty_scan_ns, g_m5c_dirty_up_ns, g_m5c_desc_ns;
+
+static void m5c_tstat_note(const vka_img *im, uint64_t bytes, int is_gw) {
+    if (!V.mali_staging || !im) return;
+    int slot = -1;
+    for (int i = 0; i < g_m5c_ntstat; i++) {
+        if (g_m5c_tstat[i].serial == im->serial) { slot = i; break; }
+    }
+    if (slot < 0) {
+        if (g_m5c_ntstat < M5C_TSTAT_N) {
+            slot = g_m5c_ntstat++;
+        } else {
+            slot = 0;
+            for (int i = 1; i < M5C_TSTAT_N; i++) if (g_m5c_tstat[i].bytes < g_m5c_tstat[slot].bytes) slot = i;
+            if (g_m5c_tstat[slot].bytes >= bytes) return;
+        }
+        g_m5c_tstat[slot] = (m5c_tex_stat_t){im->serial, 0, im->w, im->h, im->d.format, im->d.target, 0, 0};
+    }
+    g_m5c_tstat[slot].bytes += bytes;
+    if (is_gw) g_m5c_tstat[slot].gw_n++; else g_m5c_tstat[slot].dirty_n++;
+}
+
+typedef struct { uint64_t lo, hi; } m5c_gw_span_t;
+static int m5c_gw_span_cmp(const void *a, const void *b) {
+    const m5c_gw_span_t *x = a, *y = b;
+    return x->lo < y->lo ? -1 : x->lo > y->lo ? 1 : 0;
+}
+
 void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image retirement covers the recording submission
     bindless_init();
     nvn_pool_use(1);   // the re-uploads below read guest storage: no pool is finalized (and unmapped) under them. Taken before g_tmu, as write_tex does
@@ -4188,13 +4242,28 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                 qsort(by, (size_t)nby, sizeof *by, img_by_mem);
             }
         }
+        uint64_t m5c_t0 = now_ns();
         if (V.mali_staging) {
+            static m5c_gw_span_t *spans; static int sp_cap;
+            int nsp = 0;
             for (int i = 0; i < g_ngw; i++) {
                 gw_t *w = &g_gw[i];
-                if (w->fence && w->fence <= done && w->hi > w->lo)
-                    vka_mali_sync_from_gpu(w->lo, w->hi - w->lo);
+                if (w->fence && w->fence <= done && w->hi > w->lo) {
+                    if (nsp == sp_cap) { sp_cap = sp_cap ? sp_cap * 2 : 128; spans = realloc(spans, (size_t)sp_cap * sizeof *spans); }
+                    spans[nsp++] = (m5c_gw_span_t){w->lo, w->hi};
+                }
             }
+            if (nsp > 1) qsort(spans, (size_t)nsp, sizeof *spans, m5c_gw_span_cmp);
+            uint64_t mlo = 0, mhi = 0;
+            for (int i = 0; i < nsp; i++) {
+                if (!mhi) { mlo = spans[i].lo; mhi = spans[i].hi; }
+                else if (spans[i].lo <= mhi) { if (spans[i].hi > mhi) mhi = spans[i].hi; }
+                else { vka_mali_sync_from_gpu(mlo, mhi - mlo); mlo = spans[i].lo; mhi = spans[i].hi; }
+            }
+            if (mhi > mlo) vka_mali_sync_from_gpu(mlo, mhi - mlo);
         }
+        uint64_t m5c_t1 = now_ns();
+        g_m5c_gw_sync_ns += m5c_t1 - m5c_t0;
         for (int i = 0; i < g_ngw; i++) {
             gw_t *w = &g_gw[i];
             if (!w->fence || w->fence > done) { g_gw[k++] = *w; continue; }
@@ -4206,6 +4275,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                 if (keep && !GW_TAKES(im)) continue;
                 tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
                 if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
+                m5c_tstat_note(im, im->L.size, 1);
                 g_gw_late++; atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_gw, 1, memory_order_relaxed); if (g_gw_late <= 8 || !(g_gw_late & (g_gw_late - 1))) VLOG("textures re-uploaded after a GPU write into their storage: %llu (uploads that applied pending GPU writes: %llu; pages raw global memory stores wrote: %llu)", (unsigned long long)g_gw_late, (unsigned long long)g_gw_over, (unsigned long long)g_gml_pages);
                 if (g_gw_late <= 8) VLOG("texture serial %llu %ux%u format %#x: a GPU write into its storage (%s %#llx+%#llx) is done, re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format,
                                           w->kind == GW_COPY ? "copy" : w->kind == GW_FILL ? "fill" : w->kind == GW_UPDATE ? "inline update" : "store", (unsigned long long)w->lo, (unsigned long long)(w->hi - w->lo));
@@ -4215,6 +4285,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         }
         #undef GW_TAKES
         g_ngw = k;
+        g_m5c_gw_up_ns += now_ns() - m5c_t1;
     }
     // Tracked images whose pages the CPU wrote since their last upload (a write to a protected page moves the dirty clock, so nothing is scanned while it stands still)
     // Sparse pools' textures also when a mapping request came since (the page table's generation moved)
@@ -4226,6 +4297,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     static int g_wbf_wait; static uint64_t g_wbf_up, g_wbf_waits; int g_wbf_on = VKA_ENV("DM_VK_WB_FOLLOW", 1) != 0; uint64_t done = vka_done();   // g_wbf_wait: a GPU-written linear texture waited for its copy-back in the last scan
     int full_scan = now != seen || vnow != vseen || vid_new;   // (else the scan runs only for the images that waited for a copy-back: vka_wbfollow.h wbf_visit)
     if (full_scan || g_wbf_wait) {
+        uint64_t m5c_ds0 = now_ns();
         seen = now; vseen = vnow; vw_seen = vw; ve_seen = ve; g_wbf_wait = 0;
         for (int i = 0; i < g_nlive; i++) {
             vka_img *im = g_live[i];
@@ -4287,14 +4359,19 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             if (wbf) { uint64_t k = ++g_wbf_up; if (k <= 4 || !(k & (k - 1))) VLOG("texture serial %llu %ux%u format %#x: the CPU wrote it after its copy-back, its written part uploaded (%llu so far; %llu scans waited for a copy-back; DM_VK_WB_FOLLOW=0 turns this off)",
                                                                          (unsigned long long)im->serial, im->w, im->h, im->d.format, (unsigned long long)k, (unsigned long long)g_wbf_waits); }
             int rows = VKA_ENV("DM_VK_ROWS", 1);
-            if (rows && upload_rows_tracked(im, &t, cb, lo, hi)) { atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed); continue; }
-            if (upload_bands_tracked(im, &t, cb, lo, hi, im->stamp)) { atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed); if (g_reup++ < 8) VLOG("texture serial %llu %ux%u format %#x: the bands of its storage that changed re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format); continue; }
+            uint64_t m5c_du0 = now_ns();
+            if (rows && upload_rows_tracked(im, &t, cb, lo, hi)) { atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed); m5c_tstat_note(im, hi > lo ? hi - lo : im->L.size, 0); g_m5c_dirty_up_ns += now_ns() - m5c_du0; continue; }
+            if (upload_bands_tracked(im, &t, cb, lo, hi, im->stamp)) { atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed); m5c_tstat_note(im, hi > lo ? hi - lo : im->L.size, 0); g_m5c_dirty_up_ns += now_ns() - m5c_du0; if (g_reup++ < 8) VLOG("texture serial %llu %ux%u format %#x: the bands of its storage that changed re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format); continue; }
             upload_tracked(im, &t, cb);
             atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed);
+            m5c_tstat_note(im, im->L.size, 0);
+            g_m5c_dirty_up_ns += now_ns() - m5c_du0;
             if (g_reup++ < 8) VLOG("texture serial %llu %ux%u format %#x flags %#x target %d: its storage changed, re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format, im->d.flags, im->d.target);
         }
+        g_m5c_dirty_scan_ns += now_ns() - m5c_ds0;
     }
     nvn_pool_use(0);   // (write_tex takes it again for each ID, after letting g_tmu go: never twice on one thread)
+    uint64_t m5c_desc0 = now_ns();
     if (!g_set) { g_ntd = g_nsd = 0; if (g_tdflag) memset(g_tdflag, 0, 1 << 20); if (g_sdflag) memset(g_sdflag, 0, 4096 * 4); pthread_mutex_unlock(&g_tmu); return; }
     enum { BATCH = 64 }; VkWriteDescriptorSet w[BATCH]; VkDescriptorImageInfo ii[BATCH]; int nw = 0;
     for (int k = 0; k < g_ntd; k++) {
@@ -4315,6 +4392,26 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     }
     g_nsd = 0;
     if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);
+    g_m5c_desc_ns += now_ns() - m5c_desc0;
+    if (V.mali_staging && (++g_m5c_prep_n % 300) == 0) {
+        VLOG("M5C texprof (%llu prepares): gw_sync %.1f ms, gw_up %.1f ms, dirty_scan %.1f ms (dirty_up %.1f ms), desc %.1f ms",
+             (unsigned long long)g_m5c_prep_n, g_m5c_gw_sync_ns / 1e6, g_m5c_gw_up_ns / 1e6,
+             g_m5c_dirty_scan_ns / 1e6, g_m5c_dirty_up_ns / 1e6, g_m5c_desc_ns / 1e6);
+        int top[4] = {-1, -1, -1, -1};
+        for (int i = 0; i < g_m5c_ntstat; i++) {
+            for (int r = 0; r < 4; r++) {
+                if (top[r] < 0 || g_m5c_tstat[i].bytes > g_m5c_tstat[top[r]].bytes) {
+                    for (int s = 3; s > r; s--) top[s] = top[s - 1];
+                    top[r] = i; break;
+                }
+            }
+        }
+        for (int r = 0; r < 4 && top[r] >= 0; r++) {
+            m5c_tex_stat_t *ts = &g_m5c_tstat[top[r]];
+            VLOG("M5C texprof top#%d: serial %llu %ux%u fmt %#x tgt %u, gw %u dirty %u, %.2f MB",
+                 r + 1, (unsigned long long)ts->serial, ts->w, ts->h, ts->fmt, ts->tgt, ts->gw_n, ts->dirty_n, ts->bytes / (1024.0 * 1024.0));
+        }
+    }
     pthread_mutex_unlock(&g_tmu);
 }
 

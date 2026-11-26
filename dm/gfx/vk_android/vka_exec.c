@@ -1212,8 +1212,15 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         }
         if (V.mali_staging && vka_tex_gw_since(c->src, span, 0)) {
             uint64_t rwt0 = now_ns();
-            if (vka_tex_gw_since(c->src, span, g_readback_safe_seq))
+            if (VKA_ENV("DM_VK_MALI_BATCH_READBACK", 1)) {
+                int need_flush = 0; uint64_t wait_fence = 0;
+                if (vka_tex_gw_pending_fence(c->src, span, g_readback_safe_seq, &need_flush, &wait_fence)) {
+                    if (need_flush) flush_wait_cb();
+                    else if (wait_fence) vka_wait_done(wait_fence, vka_hang_ns());
+                }
+            } else if (vka_tex_gw_since(c->src, span, g_readback_safe_seq)) {
                 flush_wait_cb();
+            }
             vka_mali_sync_from_gpu(c->src, span);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);

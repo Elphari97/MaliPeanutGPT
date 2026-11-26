@@ -402,6 +402,17 @@ static void post_run(void *ops_, int n) {   // the completion thread, in submiss
 // Without timestamps on the queue the frame reads -1 (no GPU time) instead of 0
 static struct { PFN_vkCreateQueryPool create; PFN_vkCmdResetQueryPool reset; PFN_vkCmdWriteTimestamp write; PFN_vkGetQueryPoolResults get; } qf;
 static VkQueryPool g_qp; static int g_ts_ok = -1; static double g_ts_ns;   // nanoseconds per tick
+enum { M5C_STEPS = 128 };
+static VkQueryPool g_stall_qp;
+typedef struct { char kind; uint8_t closed; uint16_t part; uint32_t a, b, c, val0, val1; uint64_t key, key2; } m5c_step_t;
+static m5c_step_t g_slot_steps[8][M5C_STEPS];
+static uint32_t g_slot_nsteps[8];
+static int g_step_open[8];
+typedef struct { VkCommandBuffer cb; VkPipelineStageFlagBits stage; uint32_t q; } m5c_ts_arg;
+static void m5c_ts_write(const void *p) {
+    m5c_ts_arg a; memcpy(&a, p, sizeof a);
+    if (g_stall_qp) qf.write(a.cb, a.stage, g_stall_qp, a.q);
+}
 enum { GRING = 64 };
 static struct { _Atomic uint64_t frame, ns, t0, t1, span; _Atomic int pending; } g_gpu[GRING];
 static uint64_t g_slot_frame[8]; static uint8_t g_slot_ts[8]; static uint32_t g_slot_parts[8]; static uint32_t g_part_seen;
@@ -422,6 +433,26 @@ void vka_m5b_note_dispatch(uint64_t cs, uint64_t ind_addr) {
     p->dispatches++;
     if (ind_addr) { p->ind_dispatches++; p->last_ind = ind_addr; }
     p->last_cs = cs;
+}
+void vka_m5c_step_begin(VkCommandBuffer cb, char kind, uint32_t a, uint32_t b, uint32_t c, uint64_t key, uint64_t key2) {
+    if (!g_stall_qp || !cb || g_step_open[g_cur_slot]) return;
+    uint32_t n = g_slot_nsteps[g_cur_slot];
+    if (n >= M5C_STEPS) return;
+    g_slot_steps[g_cur_slot][n] = (m5c_step_t){kind, 0, (uint16_t)(g_cur_part + 1), a, b, c, (uint32_t)g_stat_draws, 0, key, key2};
+    g_step_open[g_cur_slot] = 1;
+    m5c_ts_arg ta = {cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_cur_slot * (2 * M5C_STEPS) + 2 * n};
+    if (!vka_enc_call(m5c_ts_write, &ta, sizeof ta)) m5c_ts_write(&ta);
+}
+void vka_m5c_step_end(VkCommandBuffer cb, uint32_t val) {
+    if (!g_stall_qp || !cb || !g_step_open[g_cur_slot]) return;
+    uint32_t n = g_slot_nsteps[g_cur_slot];
+    g_step_open[g_cur_slot] = 0;
+    if (n >= M5C_STEPS) return;
+    g_slot_steps[g_cur_slot][n].closed = 1;
+    g_slot_steps[g_cur_slot][n].val1 = val ? val : (uint32_t)g_stat_draws;
+    g_slot_nsteps[g_cur_slot] = n + 1;
+    m5c_ts_arg ta = {cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_cur_slot * (2 * M5C_STEPS) + 2 * n + 1};
+    if (!vka_enc_call(m5c_ts_write, &ta, sizeof ta)) m5c_ts_write(&ta);
 }
 void vka_m5b_stall_dump(uint64_t fence) {
     m5b_part_t *p = &g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK];
@@ -444,6 +475,10 @@ static int ts_init(void) {
     qf.write = (PFN_vkCmdWriteTimestamp)vk.vkGetDeviceProcAddr(V.dev, "vkCmdWriteTimestamp"); qf.get = (PFN_vkGetQueryPoolResults)vk.vkGetDeviceProcAddr(V.dev, "vkGetQueryPoolResults");
     VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = NSLOT * QPS};
     if (!qf.create || !qf.reset || !qf.write || !qf.get || qf.create(V.dev, &ci, NULL, &g_qp)) { VRED("GPU time: no timestamp query pool"); return 0; }
+    if (V.mali_staging && VKA_ENV("DM_VK_M5C_STALL_TS", 1)) {
+        VkQueryPoolCreateInfo sci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = NSLOT * 2 * M5C_STEPS};
+        if (qf.create(V.dev, &sci, NULL, &g_stall_qp)) g_stall_qp = VK_NULL_HANDLE;
+    }
     g_ts_ns = V.props.limits.timestampPeriod; g_ts_ok = 1;
     VLOG("GPU time: timestamps at %.2f ns a tick", g_ts_ns);
     return 1;
@@ -478,6 +513,33 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
                  (unsigned long long)pi->copies, (unsigned long long)pi->flush_waits,
                  (unsigned long long)pi->last_vs, (unsigned long long)pi->last_fs,
                  (unsigned long long)pi->last_cs, (unsigned long long)pi->last_ind);
+            if (g_stall_qp && g_slot_nsteps[slot] > 0) {
+                uint32_t ns = g_slot_nsteps[slot]; if (ns > M5C_STEPS) ns = M5C_STEPS;
+                uint64_t st[2 * M5C_STEPS];
+                if (!qf.get(V.dev, g_stall_qp, slot * (2 * M5C_STEPS), 2 * ns, sizeof st, st, 8, VK_QUERY_RESULT_64_BIT)) {
+                    uint32_t top_i[12]; double top_ms[12] = {0}; int ntop = 0;
+                    for (uint32_t si = 0; si < ns; si++) {
+                        if (!g_slot_steps[slot][si].closed) continue;
+                        double sms = st[2 * si + 1] > st[2 * si] ? (st[2 * si + 1] - st[2 * si]) * g_ts_ns / 1e6 : 0.0;
+                        if (ntop < 12 || sms > top_ms[ntop - 1]) {
+                            int pos = ntop < 12 ? ntop++ : 11;
+                            while (pos > 0 && top_ms[pos - 1] < sms) { top_ms[pos] = top_ms[pos - 1]; top_i[pos] = top_i[pos - 1]; pos--; }
+                            top_ms[pos] = sms; top_i[pos] = si;
+                        }
+                    }
+                    for (int k_i = 0; k_i < ntop; k_i++) {
+                        m5c_step_t *ms_p = &g_slot_steps[slot][top_i[k_i]];
+                        if (ms_p->kind == 'R')
+                            VLOG("M5C stall step #%d (part %u): %.2f ms RP %ux%u targets=%u depth=%llu classic=%llu",
+                                 k_i + 1, ms_p->part, top_ms[k_i], ms_p->a, ms_p->b, ms_p->c,
+                                 (unsigned long long)ms_p->key, (unsigned long long)ms_p->key2);
+                        else
+                            VLOG("M5C stall step #%d (part %u): %.2f ms CS key=%016llx groups=%ux%ux%u shared=%llu",
+                                 k_i + 1, ms_p->part, top_ms[k_i], (unsigned long long)ms_p->key,
+                                 ms_p->a, ms_p->b, ms_p->c, (unsigned long long)ms_p->key2);
+                    }
+                }
+            }
         }
         uint64_t s0 = (uint64_t)(t[0] * g_ts_ns), s1 = (uint64_t)(t[2 * np - 1] * g_ts_ns);
         atomic_fetch_add(&g_gpu[k].ns, (uint64_t)(busy * g_ts_ns)); atomic_fetch_add(&g_gpu[k].span, s1 - s0);
@@ -607,6 +669,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     vka_gbar_cb(g_cb);   // the game's barriers between dispatches (vka_gbar.c) follow this command buffer
     if (ts_init()) {
         qf.reset(g_cb, g_qp, k * QPS, QPS); qf.write(g_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, k * QPS);
+        if (g_stall_qp) { qf.reset(g_cb, g_stall_qp, k * (2 * M5C_STEPS), 2 * M5C_STEPS); g_slot_nsteps[k] = 0; g_step_open[k] = 0; }
         g_slot_frame[k] = g_frame; g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; gpu_tag_begin(g_frame);
         g_cur_slot = k; g_cur_part = 0; memset(g_part_info[k], 0, sizeof g_part_info[k]);
         { static uint64_t last_diag_f; if (V.mali_staging && g_frame >= last_diag_f + 300) { last_diag_f = g_frame; vka_m5b_diag_log("frame-300"); } }

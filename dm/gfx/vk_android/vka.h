@@ -748,3 +748,5 @@ void vka_m5b_diag_log(const char *tag);
 void vka_m5b_stall_dump(uint64_t fence);
 void vka_m5b_note_draw(uint64_t vs, uint64_t fs, uint64_t ind_addr);
 void vka_m5b_note_dispatch(uint64_t cs, uint64_t ind_addr);
+void vka_m5c_step_begin(VkCommandBuffer cb, char kind, uint32_t a, uint32_t b, uint32_t c, uint64_t key, uint64_t key2);
+void vka_m5c_step_end(VkCommandBuffer cb, uint32_t val);

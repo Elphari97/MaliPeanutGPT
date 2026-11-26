@@ -256,7 +256,8 @@ uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan mem
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);    // guest RAM → shadow buffer (before GPU reads it, un-cached)
 void vka_mali_sync_ro(uint64_t addr, uint64_t size);        // cached sync for read-mostly buffers (SSBO, index)
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);  // shadow buffer → guest RAM (after GPU writes it, e.g. compute SSBO)
-void vka_mali_sync_reset(void);                             // invalidate Mali shadow sync cache
+void vka_mali_sync_reset(void);
+void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);                             // invalidate Mali shadow sync cache
 
 // ---------- Textures (vka_tex.c) ----------
 typedef struct {

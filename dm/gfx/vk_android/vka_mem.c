@@ -740,6 +740,7 @@ static void unplace(const seg_t *sp) {
     // the guest pages at [lo, hi) remain intact (Rule 1).
     if (s.mali_mapped) {
         static int nl; if (nl++ < 4) VLOG("Mali shadow buffer %#lx+%#zx given back (DM_VK_MALI_STAGING)", (unsigned long)s.lo, n);
+        vka_mali_sync_invalidate_range((uint64_t)s.lo, (uint64_t)n);
         atomic_fetch_add(&vka_seg_gen, 1);
         seg_t *copy = malloc(sizeof *copy);
         if (copy) {
@@ -1095,6 +1096,7 @@ typedef struct {
     uint64_t lo;
     uint64_t hi;
     uint32_t epoch;
+    uint8_t is_vpool;
 } mali_sync_entry;
 
 static mali_sync_entry g_mali_sync_cache[MALI_SYNC_CACHE_SIZE];
@@ -1129,6 +1131,25 @@ void vka_m5b_diag_log(const char *tag) {
 void vka_mali_sync_reset(void) {
     atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_resets, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_mali_sync_epoch, 1, memory_order_relaxed);
+}
+
+void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size) return;
+    if (!VKA_ENV("DM_VK_MALI_RANGE_INVAL", 1)) {
+        vka_mali_sync_reset();
+        return;
+    }
+    uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
+    uint32_t ep = atomic_load_explicit(&g_mali_sync_epoch, memory_order_relaxed);
+    pthread_mutex_lock(&g_mali_cache_mu);
+    for (int i = 0; i < MALI_SYNC_CACHE_SIZE; i++) {
+        if (g_mali_sync_cache[i].epoch == ep &&
+            (g_mali_sync_cache[i].is_vpool || (g_mali_sync_cache[i].lo < end && addr < g_mali_sync_cache[i].hi))) {
+            g_mali_sync_cache[i].epoch = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_mali_cache_mu);
+    atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_range_invals, 1, memory_order_relaxed);
 }
 
 static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
@@ -1203,19 +1224,25 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
 
     mali_sync_dir(addr, size, 1);
 
+    pthread_rwlock_rdlock(&g_rw);
+    int si = sg_find((uintptr_t)addr);
+    uint8_t is_vp = !(si >= 0 && (uintptr_t)addr < g_sg[si].hi && g_sg[si].mali_mapped);
+    pthread_rwlock_unlock(&g_rw);
+
     pthread_mutex_lock(&g_mali_cache_mu);
     if (g_mali_sync_cache[victim].epoch == ep)
         atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_collisions, 1, memory_order_relaxed);
     g_mali_sync_cache[victim].lo = addr;
     g_mali_sync_cache[victim].hi = addr + size;
     g_mali_sync_cache[victim].epoch = ep;
+    g_mali_sync_cache[victim].is_vpool = is_vp;
     pthread_mutex_unlock(&g_mali_cache_mu);
 }
 
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
     atomic_fetch_add_explicit(&g_m5b_diag.gw_range_syncs, 1, memory_order_relaxed);
-    vka_mali_sync_reset();
+    vka_mali_sync_invalidate_range(addr, size);
     mali_sync_dir(addr, size, 0);
 }
 

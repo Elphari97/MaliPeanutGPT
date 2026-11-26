@@ -295,7 +295,7 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     }
     if (dst + n > UB.hi) UB.hi = dst + n;
     UB.seq++; UB.m_valid = 0;
-    vka_mali_sync_reset();
+    vka_mali_sync_invalidate_range(dst, n);
     vka_tex_gw_update(dst, n, data);
     { void inst_reset_on_ub(void); inst_reset_on_ub(); }
     return 1;

@@ -18,4 +18,5 @@
 | Commit | Branch | Milestone | Summary | Verification |
 |---|---|---|---|---|
 | `aad5e71` | `exp-gpt` | Baseline | Independent `dev.nxnative.peanutmali.gpt` (`Peanut Mali GPT`) identity over `52f0934` | `git diff` verified |
-| *(pending)* | `mali-port-dev` | Phase 01 | Preservation audit, `.gitignore` rules, `AGENTS.md`, and `docs/mali-port/` baseline checkpoint | `test_docs.py`, `test_android_games.py`, `test_vk_android_abi.py` |
+| `3d42b0e` | `mali-port-dev` | Phase 01 | Preservation audit, `.gitignore` rules, `AGENTS.md`, and `docs/mali-port/` baseline checkpoint | `test_docs.py`, `test_android_games.py`, `test_vk_android_abi.py` |
+| *(pending)* | `mali-port-dev` | Phase 02 | Reproducible build guide (`BUILD_GUIDE.md`), `scripts/mali_build.ps1`, baseline APK archived in `.mali-dev/artifacts/` | `assembleDebug` (`BUILD SUCCESSFUL`), `apksigner`, `aapt2`, SHA-256 `8847425A...` |

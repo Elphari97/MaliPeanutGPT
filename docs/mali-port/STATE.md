@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-11-26` (Milestone 0 — Initialization).
+Last verified: `2026-11-26` (Milestone 3 — Copy Mode memory & sync fixes verified on Xiaomi 15T Pro; ready for Milestone 4 graphics fixes).
 
 ## 1. Git & Workspace Verification
 
@@ -25,7 +25,56 @@ Last verified: `2026-11-26` (Milestone 0 — Initialization).
   3. Current `HEAD` (`aad5e71`) contains **three later commits** not in `1e401fa`: `d44b76a` (partial row/band texture upload staging sync in `vka_tex.c`), `52f0934` (doc update), and `aad5e71` (`applicationId` changed to `dev.nxnative.peanutmali.gpt`, `app_name` changed to `Peanut Mali GPT`).
   4. `PROJECT_CONTEXT.md` misidentifies `0100C49025D3E000` as "EA SPORTS FC 24 / FC 25". Actual profile files [game.tsv](../../dm/games/0100C49025D3E000/game.tsv) and [README.md](../../dm/games/0100C49025D3E000/README.md) confirm `0100C49025D3E000` is **EA SPORTS FC 27** (Frostbite 2025.1.2, SDK 22.2.0, renderer NRO `Engine.Render.Core2.PlatformNvn.nro`, builds `1.8d.6523` / `1.8d.f570`).
   5. `0100C49025D3E000` has no `readiness.tsv`, so it is NOT in `android/app/gradle.properties`'s `nxGames`; Gradle builds targeting it must pass `-PnxGames=0100C49025D3E000`.
-- **Conclusion**: Reproducing an APK build directly from `HEAD` (`aad5e71`) and capturing fresh device logs/screenshots on Xiaomi 15T Pro is required in **Milestone 1** before making any renderer changes.
+- **Conclusion**: Baseline APK was built at `mali-port-dev@3d42b0e+dirty` (`dev.nxnative.peanutmali.gpt`) and verified on Xiaomi 15T Pro in **Milestone 1** (log `0100C49025D3E000-20261126-142255.log`, `1151` lines + Kick Off screenshot).
+
+## 1A. Milestone 1 — Real-Device Baseline & Mali-G925 Facts (Xiaomi 15T Pro)
+
+- **Build & Env**: `Peanuts Native test · mali-port-dev@3d42b0e+dirty · signer af3f1f346201c66d`, `DM_LSFG=0`, `DM_VK_NDSR=4`, `DM_VK_PSO_ASYNC=2`, `DM_VK_MALI_STAGING=1`.
+- **Driver & Vulkan Capabilities (verbatim from device log)**:
+  - GPU / Driver: `Mali-G925-Immortalis MC12`, `Vulkan 1.3.278`, driver `v1.r49p1-03bet0.4505ac1771886c7c25f13653ad4cdff7` (`driver ID 9`, `version 0xc401000`, `the system's driver`), `RAM 11.0 GiB`, `Android SDK 37`.
+  - Readiness: `FAIL; ... missing (required): Placed memory maps; the player chose Try anyway`.
+  - Placed maps & FD alias: `vkMapMemory2 0, asked 0x780298f000, got 0x5ff9d3e000` (unavailable); `export allocation failed (-8)` (`VK_ERROR_FEATURE_NOT_PRESENT`).
+  - Memory & Descriptors: `guest memory type 0 (0x7)` (`DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT`, no `HOST_CACHED`), `max allocation 8192 MiB`, `at most 16384 allocations`; **`null descriptors no`** (all unbound/failed descriptors bind `g_zero.buf` / `g_sink.buf` / `placeholder()`), `push descriptors yes (32)`.
+  - Subgroups & Extensions: `subgroups: size 16, stages 0x3f30 (geometry NO, fragment yes, vertex NO)` -> all 6 shader stages forced to `one-invocation subgroups`; `attachment feedback loops: not on this device`; `graphics pipeline libraries: not on this device`; `mesh shading: not on this device`; `no VK_EXT_memory_budget`.
+- **Visual Output in Kick Off Match**:
+  - **Visible**: 2D radar/minimap (triangles, yellow dots, pitch lines), bottom-left/right player stamina/star/boot HUD bars, top-right `EA SPORTS FC LIVE` logo + performance overlay (`FPS 30`, `GPU 13.9 ms`, `GAME 3.8G`, `RAM 9.5/11.0G`, `DRV System`), top-left partial scoreboard/green+white bar, tiny pink player indicator `▼`.
+  - **Black / Invisible**: Menus (user navigated blind into Kick Off), banners, 3D pitch, 3D players, stadium.
+- **Verified Runtime Failures in Device Log**:
+  1. **`GROUP_ERROR_FATAL` Mali GPU MMU Fault (lines 1041–1044)**: `basep_event_dump_error <unknown>`, `Received a GROUP_ERROR_FATAL error on group(0)`, `sideband(0x5fef2ffa80), status(0x250002c2)` (MMU translation fault during 3D match).
+  2. **Virtual Pool (`vpool`) Sync & Resolution Mismatch (lines 261, 657)**: `[RED] virtual pool 0x4025fd4a00: aliasing physical pool pages is not yet on Android` and `virtual pool buffer 0x73d20dc3a0 resolves to 0x40954863a0 (240 of 240 bytes placed)`. `vka_mali_sync_ro` and `vka_addr` do not resolve virtual pool addresses, so virtual-pool VBOs/IBOs/SSBOs/UBOs/MDI args miss `sg_find` and bind unsynced shadow memory or `g_zero.buf`.
+  3. **Buffer Textures Re-Uploaded from Stale Guest RAM After GPU Writes (lines 965–1086, 1147)**: `textures re-uploaded after a GPU write into their storage: 1024 (uploads that applied pending GPU writes: 65; pages raw global memory stores wrote: 0)`. In Copy Mode, `vkCmdCopyBuffer` writes to the shadow `VkBuffer`, not guest RAM, and `vka_mali_sync_from_gpu` has 0 callers, so `vka_tex_prepare` overwrites 16384-wide buffer textures with stale pre-GPU guest RAM.
+  4. **Execution Continues**: Reached `frame 1964 (481.00 s)` (`255 -> 366 draws`, `23 render passes`, `46 clears / copies` per frame; `depth plane copy via staging buffer` and BCn CPU decode `0x48`/`0x50` ran cleanly; `draws skipped waiting 25`/`72` for async PSOs).
+
+## 1B. Milestone 2 — Stock Driver Capability Probe & Zero-Copy Decision Gate (`2026-11-26`)
+
+- **APK / Log**: `peanut-mali-gpt-0100C49025D3E000-milestone2-probe-3d42b0e-dirty-debug.apk` (SHA-256 `6ECA3884E1305CB1A62E9A458ADCA7836C7D27D4DDF3E43DF789DE9039A41289`), verified in device log `0100C49025D3E000-20261126-143605.log` (lines 89–106).
+- **Exact Probe Results on Xiaomi 15T Pro (`Mali-G925-Immortalis MC12`, `driver ID 9`, `0xc401000`)**:
+  - `placed maps`: NO (`vkMapMemory2 0, asked 0x7802893000, got 0x5ff9c92000`).
+  - `exported guest memory alias`: NO (`export allocation failed (-8)`).
+  - `host pointer zero-copy (VK_EXT_external_memory_host)`: **not on this device**.
+  - `AHB ext`: `1` (`VK_ANDROID_external_memory_android_hardware_buffer` present; allocates its own gralloc buffer rather than importing existing guest `mmap` pools).
+  - `memory types (4)`:
+    - `0:0x7(h0)` = `DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT` (used by `V.guest_type` and `place()`).
+    - `1:0xb(h0)` = `DEVICE_LOCAL | HOST_VISIBLE | HOST_CACHED` (non-coherent; requires explicit flush/invalidate if ever used in Milestone 6).
+    - `2:0x11(h0)` = `DEVICE_LOCAL | LAZILY_ALLOCATED`.
+    - `3:0x21(h1)` = `DEVICE_LOCAL | PROTECTED`.
+- **Decision Gate Result**: True zero-copy aliasing of guest RAM pools is **unsupported** on the stock Mali-G925 driver. **Copy Mode (`DM_VK_MALI_STAGING=1`) is mandatory**; Milestone 3 will fix Copy Mode's verified memory, virtual pool, GPU->CPU coherency, and `GROUP_ERROR_FATAL (0x250002c2)` bugs.
+
+## 1C. Milestone 3 — Copy Mode Memory & Sync Verification (`2026-11-26`)
+
+- **Changes (`vka_mem.c`, `vka_draw.c`, `vka_exec.c`, `vka_tex.c`, `vka_tbuf.c`)**:
+  - Unified `mali_sync_dir()` resolving NVN virtual pools (`nvn_sparse_run()` + `mtl_pool_need()`), removed the 16 MiB sync clamp, and fixed 4-way `vka_mali_sync_ro()` cache eviction + mutex protection.
+  - Switched `ubo_desc`, `mdi_ranges`, indirect draw/dispatch, `buf_copy`/`buf_fill`/`buf_update`, `vka_tbuf_view`, and `vka_tbuf_refresh` to `vka_gpu_addr*` + Copy Mode sync (`vka_mali_sync_ro` / `vka_mali_sync_to_gpu`).
+  - Added `!vka_tex_gw_since(..., 0)` guards so CPU->shadow syncs do not overwrite GPU-written shadow buffers.
+  - Added `vka_mali_sync_from_gpu()` in `vka_tex_prepare()` when `g_gw` writes retire, before buffer-texture re-uploads.
+  - Disabled `join()`, `contiguous_segs_due()`, and `compact()` on `mali_mapped` / `V.mali_staging` segments.
+- **Verified Results on Xiaomi 15T Pro (`milestone3-sync` / `milestone3-sync2`, log `0100C49025D3E000-20261126-144727.log`)**:
+  - `GROUP_ERROR_FATAL (0x250002c2)` Mali MMU fault **eliminated** across 1,608+ frames.
+  - **Restored 3D & UI**: Locker room 3D scene (Real Madrid / AS Roma crests, players, ball, lighting, floor shadows) and Team/Kit Select 3D room (players, stadium backdrop) now render.
+  - **Remaining Visual Bugs (Milestone 4)**:
+    1. Menu text missing / two dashed/striped rectangular grids on Team Select; small striped square in match HUD.
+    2. Player skin noise / striped arms & missing knees on Team Select models.
+    3. Kick Off 3D pitch & 3D players remain black (stadium roof silhouette, HUD, radar, and player marker render).
 
 ## 2. Verified Toolchain & Test Environment (Windows)
 

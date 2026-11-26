@@ -22,6 +22,7 @@ STUTTER-TEST*.md
 *.internal.md
 
 # MaliPeanutGPT local builds, artifacts, captures, logs, and private files
+/.mali-dev/
 /build/
 /build_*/
 /out/

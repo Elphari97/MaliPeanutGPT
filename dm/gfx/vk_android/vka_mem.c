@@ -1099,68 +1099,93 @@ typedef struct {
 
 static mali_sync_entry g_mali_sync_cache[MALI_SYNC_CACHE_SIZE];
 static _Atomic uint32_t g_mali_sync_epoch = 1;
+static pthread_mutex_t g_mali_cache_mu = PTHREAD_MUTEX_INITIALIZER;
 
 void vka_mali_sync_reset(void) {
     atomic_fetch_add_explicit(&g_mali_sync_epoch, 1, memory_order_relaxed);
 }
 
-void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
+static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
     if (!V.mali_staging || !size) return;
-    if (size > 16 * 1024 * 1024) size = 16 * 1024 * 1024;   // Clamp unbounded syncs
+    uint64_t cur = addr, rem = size;
+    while (rem) {
+        pthread_rwlock_rdlock(&g_rw);
+        int i = sg_find((uintptr_t)cur);
+        if (i >= 0 && (uintptr_t)cur < g_sg[i].hi) {
+            if (g_sg[i].mali_mapped) {
+                uint64_t avail = g_sg[i].hi - (uintptr_t)cur;
+                uint64_t chunk = rem < avail ? rem : avail;
+                uint8_t *shadow = (uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)cur - g_sg[i].lo);
+                if (to_gpu) memcpy(shadow, (const void *)(uintptr_t)cur, (size_t)chunk);
+                else memcpy((void *)(uintptr_t)cur, shadow, (size_t)chunk);
+                pthread_rwlock_unlock(&g_rw);
+                cur += chunk; rem -= chunk;
+                continue;
+            }
+            pthread_rwlock_unlock(&g_rw);
+            break;
+        }
+        pthread_rwlock_unlock(&g_rw);
 
-    pthread_rwlock_rdlock(&g_rw);
-    int i = sg_find((uintptr_t)addr);
-    if (i >= 0 && (uintptr_t)addr < g_sg[i].hi && g_sg[i].mali_mapped) {
-        uint64_t avail = g_sg[i].hi - (uintptr_t)addr;
-        if (size > avail) size = avail;
-        memcpy((uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)addr - g_sg[i].lo),
-               (const void *)(uintptr_t)addr, (size_t)size);
+        uint64_t physical = 0;
+        uint64_t mapped = nvn_sparse_run(cur, rem, &physical);
+        if (!mapped) break;
+        mtl_pool_need((const void *)(uintptr_t)physical, mapped, "Mali shadow buffer sync in virtual pool");
+        pthread_rwlock_rdlock(&g_rw);
+        int j = sg_find((uintptr_t)physical);
+        if (j >= 0 && (uintptr_t)physical < g_sg[j].hi && g_sg[j].mali_mapped) {
+            uint64_t avail = g_sg[j].hi - (uintptr_t)physical;
+            uint64_t chunk = mapped < avail ? mapped : avail;
+            if (chunk > rem) chunk = rem;
+            uint8_t *shadow = (uint8_t *)g_sg[j].mali_mapped + ((uintptr_t)physical - g_sg[j].lo);
+            if (to_gpu) memcpy(shadow, (const void *)(uintptr_t)physical, (size_t)chunk);
+            else memcpy((void *)(uintptr_t)physical, shadow, (size_t)chunk);
+            pthread_rwlock_unlock(&g_rw);
+            cur += chunk; rem -= chunk;
+        } else {
+            pthread_rwlock_unlock(&g_rw);
+            break;
+        }
     }
-    pthread_rwlock_unlock(&g_rw);
+}
+
+void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
+    mali_sync_dir(addr, size, 1);
 }
 
 void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
-    if (size > 16 * 1024 * 1024) size = 16 * 1024 * 1024;   // Clamp unbounded syncs
 
     uint32_t ep = atomic_load_explicit(&g_mali_sync_epoch, memory_order_relaxed);
     uint32_t h = (uint32_t)(((addr >> 6) ^ (addr >> 14)) & (MALI_SYNC_CACHE_SIZE - 1));
 
+    pthread_mutex_lock(&g_mali_cache_mu);
+    uint32_t victim = (h + (ep & 3)) & (MALI_SYNC_CACHE_SIZE - 1);
     for (int k = 0; k < 4; k++) {
         uint32_t idx = (h + k) & (MALI_SYNC_CACHE_SIZE - 1);
         if (g_mali_sync_cache[idx].epoch == ep &&
             g_mali_sync_cache[idx].lo <= addr &&
             g_mali_sync_cache[idx].hi >= (addr + size)) {
+            pthread_mutex_unlock(&g_mali_cache_mu);
             return;
         }
+        if (g_mali_sync_cache[idx].epoch != ep) victim = idx;
     }
+    pthread_mutex_unlock(&g_mali_cache_mu);
 
-    pthread_rwlock_rdlock(&g_rw);
-    int i = sg_find((uintptr_t)addr);
-    if (i >= 0 && (uintptr_t)addr < g_sg[i].hi && g_sg[i].mali_mapped) {
-        uint64_t avail = g_sg[i].hi - (uintptr_t)addr;
-        if (size > avail) size = avail;
-        memcpy((uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)addr - g_sg[i].lo),
-               (const void *)(uintptr_t)addr, (size_t)size);
-        g_mali_sync_cache[h].lo = addr;
-        g_mali_sync_cache[h].hi = addr + size;
-        g_mali_sync_cache[h].epoch = ep;
-    }
-    pthread_rwlock_unlock(&g_rw);
+    mali_sync_dir(addr, size, 1);
+
+    pthread_mutex_lock(&g_mali_cache_mu);
+    g_mali_sync_cache[victim].lo = addr;
+    g_mali_sync_cache[victim].hi = addr + size;
+    g_mali_sync_cache[victim].epoch = ep;
+    pthread_mutex_unlock(&g_mali_cache_mu);
 }
+
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
     vka_mali_sync_reset();
-    pthread_rwlock_rdlock(&g_rw);
-    int i = sg_find((uintptr_t)addr);
-    if (i >= 0 && (uintptr_t)addr < g_sg[i].hi && g_sg[i].mali_mapped) {
-        uint64_t avail = g_sg[i].hi - (uintptr_t)addr;
-        if (size > avail) size = avail;
-        memcpy((void *)(uintptr_t)addr,
-               (const uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)addr - g_sg[i].lo),
-               (size_t)size);
-    }
-    pthread_rwlock_unlock(&g_rw);
+    mali_sync_dir(addr, size, 0);
 }
 
 // Place [mem, mem+size) (page aligned out): its segments into *l (which may list some already: they take no second reference). Caller holds g_pl. *lg: the placed total
@@ -1379,6 +1404,7 @@ void mtl_pool_del(const void *mem) {
 // their bytes. Caller holds g_pl, on the replay thread at a submission's start with the queue idle (vka_mem_join_due). 1 = joined, 0 = not (the parts as they were)
 static void join_finish(seg_t *sp, seg_t *old, int cnt, seglist *l);
 static int join(int k0, int k1, seglist *l) {
+    if (V.mali_staging || g_sg[k0].mali_mapped) return 0;
     uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi; size_t n = hi - lo; int cnt = k1 - k0 + 1;
     seg_t s = {lo, hi, .refs = 1}; VkMemoryRequirements mr; VkResult r; void *p = NULL;
     if (!(s.buf = seg_buffer(n))) return 0;
@@ -1515,7 +1541,7 @@ static int contiguous_segs_due(void) {
     pthread_rwlock_rdlock(&g_rw);
     int due = 0;
     for (int i = 0; i < g_nsg - 1; i++) {
-        if (g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias) { due = 1; break; }
+        if (g_sg[i].hi == g_sg[i + 1].lo && !g_sg[i].fd_alias && !g_sg[i + 1].fd_alias && !g_sg[i].mali_mapped && !g_sg[i + 1].mali_mapped) { due = 1; break; }
     }
     pthread_rwlock_unlock(&g_rw);
     return due;
@@ -1681,7 +1707,7 @@ static int compact(uintptr_t lo, uintptr_t hi, int rw_held) {
     int k = sg_find(lo); if (k < 0 || g_sg[k].lo != lo || g_sg[k].hi != hi) return 0;   // given back (or placed again) since the scan
     // An exported alias (vka_fd_alias.h) is the host's own mmap of the memory's fd, and the driver's map of it lives elsewhere: unmap_placed would take that map
     // down and a placed map is not what the alias is (on a driver without placed maps it lands elsewhere and the host stops). The maps thread never picks one
-    if (g_sg[k].fd_alias) return 0;
+    if (g_sg[k].fd_alias || g_sg[k].mali_mapped || V.mali_staging) return 0;
     VkDeviceMemory mem = g_sg[k].mem; size_t n = hi - lo;
     nvn_dirty_hold((const void *)lo, n);   // (as place: no protection of the tracker's in the range until the swap ends)
     prun pr[MAXRUN]; int npr = prot_runs(lo, hi, pr, MAXRUN), exact = prot_known(pr, &npr, lo, hi);

@@ -177,7 +177,7 @@ static int init_once(void) {
 
     uint32_t nde = 0; vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, NULL);
     VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, de);
-    const char *dext[24]; uint32_t ndext = 0;
+    const char *dext[28]; uint32_t ndext = 0;
     { char q[700]; size_t qn = 0; q[0] = 0;   // the vendor's own extensions (tile properties, render pass transforms ...): what a tiler-specific path could use
       for (uint32_t i = 0; i < nde && qn < sizeof q; i++) if (strstr(de[i].extensionName, "_QCOM_")) qn += (size_t)snprintf(q + qn, sizeof q - qn, " %s", de[i].extensionName + 3);
       if (qn) VLOG("device extensions of the vendor:%s", q); }
@@ -188,6 +188,9 @@ static int init_once(void) {
     if (placed) dext[ndext++] = VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;
     int x_fd = has_ext(de, nde, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
     if (x_fd) dext[ndext++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+    int x_host = has_ext(de, nde, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+    if (x_host) dext[ndext++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
+    int x_ahb = has_ext(de, nde, "VK_ANDROID_external_memory_android_hardware_buffer");
     if (V.display_timing) dext[ndext++] = VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME;
     // The draw path (vka_draw.c): each one optional, with a fallback when absent
     int x_push = has_ext(de, nde, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME), x_vin = has_ext(de, nde, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);
@@ -422,6 +425,74 @@ static int init_once(void) {
          "uniform alignment %llu (range %llu), storage alignment %llu, subgroups %u (%u-%u)",
          V.push_desc ? "yes" : "no", V.max_push, V.vin_dyn ? "yes" : "no", V.null_desc ? "yes" : "no", V.idx8 ? "yes" : "no", V.divisor ? "yes" : "no", V.logic_op ? "yes" : "no",
          V.dual_src ? "yes" : "no", V.geom ? "yes" : "no", V.tess ? "yes" : "no", (unsigned long long)V.ub_align, (unsigned long long)V.ub_range, (unsigned long long)V.sb_align, V.subgroup_size, V.subgroup_min, V.subgroup_max);
+    if (!V.placed && !V.fd_alias) {
+        char mt[512]; size_t mtn = 0; mt[0] = 0;
+        for (uint32_t i = 0; i < V.memp.memoryTypeCount && mtn < sizeof mt; i++)
+            mtn += (size_t)snprintf(mt + mtn, sizeof mt - mtn, "%s%u:%#x(h%u)", i ? " " : "", i, V.memp.memoryTypes[i].propertyFlags, V.memp.memoryTypes[i].heapIndex);
+        VLOG("memory types (%u): %s; AHB ext=%d", V.memp.memoryTypeCount, mt, x_ahb);
+        if (!x_host) {
+            VLOG("host pointer zero-copy (VK_EXT_external_memory_host): not on this device");
+        } else {
+            VkPhysicalDeviceExternalMemoryHostPropertiesEXT hp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
+            VkPhysicalDeviceProperties2 p2h = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &hp};
+            vk.vkGetPhysicalDeviceProperties2(V.pd, &p2h);
+            PFN_vkGetMemoryHostPointerPropertiesEXT get_hp = (PFN_vkGetMemoryHostPointerPropertiesEXT)vk.vkGetDeviceProcAddr(V.dev, "vkGetMemoryHostPointerPropertiesEXT");
+            int hp_ok = 0; uint32_t hp_bits = 0; char hp_why[160] = "missing vkGetMemoryHostPointerPropertiesEXT";
+            if (get_hp) {
+                size_t sz = 65536;
+                void *mem = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (mem == MAP_FAILED) {
+                    snprintf(hp_why, sizeof hp_why, "mmap failed");
+                } else {
+                    VkMemoryHostPointerPropertiesEXT mhp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+                    VkResult hr = get_hp(V.dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, mem, &mhp);
+                    hp_bits = mhp.memoryTypeBits;
+                    if (hr != VK_SUCCESS || !hp_bits) {
+                        snprintf(hp_why, sizeof hp_why, "getProps %d (bits %#x)", hr, hp_bits);
+                    } else {
+                        uint32_t htype = UINT32_MAX;
+                        for (uint32_t i = 0; i < V.memp.memoryTypeCount && htype == UINT32_MAX; i++)
+                            if ((hp_bits & (1u << i)) && (V.memp.memoryTypes[i].propertyFlags & HV) == HV) htype = i;
+                        if (htype == UINT32_MAX)
+                            for (uint32_t i = 0; i < V.memp.memoryTypeCount && htype == UINT32_MAX; i++)
+                                if (hp_bits & (1u << i)) htype = i;
+                        VkExternalMemoryBufferCreateInfo emb = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT};
+                        VkBufferUsageFlags u = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                               VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | (V.bda ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0);
+                        VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .pNext = &emb, .size = sz, .usage = u};
+                        VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory dmem = VK_NULL_HANDLE;
+                        if ((hr = vk.vkCreateBuffer(V.dev, &bci, NULL, &buf))) {
+                            snprintf(hp_why, sizeof hp_why, "vkCreateBuffer %d", hr);
+                        } else if (htype == UINT32_MAX) {
+                            snprintf(hp_why, sizeof hp_why, "no matching type in %#x", hp_bits);
+                        } else {
+                            VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, buf, &mr);
+                            if (!(mr.memoryTypeBits & (1u << htype))) {
+                                snprintf(hp_why, sizeof hp_why, "buffer rejects type %u (buf %#x, host %#x)", htype, mr.memoryTypeBits, hp_bits);
+                            } else {
+                                VkImportMemoryHostPointerInfoEXT imp = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT, .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, .pHostPointer = mem};
+                                VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .pNext = &imp, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+                                VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = V.bda ? (void *)&af : (void *)&imp, .allocationSize = mr.size, .memoryTypeIndex = htype};
+                                if ((hr = vk.vkAllocateMemory(V.dev, &mai, NULL, &dmem))) {
+                                    snprintf(hp_why, sizeof hp_why, "vkAllocateMemory %d (type %u)", hr, htype);
+                                } else if ((hr = vk.vkBindBufferMemory(V.dev, buf, dmem, 0))) {
+                                    snprintf(hp_why, sizeof hp_why, "vkBindBufferMemory %d", hr);
+                                } else {
+                                    hp_ok = 1;
+                                    snprintf(hp_why, sizeof hp_why, "ok (type %u, flags %#x)", htype, V.memp.memoryTypes[htype].propertyFlags);
+                                }
+                            }
+                        }
+                        if (buf) vk.vkDestroyBuffer(V.dev, buf, NULL);
+                        if (dmem) vk.vkFreeMemory(V.dev, dmem, NULL);
+                    }
+                    munmap(mem, sz);
+                }
+            }
+            VLOG("host pointer zero-copy (VK_EXT_external_memory_host): %s (align %llu, typeBits %#x, %s)",
+                 hp_ok ? "usable" : "unavailable", (unsigned long long)hp.minImportedHostPointerAlignment, hp_bits, hp_why);
+        }
+    }
     void vka_driver_notes(void); vka_driver_notes();   // what driver_open did before the log was open (the Turnip UBWC hint)
     if (!V.placed && !V.fd_alias) {
         if (V.mali_staging) VLOG("no placed maps or exported guest memory alias: running with shadow/staging buffers (DM_VK_MALI_STAGING=1)");

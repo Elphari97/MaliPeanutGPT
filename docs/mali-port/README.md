@@ -47,10 +47,15 @@ Read these files in order before doing any work:
 
 1. [AGENTS.md](../../AGENTS.md) — Global repository and MaliPeanutGPT rules.
 2. [BASELINE.md](BASELINE.md) — Phase 01 workspace, Git, APK, and upstream base preservation report.
-3. [CURRENT_STATUS.md](CURRENT_STATUS.md) — Current active branch, symptoms, and status summary.
-4. [STATE.md](STATE.md) — Detailed codebase audit and verified vs hypothetical root causes.
-5. [ROADMAP.md](ROADMAP.md) — Milestone plan and current active milestone.
-6. [NEXT_TASK.md](NEXT_TASK.md) — Exact next milestone checklist.
-7. [DECISIONS.md](DECISIONS.md) — Architectural decisions, license checks, and checkpoint log.
+3. [BUILD_GUIDE.md](BUILD_GUIDE.md) — Phase 02 reproducible build instructions, toolchain versions, and APK checksums.
+4. [CURRENT_STATUS.md](CURRENT_STATUS.md) — Current active branch, symptoms, and status summary.
+5. [STATE.md](STATE.md) — Detailed codebase audit and verified vs hypothetical root causes.
+6. [ROADMAP.md](ROADMAP.md) — Milestone plan and current active milestone.
+7. [UPSTREAM_DIFF.md](UPSTREAM_DIFF.md) — Phase 03 function-by-function upstream diff audit (`719d4f7` -> `aad5e71`).
+8. [MEMORY_AUDIT.md](MEMORY_AUDIT.md) — Phase 03 guest/GPU memory, virtual pool, and sync audit.
+9. [GRAPHICS_AUDIT.md](GRAPHICS_AUDIT.md) — Phase 03 graphics, shader, BCn RT, and skip-path audit.
+10. [CROSS_PROJECT_RESEARCH.md](CROSS_PROJECT_RESEARCH.md) — Phase 04 cross-project source research (`nx2android-mtk`, `nx2android`, `BOTWRecompAndroid`, `MHGURecomp`).
+11. [NEXT_TASK.md](NEXT_TASK.md) — Exact next milestone checklist.
+12. [DECISIONS.md](DECISIONS.md) — Architectural decisions, license checks, and checkpoint log.
 
 Legacy context documents at the repo root ([PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md), [MALI_PLAN.md](../../MALI_PLAN.md)) are preserved for reference only; `docs/mali-port/` is the authoritative, verified source of truth.

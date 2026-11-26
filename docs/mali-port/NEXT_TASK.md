@@ -1,24 +1,19 @@
-# Next Task — Milestone 1 (Reproduce APK Build & Device Baseline)
+# Next Task — Milestone 4: Root-Cause Graphics Fixes
 
-Do not modify the Vulkan renderer until Milestone 1 baseline evidence is captured and verified.
+Wait for explicit user approval before modifying runtime C/C++ files.
 
 ## Goal
 
-Reproduce a clean APK build of `Peanut Mali GPT` (`dev.nxnative.peanutmali.gpt`) from `mali-port-dev`, record its SHA-256 checksum, deploy it to Xiaomi 15T Pro (no root), and capture actual device logs, Readiness facts, and visual symptoms for EA SPORTS FC 27 (`0100C49025D3E000`).
+Isolate and fix the three remaining verified rendering defects on Xiaomi 15T Pro without skipping draws or breaking Adreno/Turnip compatibility:
+1. Dashed/striped UI squares and missing menu text.
+2. Striped/noisy player skin & missing limbs on Team Select models.
+3. Black 3D pitch & players in Kick Off match.
 
-## Checklist
+## Proposed Milestone 4 Investigation & Fix Plan
 
-1. **Build `Peanut Mali GPT` APK** from `D:\malipeanutgpt\android\app`:
-   - Target game: `-PnxGames=0100C49025D3E000` (with `-PnxPackEngine=fake` if packs are built on PC, or `-PnxPackStage=...` if on-device packing is needed).
-   - Handle Gradle/Android user-home paths cleanly (use local `.gradle-local` / `.android-local` or approved unsandboxed Gradle build).
-   - Record output APK path and SHA-256 checksum in [BASELINE.md](BASELINE.md).
-2. **Preserve Existing Device State**:
-   - Do not overwrite or delete existing saves or working packs on the phone.
-   - `dev.nxnative.peanutmali.gpt` uses its own `applicationId`, separate from `dev.nxnative.peanutmali` and `dev.nxnative.android`.
-3. **Collect Device Baseline**:
-   - Check Readiness report from Xiaomi 15T Pro stock Mali-G925 driver.
-   - Configure `env.txt` with `DM_VK_MALI_STAGING=1` (and baseline diagnostic flags if needed).
-   - Run EA SPORTS FC 27 (`0100C49025D3E000`) to menus and match; pull game log + `logcat`.
-4. **Update Documentation**:
-   - Record verified `HEAD` behavior vs the previously reported symptoms in [STATE.md](STATE.md) and [CURRENT_STATUS.md](CURRENT_STATUS.md).
-   - Wait for user approval before proceeding to Milestone 2 (Mali-G925 capability probe & zero-copy analysis).
+1. **Audit `mali_bc_dec` Render Targets & Sparse Texture Decoding (`vka_draw.c`, `vka_tex.c`)**:
+   - Inspect `bcrt_flush()` (`vka_draw.c:525`) and `upload_sparse_parts()` (`vka_tex.c:1372+`) when `im->mali_bc_dec == 1`, as well as `vka_tex.c:1876` (`copy_t2t` skipping `g_bc_sync` when `dst->mali_bc_dec`) — directly implicated in dashed/striped UI & dynamic skin/badge textures.
+2. **Audit Kick Off Match Rendering Differences vs Locker Room (`vka_draw.c`, `vka_tex.c`, `vka_shader.c`)**:
+   - Check why Locker Room 3D renders while Kick Off pitch/players are black (e.g., `vka_tex_gw_tbuf` / `vka_tbuf_image_view` format/layout, `depth` plane copy, `subgroup` 1-lane rewrites in match shaders, or `vka_mali_sync_ro` missing a render-to-buffer/compute dependency).
+3. **Verify Incrementally on Xiaomi 15T Pro**:
+   - Fix one verified root cause at a time, rebuild with `scripts/mali_build.ps1`, and verify with device screenshot + log.

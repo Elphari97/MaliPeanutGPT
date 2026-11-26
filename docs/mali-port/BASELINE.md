@@ -36,9 +36,15 @@ All 31 commits (`43ccd2c`..`aad5e71`) on top of `719d4f7` are preserved intact i
 
 ## 4. APKs, Build Artifacts & SHA-256 Checksums
 
-- **APKs found in `D:\malipeanutgpt`**: **0** (`android/app/out/` and `android/app/build/outputs/apk/` do not exist).
-- **CMake build artifacts found in `D:\malipeanutgpt`**: **0** (`build_test/` referenced by `PROJECT_CONTEXT.md` is outside this workspace).
-- **APK SHA-256 Checksums**: `N/A — 0 APKs present in D:\malipeanutgpt at Phase 01`. Any external APK held by the user (or pulled from the device) should be hashed and archived outside Git before replacement.
+- **Pre-existing APKs in `D:\malipeanutgpt` (Phase 01)**: **0** (`android/app/out/` and pre-Phase-02 `android/app/build/outputs/apk/` did not exist).
+- **Reproduced Baseline APK (Phase 02)**:
+  - Gradle output: `android/app/build/outputs/apk/debug/nxnative-debug.apk` (`17,063,894` bytes)
+  - Archived path: `.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-baseline-3d42b0e-dirty-debug.apk` (plus `.sha256` and `.info.txt`)
+  - Package ID: `dev.nxnative.peanutmali.gpt` (`Peanut Mali GPT`, `versionCode=1`, `versionName=0.1-bringup`)
+  - Source commit: `3d42b0ef5983` (`+dirty` from `.gitignore` update `/.mali-dev/` during Phase 02 build)
+  - APK SHA-256: `8847425A410D2E1B2B37FD74858124EBB63FF71F498AA3A143E98E5CFCBD7F7A`
+  - Signing cert SHA-256: `af3f1f346201c66db8c5fe7b22115a6707e8f3926a7f1a870ee8b0b0b8aceb4e` (`CN=Android Debug`)
+- **Note on External Gemini APK**: Any external APK held on the phone or in another folder was not present in `D:\malipeanutgpt`; its SHA-256 should still be recorded before any replacement.
 - **Shader Chain Versions in Tree**:
   - `DMSH_CHAIN`: `cdcf140b1558` ([dmsh_chain.h](../../dm/gfx/nvn/dmsh_chain.h))
   - `DMSH_VK_CHAIN`: `c679ddfbc5db`, `DMSH_VK_ABI`: `3d4e8bb1e1e8` ([dmsh_chain_vk.h](../../dm/gfx/nvn/dmsh_chain_vk.h))

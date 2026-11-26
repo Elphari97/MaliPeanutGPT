@@ -722,3 +722,28 @@ enum { VKA_FG_MAX = 3 };
 int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format, vka_img **gen, double *hold, double *out_period);
 uint64_t vka_refresh_ns(void);   // vka_present.c: the panel's refresh period in ns from display timing, 0 when not known (present thread)
 #include "vka_tf.h"   // PEANUTS: NVN transform feedback (vka_tf.c)
+
+// M5B.0 bounded diagnostic counters for Mali shadow backend stall, cache, and reupload analysis
+typedef struct {
+    _Atomic uint64_t queue_idle_calls;
+    _Atomic uint64_t queue_idle_ns;
+    _Atomic uint64_t readback_waits;
+    _Atomic uint64_t readback_wait_ns;
+    _Atomic uint64_t sync_cache_hits;
+    _Atomic uint64_t sync_cache_misses;
+    _Atomic uint64_t sync_cache_collisions;
+    _Atomic uint64_t sync_cache_resets;
+    _Atomic uint64_t sync_cache_range_invals;
+    _Atomic uint64_t bytes_to_gpu;
+    _Atomic uint64_t bytes_from_gpu;
+    _Atomic uint64_t gw_range_syncs;
+    _Atomic uint64_t tex_reupload_gw;
+    _Atomic uint64_t tex_reupload_dirty;
+    _Atomic uint64_t tex_reupload_sparse;
+    _Atomic uint64_t tex_reupload_video;
+} vka_m5b_diag_t;
+extern vka_m5b_diag_t g_m5b_diag;
+void vka_m5b_diag_log(const char *tag);
+void vka_m5b_stall_dump(uint64_t fence);
+void vka_m5b_note_draw(uint64_t vs, uint64_t fs, uint64_t ind_addr);
+void vka_m5b_note_dispatch(uint64_t cs, uint64_t ind_addr);

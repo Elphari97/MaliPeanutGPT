@@ -405,6 +405,34 @@ static VkQueryPool g_qp; static int g_ts_ok = -1; static double g_ts_ns;   // na
 enum { GRING = 64 };
 static struct { _Atomic uint64_t frame, ns, t0, t1, span; _Atomic int pending; } g_gpu[GRING];
 static uint64_t g_slot_frame[8]; static uint8_t g_slot_ts[8]; static uint32_t g_slot_parts[8]; static uint32_t g_part_seen;
+typedef struct {
+    uint64_t draws, dispatches, copies, ind_draws, ind_dispatches, flush_waits;
+    uint64_t last_vs, last_fs, last_cs, last_ind;
+} m5b_part_t;
+static m5b_part_t g_part_info[8][NCHUNK + 1];
+static uint32_t g_cur_slot, g_cur_part;
+void vka_m5b_note_draw(uint64_t vs, uint64_t fs, uint64_t ind_addr) {
+    m5b_part_t *p = &g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK];
+    p->draws++;
+    if (ind_addr) { p->ind_draws++; p->last_ind = ind_addr; }
+    p->last_vs = vs; p->last_fs = fs;
+}
+void vka_m5b_note_dispatch(uint64_t cs, uint64_t ind_addr) {
+    m5b_part_t *p = &g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK];
+    p->dispatches++;
+    if (ind_addr) { p->ind_dispatches++; p->last_ind = ind_addr; }
+    p->last_cs = cs;
+}
+void vka_m5b_stall_dump(uint64_t fence) {
+    m5b_part_t *p = &g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK];
+    VLOG("M5B stall dump (fence %llu, frame %llu, slot %u, part %u): draws %llu (ind %llu), dispatches %llu (ind %llu), copies %llu, flush_wait_cb %llu, last vs=%016llx fs=%016llx cs=%016llx ind=%#llx",
+         (unsigned long long)fence, (unsigned long long)g_slot_frame[g_cur_slot], g_cur_slot, g_cur_part + 1,
+         (unsigned long long)p->draws, (unsigned long long)p->ind_draws,
+         (unsigned long long)p->dispatches, (unsigned long long)p->ind_dispatches,
+         (unsigned long long)p->copies, (unsigned long long)p->flush_waits,
+         (unsigned long long)p->last_vs, (unsigned long long)p->last_fs,
+         (unsigned long long)p->last_cs, (unsigned long long)p->last_ind);
+}
 enum { QPS = 2 * (NCHUNK + 1) };   // queries a slot: a top and a bottom per part
 static int ts_init(void) {
     if (g_ts_ok >= 0) return g_ts_ok;
@@ -438,7 +466,19 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
         for (uint32_t i = 0; i < np; i++) { uint64_t a = t[2 * i] > prev ? t[2 * i] : prev, b = t[2 * i + 1]; if (b > a) { busy += b - a; if (b - a > pmax) { pmax = b - a; imax = i; } } if (b > prev) prev = b; }
         // A part's GPU time is what a driver's long-command watchdog sees (the kernel ends a submission that runs too long and the device is lost): the longest ones logged
         double pms = pmax * g_ts_ns / 1e6; static double logged = 200;
-        if (pms >= logged) { logged = pms * 1.25; VLOG("GPU time: a part ran %.1f ms (part %u of %u of a submission of frame %llu; the longest so far)", pms, imax + 1, np, (unsigned long long)f); }
+        if (pms >= logged) {
+            logged = pms * 1.25;
+            VLOG("GPU time: a part ran %.1f ms (part %u of %u of a submission of frame %llu; the longest so far)", pms, imax + 1, np, (unsigned long long)f);
+            m5b_part_t *pi = &g_part_info[slot][imax < NCHUNK + 1 ? imax : NCHUNK];
+            VLOG("M5B stall part (frame %llu part %u/%u): t0=%llu t1=%llu (%.2f ns/tick), draws %llu (ind %llu), dispatches %llu (ind %llu), copies %llu, flush_wait_cb %llu, last vs=%016llx fs=%016llx cs=%016llx ind=%#llx",
+                 (unsigned long long)f, imax + 1, np,
+                 (unsigned long long)t[2 * imax], (unsigned long long)t[2 * imax + 1], g_ts_ns,
+                 (unsigned long long)pi->draws, (unsigned long long)pi->ind_draws,
+                 (unsigned long long)pi->dispatches, (unsigned long long)pi->ind_dispatches,
+                 (unsigned long long)pi->copies, (unsigned long long)pi->flush_waits,
+                 (unsigned long long)pi->last_vs, (unsigned long long)pi->last_fs,
+                 (unsigned long long)pi->last_cs, (unsigned long long)pi->last_ind);
+        }
         uint64_t s0 = (uint64_t)(t[0] * g_ts_ns), s1 = (uint64_t)(t[2 * np - 1] * g_ts_ns);
         atomic_fetch_add(&g_gpu[k].ns, (uint64_t)(busy * g_ts_ns)); atomic_fetch_add(&g_gpu[k].span, s1 - s0);
         if (s0 < atomic_load(&g_gpu[k].t0)) atomic_store(&g_gpu[k].t0, s0);
@@ -568,6 +608,8 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     if (ts_init()) {
         qf.reset(g_cb, g_qp, k * QPS, QPS); qf.write(g_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_qp, k * QPS);
         g_slot_frame[k] = g_frame; g_slot_ts[k] = 1; g_slot_parts[k] = 1; g_part_seen = 0; gpu_tag_begin(g_frame);
+        g_cur_slot = k; g_cur_part = 0; memset(g_part_info[k], 0, sizeof g_part_info[k]);
+        { static uint64_t last_diag_f; if (V.mali_staging && g_frame >= last_diag_f + 300) { last_diag_f = g_frame; vka_m5b_diag_log("frame-300"); } }
         g_sq_n = 0; g_sq_base = (int)k * SEGQ; g_slot_nq[k] = 0; atomic_fetch_add(&g_slot_use[k], 1);
         if (seg_ts() && !g_sqp) {
             VkQueryPoolCreateInfo ci = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = NSLOT * SEGQ};
@@ -653,6 +695,7 @@ static void chunk(void) {
     else { part_submit(&pe); part_begin(&pb); }
     vka_qtrace(QT_PART, S.serial, g_cur_fence, 0, part, 0, 0, 0, NULL);
     g_cb = next; vka_gbar_cb(g_cb);
+    g_cur_part = part < NCHUNK + 1 ? part : NCHUNK;
     vka_draw_cb_switch(g_cb); vka_gp_part(g_cb);
     g_chunk_d0 = g_stat_draws; g_n_chunks++;
 }
@@ -1037,6 +1080,7 @@ static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
     return 0;
 }
 static void flush_wait_cb(void) {
+    g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK].flush_waits++;
     vka_gbar_settle(g_cb);
     vka_up_flush();
     vka_up_throttle();
@@ -1049,6 +1093,7 @@ static void flush_wait_cb(void) {
 }
 // Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
 static void copy_bt(const p_copy_b2t *c, int to_tex) {
+    g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK].copies++;
     if (!c->tex) return;
     vka_img *im = to_tex ? vka_tex_get(c->tex, g_cb) : vka_tex_get_src(c->tex, g_cb);   // PEANUTS: a texture → buffer copy reads it (vka_tex_get_src)
     if (!im) return;
@@ -1076,8 +1121,11 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             return;
         }
         if (V.mali_staging && vka_tex_gw_since(c->src, span, 0)) {
+            uint64_t rwt0 = now_ns();
             flush_wait_cb();
             vka_mali_sync_from_gpu(c->src, span);
+            atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);
         }
         uint8_t *bc_src = malloc(span);
         if (!bc_src) return;

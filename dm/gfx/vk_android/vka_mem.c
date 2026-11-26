@@ -1100,8 +1100,34 @@ typedef struct {
 static mali_sync_entry g_mali_sync_cache[MALI_SYNC_CACHE_SIZE];
 static _Atomic uint32_t g_mali_sync_epoch = 1;
 static pthread_mutex_t g_mali_cache_mu = PTHREAD_MUTEX_INITIALIZER;
+vka_m5b_diag_t g_m5b_diag;
+
+void vka_m5b_diag_log(const char *tag) {
+    uint64_t hits = atomic_load_explicit(&g_m5b_diag.sync_cache_hits, memory_order_relaxed);
+    uint64_t misses = atomic_load_explicit(&g_m5b_diag.sync_cache_misses, memory_order_relaxed);
+    uint64_t tot = hits + misses;
+    double hr = tot ? (100.0 * (double)hits / (double)tot) : 0.0;
+    VLOG("M5B diag (%s): queue_idle %llu (%.1f ms), readback_wait %llu (%.1f ms), cache hit/miss/coll/reset/inval %llu/%llu (%.1f%%)/%llu/%llu/%llu, bytes_to_gpu %.2f MB, bytes_from_gpu %.2f MB, gw_syncs %llu, tex_reup gw/dirty/sparse/vid %llu/%llu/%llu/%llu",
+         tag ? tag : "snap",
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.queue_idle_calls, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.queue_idle_ns, memory_order_relaxed) / 1e6,
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.readback_waits, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.readback_wait_ns, memory_order_relaxed) / 1e6,
+         (unsigned long long)hits, (unsigned long long)misses, hr,
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.sync_cache_collisions, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.sync_cache_resets, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.sync_cache_range_invals, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.bytes_to_gpu, memory_order_relaxed) / (1024.0 * 1024.0),
+         atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed) / (1024.0 * 1024.0),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.gw_range_syncs, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.tex_reupload_gw, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.tex_reupload_dirty, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.tex_reupload_sparse, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.tex_reupload_video, memory_order_relaxed));
+}
 
 void vka_mali_sync_reset(void) {
+    atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_resets, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_mali_sync_epoch, 1, memory_order_relaxed);
 }
 
@@ -1116,8 +1142,8 @@ static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
                 uint64_t avail = g_sg[i].hi - (uintptr_t)cur;
                 uint64_t chunk = rem < avail ? rem : avail;
                 uint8_t *shadow = (uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)cur - g_sg[i].lo);
-                if (to_gpu) memcpy(shadow, (const void *)(uintptr_t)cur, (size_t)chunk);
-                else memcpy((void *)(uintptr_t)cur, shadow, (size_t)chunk);
+                if (to_gpu) { memcpy(shadow, (const void *)(uintptr_t)cur, (size_t)chunk); atomic_fetch_add_explicit(&g_m5b_diag.bytes_to_gpu, chunk, memory_order_relaxed); }
+                else { memcpy((void *)(uintptr_t)cur, shadow, (size_t)chunk); atomic_fetch_add_explicit(&g_m5b_diag.bytes_from_gpu, chunk, memory_order_relaxed); }
                 pthread_rwlock_unlock(&g_rw);
                 cur += chunk; rem -= chunk;
                 continue;
@@ -1138,8 +1164,8 @@ static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
             uint64_t chunk = mapped < avail ? mapped : avail;
             if (chunk > rem) chunk = rem;
             uint8_t *shadow = (uint8_t *)g_sg[j].mali_mapped + ((uintptr_t)physical - g_sg[j].lo);
-            if (to_gpu) memcpy(shadow, (const void *)(uintptr_t)physical, (size_t)chunk);
-            else memcpy((void *)(uintptr_t)physical, shadow, (size_t)chunk);
+            if (to_gpu) { memcpy(shadow, (const void *)(uintptr_t)physical, (size_t)chunk); atomic_fetch_add_explicit(&g_m5b_diag.bytes_to_gpu, chunk, memory_order_relaxed); }
+            else { memcpy((void *)(uintptr_t)physical, shadow, (size_t)chunk); atomic_fetch_add_explicit(&g_m5b_diag.bytes_from_gpu, chunk, memory_order_relaxed); }
             pthread_rwlock_unlock(&g_rw);
             cur += chunk; rem -= chunk;
         } else {
@@ -1167,15 +1193,19 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
             g_mali_sync_cache[idx].lo <= addr &&
             g_mali_sync_cache[idx].hi >= (addr + size)) {
             pthread_mutex_unlock(&g_mali_cache_mu);
+            atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_hits, 1, memory_order_relaxed);
             return;
         }
         if (g_mali_sync_cache[idx].epoch != ep) victim = idx;
     }
     pthread_mutex_unlock(&g_mali_cache_mu);
+    atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_misses, 1, memory_order_relaxed);
 
     mali_sync_dir(addr, size, 1);
 
     pthread_mutex_lock(&g_mali_cache_mu);
+    if (g_mali_sync_cache[victim].epoch == ep)
+        atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_collisions, 1, memory_order_relaxed);
     g_mali_sync_cache[victim].lo = addr;
     g_mali_sync_cache[victim].hi = addr + size;
     g_mali_sync_cache[victim].epoch = ep;
@@ -1184,6 +1214,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
 
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
+    atomic_fetch_add_explicit(&g_m5b_diag.gw_range_syncs, 1, memory_order_relaxed);
     vka_mali_sync_reset();
     mali_sync_dir(addr, size, 0);
 }

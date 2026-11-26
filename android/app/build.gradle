@@ -310,8 +310,8 @@ android {
     ndkVersion '28.2.13676358'
 
     defaultConfig {
-        applicationId 'dev.nxnative.peanutmali'
-        resValue 'string', 'app_name', 'PeanutMali'
+        applicationId 'dev.nxnative.peanutmali.gpt'
+        resValue 'string', 'app_name', 'Peanut Mali GPT'
         minSdk 33
         targetSdk 35
         versionCode nxVersionCode

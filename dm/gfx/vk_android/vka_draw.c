@@ -1711,6 +1711,15 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 else if (tid) v = vka_tex_id_view_samp_rec(tid, storage ? 0 : r[i].sid, g_cb, r[i].dim, wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), &fmt);   // (a shader image only read: not a GPU write)   // PEANUTS(upstream-candidate): with the binding's sampler (vka_tex.c fb_view_levels); PEANUTS: report the final view format
                 if (tid && v) class_note(sh, st, &r[i], tid, storage);
                 if (tid) tex_peek(sh->key, st, &r[i], v, storage);
+                uint64_t vka_frame(void);
+                if (tid && st == DMSH_VK_STAGE_FS && VKA_ENV("DM_VK_M4C_DUMP", 0) && R.full_w >= 1280 && R.full_h >= 720 && vka_frame() >= 750) {
+                    if (tex_peek_new((sh->key * 0x9E3779B97F4A7C15ull) ^ ((uint64_t)(uint32_t)tid << 8) ^ 0x4d3443ull)) {
+                        static _Atomic int nui; if (atomic_fetch_add(&nui, 1) < 48) {
+                            char why[400]; vka_tex_id_peek(tid, why, sizeof why);
+                            VLOG("M4C ui draw: frame=%llu rt=%ux%u fmt=%d fs=%016llx tid=%d: %s", (unsigned long long)vka_frame(), R.full_w, R.full_h, (int)R.cf[0], (unsigned long long)sh->key, tid, why);
+                        }
+                    }
+                }
                 if (tid && g_rtl_pass && rtl_room()) {   // PEANUTS: DM_VK_RT_LOG: each draw's textures, in order with its draw lines (the tex peek line is logged once per texture)
                     char why[400], sw[300]; void vka_samp_peek(int id, char *out, size_t n); vka_tex_id_peek(r[i].tid, why, sizeof why); vka_samp_peek(r[i].sid, sw, sizeof sw);
                     VLOG("rt log draw %u texture (logged at descriptor update; the draw line that follows is this draw unless it was cut): shader %016llx stage %d binding %u texture ID %d sampler ID %d (%s) view %s: %s",

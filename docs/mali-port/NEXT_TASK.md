@@ -1,19 +1,19 @@
-# Next Task — Milestone 4: Root-Cause Graphics Fixes
+# Next Task — Milestone 4C: FC27 UI, Font & Logo Recovery (Resume)
 
-Wait for explicit user approval before modifying runtime C/C++ files.
+## Immediate Next Step
 
-## Goal
-
-Isolate and fix the three remaining verified rendering defects on Xiaomi 15T Pro without skipping draws or breaking Adreno/Turnip compatibility:
-1. Dashed/striped UI squares and missing menu text.
-2. Striped/noisy player skin & missing limbs on Team Select models.
-3. Black 3D pitch & players in Kick Off match.
-
-## Proposed Milestone 4 Investigation & Fix Plan
-
-1. **Audit `mali_bc_dec` Render Targets & Sparse Texture Decoding (`vka_draw.c`, `vka_tex.c`)**:
-   - Inspect `bcrt_flush()` (`vka_draw.c:525`) and `upload_sparse_parts()` (`vka_tex.c:1372+`) when `im->mali_bc_dec == 1`, as well as `vka_tex.c:1876` (`copy_t2t` skipping `g_bc_sync` when `dst->mali_bc_dec`) — directly implicated in dashed/striped UI & dynamic skin/badge textures.
-2. **Audit Kick Off Match Rendering Differences vs Locker Room (`vka_draw.c`, `vka_tex.c`, `vka_shader.c`)**:
-   - Check why Locker Room 3D renders while Kick Off pitch/players are black (e.g., `vka_tex_gw_tbuf` / `vka_tbuf_image_view` format/layout, `depth` plane copy, `subgroup` 1-lane rewrites in match shaders, or `vka_mali_sync_ro` missing a render-to-buffer/compute dependency).
-3. **Verify Incrementally on Xiaomi 15T Pro**:
-   - Fix one verified root cause at a time, rebuild with `scripts/mali_build.ps1`, and verify with device screenshot + log.
+1. **Collect `m4c-diag4` phone log** from user:
+   - APK: `.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m4c-diag4-b55357d-dirty-debug.apk` (`C0955A8DDC2637737C4C82817F7F2AF01A2EE2B137A2A7F1873469571ED86E47`)
+   - Env: `DM_VK_MALI_STAGING=1`, `DM_VK_M4C_DUMP=1`
+   - Repro: Boot FC27 -> Kick Off -> Team Selection (wait 3–5s so `M4C ui draw` logs all broken logos, text, and player skin textures).
+2. **Analyze `M4C ui draw` lines** in the returned `.log` to pinpoint the exact `tid`, `serial`, `mem`, and `format` of:
+   - Striped team-selection logo/UI boxes
+   - Missing/striped menu & pause-card text
+   - Speckled skin & striped thighs
+3. **Trace & fix root cause**:
+   - Inspect why those specific textures are corrupted (`vpool->phys` aliasing, `upload_`, `mali_sync`, `copy_t2t`, `g_bc_sync` cross-mem / offset matching, `bcrt`, or descriptor/view swizzle).
+   - Remove temporary `DM_VK_M4C_DUMP` prints before finalizing the clean M4C fix commit.
+4. **Finalize M4C deliverables**:
+   - Build & verify clean fix APK on phone.
+   - Create `docs/mali-port/M4C_UI_TEXTURE_REPORT.md` with before/after results (menu text, striped team logos, player skin, missing body parts, Kick Off status).
+   - Update `CURRENT_STATUS.md` and `NEXT_TASK.md`, then run `dm/tools/tests/test_docs.py`.

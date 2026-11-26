@@ -1,26 +1,13 @@
-# MaliPeanutGPT — Current Status
+# Current Status
 
-Updated: `2026-11-26` (M4A + M4B committed at `b55357d`; M4C in progress with `m4c-diag4` diagnostic APK built).
-
-## Active Branch & Baseline
-
-- **Active branch**: `mali-port-dev`
-- **Clean M4A+M4B checkpoint**: `b55357d` (`mali-port: checkpoint M4A diagnostics and M4B narrow integer RT fix`)
-- **Modified runtime files (Milestones 2–4C)**:
-  - [vka_dev.c](../../dm/gfx/vk_android/vka_dev.c), [vka_readiness.c](../../dm/gfx/vk_android/vka_readiness.c), [vka_mem.c](../../dm/gfx/vk_android/vka_mem.c), [vka_draw.c](../../dm/gfx/vk_android/vka_draw.c), [vka_exec.c](../../dm/gfx/vk_android/vka_exec.c), [vka_tex.c](../../dm/gfx/vk_android/vka_tex.c), [vka_tbuf.c](../../dm/gfx/vk_android/vka_tbuf.c) (Adreno/Turnip path preserved).
-
-## Latest Build (M4C Diagnostic — `m4c-diag4`)
-
-- **Artifact**: `.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m4c-diag4-b55357d-dirty-debug.apk`
-- **APK SHA-256**: `C0955A8DDC2637737C4C82817F7F2AF01A2EE2B137A2A7F1873469571ED86E47`
-
-## Verification Summary
-
-- **M4A (`M4A_BASELINE_REPORT.md`)**: Selftest & FC27 baseline captured.
-- **M4B (`M4B_INTEGER_RT_REPORT.md`)**: Narrow integer RT fix verified (selftests 18/18 PASS).
-- **M4C (In Progress)**:
-  - **Main Menu**: Renders cleanly (Real Madrid / AS Roma / Bayern Munich scenes, crests, players); CPU BC3/BC4/BC5/BC7 decodes verified in `0100C49025D3E000-20261126-162235.log`.
-  - **Team Selection**: Still shows 3 striped UI/logo boxes, missing/striped text, speckled player skin (arms + left player face), and striped thighs.
-  - **M4C.3 GPU-written BC alias sync** (`mali_bc_alias_sync_locked` in `vka_tex.c`): Tested in `m4c-bc-alias-sync` (`160607.log`), did not trigger because `g_bc_sync` only matches `live_first(src->mem)` and no `dst` BCn image shared `src->mem` (`0x4101466c00`, `0x41015bc600`).
-  - **Diagnostic logging (`DM_VK_M4C_DUMP=1`)**: Added `M4C ui draw` in `vka_draw.c` (`m4c-diag4`) to capture exact `tid`/`serial`/`mem`/`format` of Team Selection broken UI/logo/skin draws.
-  - **Kick Off**: Still hits `[RED] vk: GPU: fence 1596 not reached after 2.0 s` after ~3s load (out of M4C UI/texture scope unless shared root cause).
+- **Branch**: `mali-port-dev`
+- **Base Checkpoints**:
+  - `b55357d` — clean Milestone 4A + 4B (shader/UBO/TBUF/NARROW fixes)
+  - `ab7d231` — WIP M4C.3 `bc_alias_sync` + diag traces
+- **Current Working State**: **Milestone 4C Complete (uncommitted on top of `ab7d231`, ready for checkpoint commit)**:
+  - Fixed `copy_bt()` in `dm/gfx/vk_android/vka_exec.c`:
+    1. Added `vka_mali_sync_ro(c->src, span)` for non-BCn `CopyBufferToTexture` (`to_tex=1`) when `!vka_tex_gw_since(c->src, span, 0)` (fixes `1364x1364` `0x1` font atlas and `0x9a` UI/logo textures).
+    2. Added `flush_wait_cb()` + `vka_mali_sync_from_gpu(c->src, span)` for `mali_bc_dec` `CopyBufferToTexture` when `vka_tex_gw_since(c->src, span, 0)` is true (fixes GPU-baked `0x2c` -> `copy_t2b` -> `0x46`/`0x49` player skin/face/thighs/hands).
+    3. Removed unconditional `vka_mali_sync_to_gpu` from `mali_bc_dec` `copy_bt` and removed all temporary `DM_VK_M4C_DUMP` traces.
+  - Verified on Xiaomi 15T Pro (`m4c-fix2` APK, `DM_VK_MALI_STAGING=1`, `DM_VK_PSO_ASYNC=0`): Main Menu, Team Selection, Select Kits UI/fonts/logos and 3D player models/skin render cleanly at 30 fps.
+- **Report**: [M4C_UI_TEXTURE_REPORT.md](M4C_UI_TEXTURE_REPORT.md)

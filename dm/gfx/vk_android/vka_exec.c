@@ -1036,6 +1036,17 @@ static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
     VRED_ONCE("%s of a packed depth-stencil texture (format %#x) is not on Vulkan yet: NVN's buffer layout interleaves what Vulkan copies by aspect", what, im->d.format);
     return 0;
 }
+static void flush_wait_cb(void) {
+    vka_gbar_settle(g_cb);
+    vka_up_flush();
+    vka_up_throttle();
+    vka_enc_sync();
+    part_arg pa = {g_cb, UINT32_MAX, gate_take()};
+    part_submit(&pa);
+    vka_queue_idle();
+    part_begin(&pa);
+    vka_draw_cb_switch(g_cb);
+}
 // Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
 static void copy_bt(const p_copy_b2t *c, int to_tex) {
     if (!c->tex) return;
@@ -1064,7 +1075,10 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             VRED_ONCE("CopyTextureToBuffer from Mali software-decoded BCn texture not supported; skipped");
             return;
         }
-        vka_mali_sync_to_gpu(c->src, span);
+        if (V.mali_staging && vka_tex_gw_since(c->src, span, 0)) {
+            flush_wait_cb();
+            vka_mali_sync_from_gpu(c->src, span);
+        }
         uint8_t *bc_src = malloc(span);
         if (!bc_src) return;
         /* Mali staging: clamp guest memcpy to the placed segment's boundary to avoid reading past the pool's guard page.
@@ -1122,6 +1136,8 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         vka_barrier(g_cb);
         return;
     }
+    if (to_tex && V.mali_staging && !vka_tex_gw_since(c->src, span, 0))
+        vka_mali_sync_ro(c->src, span);
     VkBuffer b; VkDeviceSize o;
     if (!vka_addr(c->src, span, &b, &o, NULL)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }
     vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4

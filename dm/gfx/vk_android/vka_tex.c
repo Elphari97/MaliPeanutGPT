@@ -1457,13 +1457,6 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                             uint8_t *dst_slice = s.ptr + iz * ((size_t)w * run_h * dst_bpp);
                             vka_bc_decode(d->format, src_slice, dst_slice, w, run_h);
                         }
-                        if (VKA_ENV("DM_VK_M4C_DUMP", 0) && i == 0 && ly == 0 && k == 0 && (d->format == 0x49 || d->format == 0x4b || d->format == 0x4d || d->format == 0x4e)) {
-                            static _Atomic int nd; if (atomic_fetch_add(&nd, 1) < 24)
-                                VLOG("M4C sparse dec: serial=%llu %ux%u fmt=%#x raw=%02x%02x%02x%02x%02x%02x%02x%02x dec=%02x%02x%02x%02x%02x%02x%02x%02x",
-                                     (unsigned long long)im->serial, w, h, d->format,
-                                     bc_linear[0], bc_linear[1], bc_linear[2], bc_linear[3], bc_linear[4], bc_linear[5], bc_linear[6], bc_linear[7],
-                                     s.ptr[0], s.ptr[1], s.ptr[2], s.ptr[3], s.ptr[4], s.ptr[5], s.ptr[6], s.ptr[7]);
-                        }
                         free(bc_linear);
                         up += dec_sz;
                     }
@@ -1894,19 +1887,8 @@ static void bc_sync_queue_locked(vka_img *src) {
     if (!src || compressed(&src->f) || !src->mem) return;
     if (g_nbc_sync >= 64) { static _Atomic int full; if (!atomic_exchange(&full, 1)) VRED("bc alias sync: more than 64 images wait for a copy into their block-compressed alias; the rest are skipped until the queue drains"); return; }   // PEANUTS
     int has_dst = 0, lk;
-    for (vka_img *o = live_first(src->mem, &lk); o; o = live_next(o, src->mem, &lk)) {
+    for (vka_img *o = live_first(src->mem, &lk); o; o = live_next(o, src->mem, &lk))
         if (bc_alias_match(src, o)) { has_dst = 1; break; }
-        if (VKA_ENV("DM_VK_M4C_DUMP", 0) && o != src && (src->f.vk == 95 || src->f.vk == 107)) {
-            static _Atomic int nm; if (atomic_fetch_add(&nm, 1) < 16)
-                VLOG("M4C bc_alias miss: src serial=%llu (%ux%u lv=%u fmt=%#x bpb=%u) vs dst serial=%llu (%ux%u lv=%u fmt=%#x mali_bc=%d)",
-                     (unsigned long long)src->serial, src->w, src->h, src->levels, src->d.format, src->f.bpb,
-                     (unsigned long long)o->serial, o->w, o->h, o->levels, o->d.format, o->mali_bc_dec);
-        }
-    }
-    if (VKA_ENV("DM_VK_M4C_DUMP", 0) && !has_dst && (src->f.vk == 95 || src->f.vk == 107)) {
-        static _Atomic int nq; if (atomic_fetch_add(&nq, 1) < 16)
-            VLOG("M4C bc_sync no dst at mem=%p: src serial=%llu (%ux%u lv=%u fmt=%#x)", (const void *)src->mem, (unsigned long long)src->serial, src->w, src->h, src->levels, src->d.format);
-    }
     if (!has_dst) return;
     for (int i = 0; i < g_nbc_sync; i++) if (g_bc_sync[i] == src) return;
     src->refs++;
@@ -2302,18 +2284,6 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             if ((compressed(&im->f) || im->mali_bc_dec) && im->mem) { // PEANUTS (PR #167)
                 int lk_bc; for (vka_img *o = live_first(im->mem, &lk_bc); o; o = live_next(o, im->mem, &lk_bc))
                     if (o->gpu_owned && bc_alias_match(o, im)) bc_sync_queue_locked(o);
-                if (VKA_ENV("DM_VK_M4C_DUMP", 0) && im->vpool && im->mali_bc_dec) {
-                    uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *physical);
-                    uint64_t phys = 0;
-                    if (nvn_sparse_run((uint64_t)(uintptr_t)im->mem, 4096, &phys) && phys) {
-                        int lk_p; for (vka_img *o = live_first((const void *)(uintptr_t)phys, &lk_p); o; o = live_next(o, (const void *)(uintptr_t)phys, &lk_p)) {
-                            static _Atomic int nvp; if (o != im && atomic_fetch_add(&nvp, 1) < 16)
-                                VLOG("M4C vpool->phys alias: vimg serial=%llu (%ux%u fmt=%#x mem=%p) -> phys=%#llx has o serial=%llu (%ux%u fmt=%#x gpu=%d)",
-                                     (unsigned long long)im->serial, im->w, im->h, im->d.format, (const void *)im->mem, (unsigned long long)phys,
-                                     (unsigned long long)o->serial, o->w, o->h, o->d.format, o->gpu_owned);
-                        }
-                    }
-                }
             }
             big_note(im, t);
             // Its first content through the upload batch when cb is the replay's (vka_dev.c "Upload batches"): staging that retires on the batch's own completion
@@ -2569,13 +2539,6 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                     const uint8_t *src_slice = bc_linear + iz * (bc_pitch * bc_by);
                     uint8_t *dst_slice = s.ptr + iz * ((size_t)w * h * dst_bpp);
                     vka_bc_decode(d->format, src_slice, dst_slice, w, h);
-                }
-                if (VKA_ENV("DM_VK_M4C_DUMP", 0) && lv == 0 && ly == 0 && (w == 528 || w == 4 || w == 32 || w == 256 || w == 512)) {
-                    static _Atomic int nu; if (atomic_fetch_add(&nu, 1) < 24)
-                        VLOG("M4C upload_bc: serial=%llu %ux%u fmt=%#x raw=%02x%02x%02x%02x%02x%02x%02x%02x dec=%02x%02x%02x%02x%02x%02x%02x%02x",
-                             (unsigned long long)t->serial, w, h, d->format,
-                             bc_linear[0], bc_linear[1], bc_linear[2], bc_linear[3], bc_linear[4], bc_linear[5], bc_linear[6], bc_linear[7],
-                             s.ptr[0], s.ptr[1], s.ptr[2], s.ptr[3], s.ptr[4], s.ptr[5], s.ptr[6], s.ptr[7]);
                 }
                 free(bc_linear);
                 VkBufferImageCopy c = {s.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};

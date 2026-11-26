@@ -1092,6 +1092,7 @@ static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && 
 // Size is clamped to the segment's remaining bytes. Caller must NOT hold g_rw.
 
 #define MALI_SYNC_CACHE_SIZE 1024
+#define MALI_SYNC_MAX_INTERVALS 2048
 typedef struct {
     uint64_t lo;
     uint64_t hi;
@@ -1099,8 +1100,17 @@ typedef struct {
     uint8_t is_vpool;
 } mali_sync_entry;
 
+typedef struct {
+    uint64_t lo;
+    uint64_t hi;
+    uint8_t is_vpool;
+} mali_interval_t;
+
 static mali_sync_entry g_mali_sync_cache[MALI_SYNC_CACHE_SIZE];
+static mali_interval_t g_mali_ivs[MALI_SYNC_MAX_INTERVALS];
+static int g_mali_nivs;
 static _Atomic uint32_t g_mali_sync_epoch = 1;
+static _Atomic uint32_t g_mali_iv_gen = 1;
 static pthread_mutex_t g_mali_cache_mu = PTHREAD_MUTEX_INITIALIZER;
 vka_m5b_diag_t g_m5b_diag;
 
@@ -1131,6 +1141,10 @@ void vka_m5b_diag_log(const char *tag) {
 void vka_mali_sync_reset(void) {
     atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_resets, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_mali_sync_epoch, 1, memory_order_relaxed);
+    pthread_mutex_lock(&g_mali_cache_mu);
+    g_mali_nivs = 0;
+    atomic_fetch_add_explicit(&g_mali_iv_gen, 1, memory_order_relaxed);
+    pthread_mutex_unlock(&g_mali_cache_mu);
 }
 
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size) {
@@ -1142,12 +1156,39 @@ void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size) {
     uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
     uint32_t ep = atomic_load_explicit(&g_mali_sync_epoch, memory_order_relaxed);
     pthread_mutex_lock(&g_mali_cache_mu);
+    atomic_fetch_add_explicit(&g_mali_iv_gen, 1, memory_order_relaxed);
     for (int i = 0; i < MALI_SYNC_CACHE_SIZE; i++) {
         if (g_mali_sync_cache[i].epoch == ep &&
             (g_mali_sync_cache[i].is_vpool || (g_mali_sync_cache[i].lo < end && addr < g_mali_sync_cache[i].hi))) {
             g_mali_sync_cache[i].epoch = 0;
         }
     }
+    int out = 0;
+    for (int i = 0; i < g_mali_nivs; i++) {
+        mali_interval_t iv = g_mali_ivs[i];
+        if (iv.is_vpool) continue;
+        if (iv.hi <= addr || iv.lo >= end) {
+            g_mali_ivs[out++] = iv;
+            continue;
+        }
+        if (iv.lo < addr && iv.hi > end) {
+            g_mali_ivs[out++] = (mali_interval_t){iv.lo, addr, 0};
+            if (out <= i) {
+                g_mali_ivs[out++] = (mali_interval_t){end, iv.hi, 0};
+            } else if (g_mali_nivs < MALI_SYNC_MAX_INTERVALS) {
+                if (i + 1 < g_mali_nivs)
+                    memmove(&g_mali_ivs[i + 2], &g_mali_ivs[i + 1], (size_t)(g_mali_nivs - (i + 1)) * sizeof(mali_interval_t));
+                g_mali_nivs++;
+                g_mali_ivs[out++] = (mali_interval_t){end, iv.hi, 0};
+                i++;
+            }
+        } else if (iv.lo < addr) {
+            g_mali_ivs[out++] = (mali_interval_t){iv.lo, addr, 0};
+        } else if (iv.hi > end) {
+            g_mali_ivs[out++] = (mali_interval_t){end, iv.hi, 0};
+        }
+    }
+    g_mali_nivs = out;
     pthread_mutex_unlock(&g_mali_cache_mu);
     atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_range_invals, 1, memory_order_relaxed);
 }
@@ -1200,8 +1241,108 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     mali_sync_dir(addr, size, 1);
 }
 
+static void mali_iv_insert_locked(uint64_t lo, uint64_t hi, uint8_t is_vpool) {
+    int l = 0, r = g_mali_nivs;
+    while (l < r) {
+        int m = (l + r) / 2;
+        if (g_mali_ivs[m].hi < lo || (g_mali_ivs[m].hi == lo && g_mali_ivs[m].is_vpool != is_vpool)) l = m + 1;
+        else r = m;
+    }
+    int first = l;
+    int last = first;
+    uint64_t mlo = lo, mhi = hi;
+    while (last < g_mali_nivs) {
+        mali_interval_t iv = g_mali_ivs[last];
+        if (iv.lo > mhi || (iv.lo == mhi && iv.is_vpool != is_vpool)) break;
+        if (iv.is_vpool != is_vpool) {
+            /* Keep disjoint when vpool vs physical flag differs by trimming/splitting */
+            if (iv.lo < mlo) mlo = iv.lo;
+            if (iv.hi > mhi) mhi = iv.hi;
+            is_vpool |= iv.is_vpool;
+            last++;
+            continue;
+        }
+        if (iv.lo < mlo) mlo = iv.lo;
+        if (iv.hi > mhi) mhi = iv.hi;
+        last++;
+    }
+    int removed = last - first;
+    int delta = 1 - removed;
+    if (g_mali_nivs + delta > MALI_SYNC_MAX_INTERVALS) {
+        atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_collisions, 1, memory_order_relaxed);
+        g_mali_nivs = 0;
+        first = 0;
+        last = 0;
+        delta = 1;
+    }
+    if (delta != 0 && last < g_mali_nivs)
+        memmove(&g_mali_ivs[first + 1], &g_mali_ivs[last], (size_t)(g_mali_nivs - last) * sizeof(mali_interval_t));
+    g_mali_ivs[first] = (mali_interval_t){mlo, mhi, is_vpool};
+    g_mali_nivs += delta;
+}
+
 void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
+
+    if (VKA_ENV("DM_VK_MALI_INTERVAL_CACHE", 1)) {
+        uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
+        uint64_t gaps_lo[16], gaps_hi[16];
+        int ngaps = 0;
+        uint32_t gen_before = 0;
+
+        pthread_mutex_lock(&g_mali_cache_mu);
+        gen_before = atomic_load_explicit(&g_mali_iv_gen, memory_order_relaxed);
+        int l = 0, r = g_mali_nivs;
+        while (l < r) {
+            int m = (l + r) / 2;
+            if (g_mali_ivs[m].hi <= addr) l = m + 1;
+            else r = m;
+        }
+        if (l < g_mali_nivs && g_mali_ivs[l].lo <= addr && g_mali_ivs[l].hi >= end) {
+            pthread_mutex_unlock(&g_mali_cache_mu);
+            atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_hits, 1, memory_order_relaxed);
+            return;
+        }
+        uint64_t cur = addr;
+        for (int i = l; i < g_mali_nivs && cur < end; i++) {
+            if (g_mali_ivs[i].lo >= end) break;
+            if (g_mali_ivs[i].lo > cur) {
+                if (ngaps < 15) {
+                    gaps_lo[ngaps] = cur;
+                    gaps_hi[ngaps] = g_mali_ivs[i].lo;
+                    ngaps++;
+                } else {
+                    gaps_lo[ngaps] = cur;
+                    gaps_hi[ngaps] = end;
+                    ngaps++;
+                    cur = end;
+                    break;
+                }
+            }
+            if (g_mali_ivs[i].hi > cur) cur = g_mali_ivs[i].hi;
+        }
+        if (cur < end) {
+            gaps_lo[ngaps] = cur;
+            gaps_hi[ngaps] = end;
+            ngaps++;
+        }
+        pthread_mutex_unlock(&g_mali_cache_mu);
+        atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_misses, 1, memory_order_relaxed);
+
+        for (int g = 0; g < ngaps; g++)
+            mali_sync_dir(gaps_lo[g], gaps_hi[g] - gaps_lo[g], 1);
+
+        pthread_rwlock_rdlock(&g_rw);
+        int si = sg_find((uintptr_t)addr);
+        uint8_t is_vp = !(si >= 0 && (uintptr_t)addr < g_sg[si].hi && g_sg[si].mali_mapped);
+        pthread_rwlock_unlock(&g_rw);
+
+        pthread_mutex_lock(&g_mali_cache_mu);
+        if (gen_before == atomic_load_explicit(&g_mali_iv_gen, memory_order_relaxed))
+            mali_iv_insert_locked(addr, end, is_vp);
+        pthread_mutex_unlock(&g_mali_cache_mu);
+        return;
+    }
 
     uint32_t ep = atomic_load_explicit(&g_mali_sync_epoch, memory_order_relaxed);
     uint32_t h = (uint32_t)(((addr >> 6) ^ (addr >> 14)) & (MALI_SYNC_CACHE_SIZE - 1));

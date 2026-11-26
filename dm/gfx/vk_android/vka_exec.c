@@ -454,6 +454,25 @@ void vka_m5c_step_end(VkCommandBuffer cb, uint32_t val) {
     m5c_ts_arg ta = {cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_cur_slot * (2 * M5C_STEPS) + 2 * n + 1};
     if (!vka_enc_call(m5c_ts_write, &ta, sizeof ta)) m5c_ts_write(&ta);
 }
+static _Atomic uint64_t g_m5c_watch[8];
+static _Atomic uint32_t g_m5c_watch_logged[8];
+void vka_m5c_stall_watch(uint64_t key) {
+    if (!key) return;
+    for (int i = 0; i < 8; i++) {
+        uint64_t cur = atomic_load_explicit(&g_m5c_watch[i], memory_order_relaxed);
+        if (cur == key) return;
+        if (cur == 0 && atomic_compare_exchange_strong(&g_m5c_watch[i], &cur, key)) return;
+    }
+}
+int vka_m5c_is_stall_key(uint64_t key) {
+    if (!key) return 0;
+    for (int i = 0; i < 8; i++) {
+        if (atomic_load_explicit(&g_m5c_watch[i], memory_order_relaxed) == key) {
+            return atomic_fetch_add_explicit(&g_m5c_watch_logged[i], 1, memory_order_relaxed) < 1;
+        }
+    }
+    return 0;
+}
 void vka_m5b_stall_dump(uint64_t fence) {
     m5b_part_t *p = &g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK];
     VLOG("M5B stall dump (fence %llu, frame %llu, slot %u, part %u): draws %llu (ind %llu), dispatches %llu (ind %llu), copies %llu, flush_wait_cb %llu, last vs=%016llx fs=%016llx cs=%016llx ind=%#llx",
@@ -533,10 +552,15 @@ static void gpu_slot_done(unsigned slot) {   // the slot's fence is done: its tw
                             VLOG("M5C stall step #%d (part %u): %.2f ms RP %ux%u targets=%u depth=%llu classic=%llu",
                                  k_i + 1, ms_p->part, top_ms[k_i], ms_p->a, ms_p->b, ms_p->c,
                                  (unsigned long long)ms_p->key, (unsigned long long)ms_p->key2);
-                        else
+                        else {
                             VLOG("M5C stall step #%d (part %u): %.2f ms CS key=%016llx groups=%ux%ux%u shared=%llu",
                                  k_i + 1, ms_p->part, top_ms[k_i], (unsigned long long)ms_p->key,
                                  ms_p->a, ms_p->b, ms_p->c, (unsigned long long)ms_p->key2);
+                            if (top_ms[k_i] >= 50.0 && ms_p->key) {
+                                extern void vka_m5c_stall_watch(uint64_t key);
+                                vka_m5c_stall_watch(ms_p->key);
+                            }
+                        }
                     }
                 }
             }

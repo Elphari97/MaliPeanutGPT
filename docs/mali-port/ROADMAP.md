@@ -2,9 +2,9 @@
 
 Only execute the currently assigned milestone. Do not advance automatically without user confirmation.
 
-## Milestone 0 — Initialization & Project Memory (CURRENT)
+## Milestone 0 — Initialization & Project Memory (DONE)
 - **Goal**: Establish persistent project documentation (`AGENTS.md`, `docs/mali-port/*`), verify workspace/git state against historical notes, and verify build toolchain availability without modifying the Vulkan renderer.
-- **Status**: Complete (pending user review).
+- **Status**: Complete.
 
 ## Milestone 1 — Reproduce APK Build & Device Baseline Verification
 - **Goal**: Build `Peanut Mali GPT` (`dev.nxnative.peanutmali.gpt`, `-PnxGames=0100C49025D3E000`) cleanly from `HEAD` (`aad5e71`), install on Xiaomi 15T Pro (no root), and verify exact runtime behavior and logs for EA SPORTS FC 27 (`0100C49025D3E000`).

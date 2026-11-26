@@ -460,7 +460,19 @@ void vka_rp_end(void) {
     ub_flush();          // inline uniform updates deferred during the pass: copied into placed guest RAM
     vka_tf_flush(g_cb);  // PEANUTS: what the pass's draws captured by transform feedback: copied into the game's buffers (vka_tf.c)
     R.on = 0; vka_tex_feedback(NULL, NULL, 0);
-    if (vka_nan_on()) vka_nan_pass(g_cb, R.cim, R.clv, R.cl0, R.nci);
+    if (vka_nan_on()) {
+        vka_img *fcim[8]; uint32_t fclv[8], fcl0[8]; int fnci = 0;
+        for (int i = 0; i < R.nci; i++) {
+            VkFormat cf = R.cf[i];
+            if (cf == VK_FORMAT_R16_SFLOAT || cf == VK_FORMAT_R16G16_SFLOAT ||
+                cf == VK_FORMAT_R16G16B16A16_SFLOAT || cf == VK_FORMAT_B10G11R11_UFLOAT_PACK32 ||
+                cf == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 || cf == VK_FORMAT_R32_SFLOAT ||
+                cf == VK_FORMAT_R32G32_SFLOAT || cf == VK_FORMAT_R32G32B32A32_SFLOAT) {
+                fcim[fnci] = R.cim[i]; fclv[fnci] = R.clv[i]; fcl0[fnci] = R.cl0[i]; fnci++;
+            }
+        }
+        if (fnci) vka_nan_pass(g_cb, fcim, fclv, fcl0, fnci);
+    }
 }
 static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl);   // DM_VK_TEX_PEEK
 static void rt_range(const vka_img *im, const view_t *v, int has_v, uint32_t *lv, uint32_t *l0, uint32_t *nl);
@@ -1525,7 +1537,8 @@ static void tbuf_gw_note(const vka_shader *sh, const vka_res *r, uint64_t addr, 
 // are first asked for, draw_body and vka_dispatch), and the copy is bound only when it was made, or found current, as the draw's images were made (fresh)
 static vktb_memo g_tig;
 static int tbuf_img_ask(int tid, uint8_t dim) {
-    if (!vka_tex_gw_tbuf_pending(0, UINT64_MAX)) return 0;   // (no such store kept anywhere: one load)
+    int gw_all = V.mali_staging && VKA_ENV("DM_VK_TBUF_GW_ALL", 1);
+    if (!gw_all && !vka_tex_gw_tbuf_pending(0, UINT64_MAX)) return 0;   // (no such store kept anywhere: one load)
     int sw = VKA_ENV("DM_VK_TBUF_GW", 1) && VKA_ENV("DM_VK_TBUF", 1);
     int shape = !(dim & (DMSH_VK_DIM_ARRAY | DMSH_VK_DIM_MS | DMSH_VK_DIM_DEPTH)) && (dim & DMSH_VK_DIM_MASK) <= 1;
     uint64_t addr; uint32_t elems; int format; vka_fmt f;
@@ -1534,7 +1547,8 @@ static int tbuf_img_ask(int tid, uint8_t dim) {
     int fits = (dim & DMSH_VK_DIM_MASK) != 1 || (elems + 16383) / 16384 <= V.props.limits.maxImageDimension2D;
     uint64_t bytes = (uint64_t)elems * f.bpb; VkBuffer b; VkDeviceSize o = 0;
     int placed = vka_addr_run(addr, bytes, &b, &o) >= bytes;
-    return vka_tbuf_img_choice(sw, shape, want == have, fits, vka_tex_gw_tbuf_pending(addr, bytes), placed, placed && !(o % f.bpb));
+    int gw = gw_all ? vka_tex_gw_since(addr, bytes, 0) : vka_tex_gw_tbuf_pending(addr, bytes);
+    return vka_tbuf_img_choice(sw, shape, want == have, fits, gw, placed, placed && !(o % f.bpb));
 }
 static int tbuf_img_gpu(int tid, uint8_t dim) {
     int k = vktb_memo_find(&g_tig, tid, dim);
@@ -1613,6 +1627,8 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
             (unsigned long long)addr, (unsigned long long)bytes, run < bytes ? "not in placed guest memory" : "not aligned to the device's texel buffer offset");
         return VK_NULL_HANDLE; }
     uint64_t mx = (uint64_t)V.props.limits.maxTexelBufferElements; if (texel && bytes / texel > mx) bytes = mx * texel;
+    if (V.mali_staging && !vka_tex_gw_since(addr, bytes, 0))
+        vka_mali_sync_ro(addr, bytes);   // Mali staging: sync guest RAM into shadow buffer before GPU reads/RMWs it in place
     if (storage && (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && VKA_ENV("DM_VK_TBUF_GW", 1)) vka_tex_gw_tbuf(addr, bytes);   // PEANUTS: the shader may store into it: the CPU does not have those bytes until this submission is done
     uint64_t gen = vka_mem_gen();
     // PEANUTS: the table is also started again when 7/8 full (each view destroyed once this submission is done, as at a new generation). It used to fill and then return no
@@ -2995,7 +3011,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         }
     } else if (!bind_sets(d, sh, &lay, VK_PIPELINE_BIND_POINT_GRAPHICS, NULL)) { g_skipped++; return; }
     PT(6);
-    uint32_t fbl_seen = V.fb_loop ? vka_tex_fb_loop_take() : 0;   // PEANUTS: the aspects this draw samples at an attached level of its own pass (vka_tex.c view_of)
+    uint32_t fbl_seen = vka_tex_fb_loop_take();   // PEANUTS: the aspects this draw samples at an attached level of its own pass (vka_tex.c view_of)
     if (!mesh && !ijoin) {
         if (istart) {   // the run's table as an instance-rate input at INST_LOC
             VI.b[VI.nb++] = (VkVertexInputBindingDescription2EXT){VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, NULL, INST_BIND, 4, VK_VERTEX_INPUT_RATE_INSTANCE, 1};
@@ -3643,7 +3659,8 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     {   // DM_VK_BIND_LOG=<hex key>[,…]: the binding records of those compute shaders' dispatches (the first 12 in all) (what each binding is bound to), to follow a pass's inputs and outputs
         const char *bl = getenv("DM_VK_BIND_LOG"); static _Atomic int nb; int hit = 0;
         for (const char *q = bl; q && *q && !hit;) { char *e; unsigned long long k = strtoull(q, &e, 16); if (e == q) break; hit = k == sh[5]->key; q = *e == ',' ? e + 1 : e; }
-        if (hit && atomic_fetch_add(&nb, 1) < 12)
+        int stall_hit = !hit && vka_m5c_is_stall_key(sh[5]->key);
+        if ((hit && atomic_fetch_add(&nb, 1) < 12) || stall_hit)
             for (int i = 0; i < g_wk.n[5]; i++) { const vka_res *x = &g_wk.r[5][i]; char why[320] = "";
                 if ((x->what == VKA_R_TEX || x->what == VKA_R_IMG) && x->tid) vka_tex_id_desc(x->tid, why, sizeof why);
                 VLOG("bindings of %016llx: binding %u elem %u what %u desc %u dim %#x flags %#x tid %d sid %d addr %#llx size %#llx %s", (unsigned long long)sh[5]->key, x->binding, x->elem, x->what, x->desc,

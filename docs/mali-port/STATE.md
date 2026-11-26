@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-11-26` (Milestone 3 — Copy Mode memory & sync fixes verified on Xiaomi 15T Pro; ready for Milestone 4 graphics fixes).
+Last verified: `2026-11-26` (Milestone 5C — Full 3D Kick Off match, menus, pitch, players, stadium, and audio verified on Xiaomi 15T Pro; `DM_VK_MALI_TEX_SHADOW_SYNC=1` defaulted; `vka_nan_pass` format-alias filter fixed; temporary flash-diag removed).
 
 ## 1. Git & Workspace Verification
 
@@ -76,6 +76,22 @@ Last verified: `2026-11-26` (Milestone 3 — Copy Mode memory & sync fixes verif
     2. Player skin noise / striped arms & missing knees on Team Select models.
     3. Kick Off 3D pitch & 3D players remain black (stadium roof silhouette, HUD, radar, and player marker render).
 
+## 1D. Milestone 4 & 5A–5C — Graphics Recovery & Verification (`2026-11-26`)
+
+- **Fixes Landed on `mali-port-dev`**:
+  - **Software BCn & Texture Shadow Sync (`vka_tex.c`)**: Defaulted `DM_VK_MALI_TEX_SHADOW_SYNC=1` so `mali_bc_dec` and texture uploads stay coherent with shadow buffers.
+  - **Texel Buffer (`tbuf`) Image & View Recovery (`vka_draw.c`, `vka_tbuf.c`)**: Fixed `tbuf_img_ask` + `tbuf_view` handling, curing the 4.1–4.6 s GPU stall (`CS a8c2ca8a1bb62d7a`) and restoring the 3D Kick Off pitch, players, stadium, and lighting.
+  - **NaN-Scan Format-Alias Filter (`vka_draw.c`)**: Filtered `vka_nan_pass()` attachments by active view format `R.cf[i]` (floating-point formats only), eliminating false-positive `NaN scan` reports when `0x3f` (`B10G11R11`) render target `serial 524` is attached with an `RGBA8_UNORM` (`37`) view (`cview`).
+- **Verified Results on Xiaomi 15T Pro (`DM_VK_MALI_STAGING=1`, `DM_VK_PSO_ASYNC=0`, log `0100C49025D3E000-20261126-215559.log` & screen recording)**:
+  - **Daytime / Sunny Kick Off**: Renders cleanly (menus, 3D players, grass, stadium, crowd, HUD, 30 fps pacing, audio, zero flashes).
+  - **Nighttime Kick Off**: Renders cleanly overall (`GPU p50 17.78 ms`, `30.0 fps` in `215559.log`), with an intermittent brief bright flash ("nháy sáng") observed in some longer nighttime runs (user noted it is rarer/softer in 720p handheld).
+  - **Eliminated Causes for Nighttime Flash**: Not `NaN`/`Inf` in graphics RTs or compute images (`DM_VK_NANSCAN=1`/`2` with float filter = 0 hits), not `DM_VK_CLASSIC_RP=1`, not `DM_VK_BAR_NARROW=0`, not `DM_VK_UBWC=0`, not `DM_VK_PASS_KEEP=0`, not `DM_VK_UB_DEFER=0`, not `DM_VK_TBUF=2`, not `DM_VK_MALI_INTERVAL_CACHE=0`, and not `DM_VK_MALI_BATCH_READBACK=0`.
+- **Remaining Known Issues (Not Claimed Resolved)**:
+  1. **Intermittent nighttime brightness flickering** ("nháy sáng" during nighttime Kick Off matches).
+  2. **Startup black flickering and previous Mali `GROUP_ERROR_FATAL` (`status(0xb0002c2)`)** observed during menu boot in earlier runs (e.g., `212222.log:387-390`, `215115.log:402-405`), not independently proven resolved.
+  3. **Texture prepare / GPU->CPU sync overhead**: `M5C texprof` (`215559.log:1102`) measured `gw_sync 5248.9 ms` + `dirty_scan 1319.9 ms` per 1,800 prepares (`texture prepare ~8 ms/frame`, reading `HOST_COHERENT` uncached shadow memory via CPU `memcpy`).
+  4. **Memory & visual correctness**: Not all visual or memory correctness issues are claimed resolved (long-session stability, resource lifetime validation, and `HOST_CACHED` vs `HOST_COHERENT` remain open for the next phase).
+
 ## 2. Verified Toolchain & Test Environment (Windows)
 
 - **Python**: `Python 3.14.6`
@@ -98,13 +114,12 @@ Last verified: `2026-11-26` (Milestone 3 — Copy Mode memory & sync fixes verif
 - `V.guest_type` prefers `DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT | HOST_CACHED` (`vka_dev.c:395-397`).
 - `vka_readiness.c` probes `memory.placedUsable` and `memory.fdAlias`, which both fail when Mali stock driver lacks placed maps and opaque FD export; there is currently no zero-copy (`VK_EXT_external_memory_host`, etc.) probe or Mali staging status in `vka_readiness.c`.
 
-### 3.2 Memory Pools & Shadow Buffers (`vka_mem.c`, `vka_draw.c`)
-- `place()` (`vka_mem.c:506-536`): When `V.mali_staging` is active, allocates a `VkBuffer` (`seg_buffer(n)`) and `VkDeviceMemory` using the **first** `HOST_VISIBLE | HOST_COHERENT` memory type (not preferring `HOST_CACHED` or `DEVICE_LOCAL`), maps it persistently into `s.mali_mapped`, runs initial `memcpy(p, (void *)lo, n)`, and inserts `seg_t` into `g_sg`. Guest pages `[lo, hi)` are not remapped.
-- `unplace()` (`vka_mem.c:741-754`): Defers `vkUnmapMemory` / `vkDestroyBuffer` / `vkFreeMemory` asynchronously via `vka_after(vka_fence_last() + 1, mali_seg_destroy, copy)`.
-- Sync helpers (`vka_mem.c:1103-1166`):
-  - `vka_mali_sync_to_gpu(addr, size)`: uncached `memcpy` from guest RAM to `s.mali_mapped`, clamped to 16 MiB and segment bounds (`sg_find(addr)`).
-  - `vka_mali_sync_ro(addr, size)`: 4-way probe over `g_mali_sync_cache[128]` keyed by epoch (`vka_mali_sync_reset()` at submission begin and `vka_rp_ub_defer()`), clamped to 16 MiB.
-  - `vka_mali_sync_from_gpu(addr, size)`: copies `s.mali_mapped` back to guest RAM, **currently has 0 call sites**.
+### 3.2 Memory Pools & Shadow Buffers (`vka_mem.c`, `vka_draw.c`, `vka_exec.c`, `vka_tex.c`)
+- `place()` (`vka_mem.c`): When `V.mali_staging` is active, allocates a `VkBuffer` (`seg_buffer(n)`) and `VkDeviceMemory` using `HOST_VISIBLE | HOST_COHERENT` memory, maps it persistently into `s.mali_mapped`, runs initial `memcpy(p, (void *)lo, n)`, and inserts `seg_t` into `g_sg`. Guest pages `[lo, hi)` are not remapped; `join()`, `contiguous_segs_due()`, and `compact()` skip `mali_mapped` / `V.mali_staging` segments.
+- Current sync helpers (`vka_mem.c`):
+  - `vka_mali_sync_to_gpu(addr, size)` & `vka_mali_sync_ro(addr, size)`: Resolve NVN virtual/sparse pool addresses via `mali_sync_dir()` (`nvn_sparse_run()` + `mtl_pool_need()`), with the historical 16 MiB clamp removed. `vka_mali_sync_ro()` coalesces RO shadow syncs into sorted disjoint intervals (replacing the obsolete 128-entry direct-mapped cache; `DM_VK_MALI_INTERVAL_CACHE=0` falls back to uncached sync).
+  - `vka_mali_sync_from_gpu(addr, size)`: Copies `s.mali_mapped` back to guest RAM; actively called in `vka_tex_prepare()` (coalesced retired `g_gw` ranges before re-upload) and `copy_bt()` (`vka_exec.c`) for GPU->CPU coherency.
+  - `vka_draw.c` (`tbuf_img_ask`, `tbuf_view`, `ubo_desc`, `ssbo_desc`, `vin_bind`, `inst_ib`, indirect draw/dispatch) guards CPU->shadow syncs with `!vka_tex_gw_since(..., 0)` so CPU syncs do not overwrite GPU-written shadow buffers.
 
 ### 3.3 Software BCn Decoding (`vka_bc_dec.cpp`, `vka_tex.c`, `vka_exec.c`, `vka_draw.c`)
 - Uses `dm/peanuts/third_party/bc_decoder` (`MPL-2.0`, Skyline Team / SwiftShader derivative) to decode `BC1..BC5`, `BC7` -> `RGBA8` (`UNORM`/`SRGB`, bpp=4) and `BC6H` (`0x4F`/`0x50`) -> `RGBA16_SFLOAT` (bpp=8).
@@ -117,30 +132,11 @@ Last verified: `2026-11-26` (Milestone 3 — Copy Mode memory & sync fixes verif
 
 ## 4. Observed Code Gaps & Root-Cause Hypotheses (To Verify on Device)
 
-Reported symptoms from the previous APK:
-1. Menus are missing.
-2. Football pitch is invisible.
-3. Players are invisible.
-4. Banners and intro graphics are black or striped.
-5. Some objects only display outlines.
-6. The game continues executing.
+> [!NOTE]
+> **Historical Baseline Archive (`aad5e71`, Superseded by M3–M5C)**: Gaps A–D below (virtual-pool `sg_find` misses, the obsolete 128-entry direct-mapped sync cache, the 16 MiB sync clamp, 0-caller `vka_mali_sync_from_gpu()`, and `bcrt` / `mali_bc_dec` / `tbuf` desync) have been resolved in current `mali-port-dev` (Sections 1C–1D, 3.2).
 
-**Verified code-level gaps / defects observed during initialization audit** (causal link to each symptom must be verified in Milestones 1–4 via device logs, `DM_VK_*` switches, and `DM_NVN_CAPTURE`):
+- **Historical `aad5e71` symptoms**: Menus missing, football pitch invisible, players invisible, black/striped banners, outlines only.
 
-- **Gap A — Sparse Virtual Pool Buffer Sync Mismatch (`vka_mem.c` + `vka_draw.c`)**:
-  - `vka_gpu_addr_run()` (`vka_mem.c:998-1010`) resolves virtual pool addresses via `nvn_sparse_run(addr, len, &physical)` and returns the physical segment's `VkBuffer` + offset.
-  - However, `ssbo_desc()`, `vin_bind()`, `inst_ib()`, and `draw_body()` (`vka_draw.c`) pass the **virtual** address (`addr` / `di->ibuf`) to `vka_mali_sync_ro()`, whose `sg_find((uintptr_t)addr)` only searches physical segments! Any buffer living in an NVN sparse virtual pool (which [0100C49025D3E000/README.md](../../dm/games/0100C49025D3E000/README.md#android-bring-up) explicitly notes is used by EA SPORTS FC 27's pitch, players, ball, and stands) is **never synced** to the shadow buffer (`memcpy` skipped) and reads stale/zero shadow memory.
-- **Gap B — `vka_mali_sync_ro()` Cache & Clamping (`vka_mem.c:1122-1150`)**:
-  - Lookup checks 4 slots `(h + k) & 127`, but insertion always overwrites slot `h`, creating eviction churn on collisions.
-  - Hard 16 MiB clamp (`size > 16 * 1024 * 1024`) silently truncates syncs on pools/buffers larger than 16 MiB.
-  - Global `g_mali_sync_cache` has no thread synchronization if accessed outside the single recording thread.
-- **Gap C — Missing GPU->CPU Shadow Sync (`vka_mem.c`, `vka_draw.c`, `vka_exec.c`)**:
-  - `vka_mali_sync_from_gpu()` has 0 callers; compute/GPU writes to shadow buffers (SSBOs, indirect args written by GPU, buffer copies, readbacks) are not synchronized back when guest CPU or `vka_cpu_read` reads them.
-- **Gap D — BCn Render-Target (`bcrt`) Flush vs `mali_bc_dec` (`vka_draw.c:525-549`)**:
-  - When a pass renders into an uncompressed view of a `mali_bc_dec` texture (`bcrt_attach` -> `bcrt_flush`), `bcrt_flush()` copies the uncompressed shadow attachment into `vka_addr(im->mem + off)` (the shadow buffer, NOT guest RAM) and calls `vka_img_written(im)` (which sets `im->gpu_owned = 1`), leaving `im->img` (the RGBA8 `VkImage` sampled by later passes/UI) un-updated and frozen.
-  - `copy_bt()` with `to_tex == 0` (`CopyTextureToBuffer`) on `mali_bc_dec` is skipped (`VRED_ONCE`).
-- **Gap E — Untested Mali-G925 Driver Behavior (Zero-Copy, Memory Types, Subgroups, Format Features)**:
-  - `place()` does not prefer `HOST_CACHED` or `DEVICE_LOCAL` memory types on Mali UMA.
-  - Zero-copy options (`VK_EXT_external_memory_host`, `AHardwareBuffer`, `fd_alias`, etc.) have not been probed on Xiaomi 15T Pro's stock driver.
-  - Mali-G925 subgroup size 16 triggers `g_sg_one` (1-lane fallback) in `vka_shader.c`, and `DM_VK_SUBGROUP_*` / shader behavior on Frostbite shaders has not been audited against device logs yet.
-  - `d44b76a` (partial upload staging sync) has not yet been tested on-device at `HEAD` (`aad5e71`).
+- **Superseded `aad5e71` gaps**: (A) virtual-pool `sg_find` misses; (B) 128-entry sync cache & 16 MiB sync clamp; (C) 0-caller `vka_mali_sync_from_gpu()`; (D) `bcrt` / `mali_bc_dec` desync.
+
+- **Still Open from Historical Audit**: `place()` still uses `HOST_COHERENT` rather than `HOST_CACHED`; Mali-G925 subgroup size 16 still runs `one-invocation subgroups`; startup black flickering, intermittent nighttime brightness flickering, and earlier Mali `GROUP_ERROR_FATAL (0xb0002c2)` remain open for verification.

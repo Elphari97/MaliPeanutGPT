@@ -1215,7 +1215,7 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
             if (sync_off + sync_len > t->L.size) sync_len = t->L.size - sync_off;
             if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
             if (sync_len) {
-                if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 0)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
+                if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
                 else vka_mali_sync_invalidate_range((uintptr_t)t->mem + sync_off, sync_len);
             }
         }
@@ -1248,7 +1248,7 @@ static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb,
         size_t sync_len = hi > t->L.size ? t->L.size - lo : hi - lo;
         if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
         if (sync_len) {
-            if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 0)) vka_mali_sync_to_gpu((uintptr_t)t->mem + lo, sync_len);
+            if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + lo, sync_len);
             else vka_mali_sync_invalidate_range((uintptr_t)t->mem + lo, sync_len);
         }
     }

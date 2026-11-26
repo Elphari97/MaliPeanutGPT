@@ -55,7 +55,10 @@ Read these files in order before doing any work:
 8. [MEMORY_AUDIT.md](MEMORY_AUDIT.md) — Phase 03 guest/GPU memory, virtual pool, and sync audit.
 9. [GRAPHICS_AUDIT.md](GRAPHICS_AUDIT.md) — Phase 03 graphics, shader, BCn RT, and skip-path audit.
 10. [CROSS_PROJECT_RESEARCH.md](CROSS_PROJECT_RESEARCH.md) — Phase 04 cross-project source research (`nx2android-mtk`, `nx2android`, `BOTWRecompAndroid`, `MHGURecomp`).
-11. [NEXT_TASK.md](NEXT_TASK.md) — Exact next milestone checklist.
-12. [DECISIONS.md](DECISIONS.md) — Architectural decisions, license checks, and checkpoint log.
+11. [M4A_BASELINE_REPORT.md](M4A_BASELINE_REPORT.md) — Milestone 4A baseline preservation, Phase 04 validation, `test_docs.py` investigation, and shader library audit.
+12. [M4A_AB_TEST_MATRIX.md](M4A_AB_TEST_MATRIX.md) — Milestone 4A single-variable A/B diagnostic matrix (`A0`–`A5`).
+13. [M4B_INTEGER_RT_REPORT.md](M4B_INTEGER_RT_REPORT.md) — Milestone 4B Mali narrow integer RT audit, hardware selftest, fix, and FC 27 negative validation.
+14. [NEXT_TASK.md](NEXT_TASK.md) — Exact next milestone checklist.
+14. [DECISIONS.md](DECISIONS.md) — Architectural decisions, license checks, and checkpoint log.
 
 Legacy context documents at the repo root ([PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md), [MALI_PLAN.md](../../MALI_PLAN.md)) are preserved for reference only; `docs/mali-port/` is the authoritative, verified source of truth.

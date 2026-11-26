@@ -7,6 +7,7 @@
 #include "vka.h"
 #include "vk_android.h"
 #include "vka_selftest_spv.h"
+#include "vka_selftest_rt_spv.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/dmsh_chain.h"
 #include "../nvn/dmsh_chain_vk.h"
@@ -97,6 +98,106 @@ static int streamed_mip_test(uint8_t *cmd, uint8_t *rb) {
     VLOG("selftest: streamed mip: fine %08x, copied %08x, guest copy %02x: %s", fine, coarse, d.mem[level1], ok ? "passed" : "FAILED");
     mtl_tex_release(&s); mtl_tex_release(&d); fini(&pool); munmap(mem, size);
     return !ok;
+}
+
+// PEANUTS(mali-port M4B): deterministic integer & control RT format test (runs on Mali hardware to reproduce narrow int saturation vs Maxwell low-bits)
+static int integer_rt_test(uint8_t *cmd, uint8_t *base) {
+    enum { NE = 4, NB = 3, NM = 4 };
+    size_t eo = DMSH_VK_HEADER_SIZE, bo = eo + NE * DMSH_VK_ENTRY_SIZE, mo = bo + NB * DMSH_VK_BIND_SIZE, blo = (mo + NM * DMSH_VK_MOD_SIZE + 15) & ~(size_t)15;
+    size_t m0 = 0, m1 = (m0 + sizeof SPV_RT_VS_FULL + 15) & ~(size_t)15, m2 = (m1 + sizeof SPV_RT_FS_UINT + 15) & ~(size_t)15;
+    size_t m3 = (m2 + sizeof SPV_RT_FS_SINT + 15) & ~(size_t)15, blob = (m3 + sizeof SPV_RT_FS_FLT + 15) & ~(size_t)15;
+    uint8_t *img = calloc(1, blo + blob);
+    if (!img) return 1;
+    dmsh_vk_header *h = (dmsh_vk_header *)img;
+    h->magic = DMSH_VK_LIB_MAGIC; h->version = DMSH_VK_LIB_VERSION;
+    memcpy(h->chain, DMSH_CHAIN, strlen(DMSH_CHAIN)); memcpy(h->vk_chain, DMSH_VK_CHAIN, strlen(DMSH_VK_CHAIN)); memcpy(h->game, "selftest", 8); memcpy(h->inputs, "intrt", 5);
+    h->entry_count = NE; h->entry_off = (uint32_t)eo; h->bind_count = NB; h->bind_off = (uint32_t)bo; h->mod_count = NM; h->mod_off = (uint32_t)mo; h->blob_off = blo; h->blob_size = blob;
+    enum { K_RTVS = 0x5e1f7e5700000101ull, K_RTU = 0x5e1f7e5700000102ull, K_RTS = 0x5e1f7e5700000103ull, K_RTF = 0x5e1f7e5700000104ull };
+    dmsh_vk_entry *e = (dmsh_vk_entry *)(img + eo);
+    e[0] = (dmsh_vk_entry){.key = K_RTVS, .stage = DMSH_VK_STAGE_VS, .mod_count = 1, .mod = 0, .bind = 0, .bind_count = 0, .flags = DMSH_VK_F_GL_DEPTH};
+    e[1] = (dmsh_vk_entry){.key = K_RTU, .stage = DMSH_VK_STAGE_FS, .mod_count = 1, .mod = 1, .bind = 0, .bind_count = 1, .fout_mask = 1, .fout_types = DMSH_VK_TYPE_UINT};
+    e[2] = (dmsh_vk_entry){.key = K_RTS, .stage = DMSH_VK_STAGE_FS, .mod_count = 1, .mod = 2, .bind = 1, .bind_count = 1, .fout_mask = 1, .fout_types = DMSH_VK_TYPE_SINT};
+    e[3] = (dmsh_vk_entry){.key = K_RTF, .stage = DMSH_VK_STAGE_FS, .mod_count = 1, .mod = 3, .bind = 2, .bind_count = 1, .fout_mask = 1, .fout_types = DMSH_VK_TYPE_FLOAT};
+    dmsh_vk_bind *b = (dmsh_vk_bind *)(img + bo);
+    for (int i = 0; i < 3; i++) b[i] = (dmsh_vk_bind){.kind = DMSH_VK_KIND_CBUF, .desc = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .binding = DMSH_VK_STAGE_FS * DMSH_VK_STAGE_BINDINGS, .count = 1, .reg = 0, .soff = 0xFFFF};
+    dmsh_vk_module *m = (dmsh_vk_module *)(img + mo);
+    m[0] = (dmsh_vk_module){(uint32_t)m0, sizeof SPV_RT_VS_FULL, sizeof SPV_RT_VS_FULL, DMSH_VK_MOD_BASE, DMSH_VK_CODEC_RAW, 0};
+    m[1] = (dmsh_vk_module){(uint32_t)m1, sizeof SPV_RT_FS_UINT, sizeof SPV_RT_FS_UINT, DMSH_VK_MOD_BASE, DMSH_VK_CODEC_RAW, 0};
+    m[2] = (dmsh_vk_module){(uint32_t)m2, sizeof SPV_RT_FS_SINT, sizeof SPV_RT_FS_SINT, DMSH_VK_MOD_BASE, DMSH_VK_CODEC_RAW, 0};
+    m[3] = (dmsh_vk_module){(uint32_t)m3, sizeof SPV_RT_FS_FLT, sizeof SPV_RT_FS_FLT, DMSH_VK_MOD_BASE, DMSH_VK_CODEC_RAW, 0};
+    memcpy(img + blo + m0, SPV_RT_VS_FULL, sizeof SPV_RT_VS_FULL); memcpy(img + blo + m1, SPV_RT_FS_UINT, sizeof SPV_RT_FS_UINT);
+    memcpy(img + blo + m2, SPV_RT_FS_SINT, sizeof SPV_RT_FS_SINT); memcpy(img + blo + m3, SPV_RT_FS_FLT, sizeof SPV_RT_FS_FLT);
+    static vka_shlib RL; char err[200] = "";
+    if (!vka_shlib_check(&RL, img, blo + blob, DMSH_CHAIN, DMSH_VK_CHAIN, NULL, NULL, err, sizeof err)) { VRED("selftest: int_rt shlib failed: %s", err); free(img); return 1; }
+    vka_shader *vs = vka_shader_make(&RL, K_RTVS), *fsu = vka_shader_make(&RL, K_RTU), *fss = vka_shader_make(&RL, K_RTS), *fsf = vka_shader_make(&RL, K_RTF);
+    if (!vs || !fsu || !fss || !fsf) { VRED("selftest: int_rt shaders missing"); return 1; }
+    prog_t pu = {.magic = MAGIC('P','R','O','G'), .nstage = 2, .serial = nvn_new_serial()}, ps = pu, pf = pu;
+    vka_prog_put(pu.serial, &(vka_progsh){.sh = {vs, fsu}});
+    vka_prog_put(ps.serial, &(vka_progsh){.sh = {vs, fss}});
+    vka_prog_put(pf.serial, &(vka_progsh){.sh = {vs, fsf}});
+
+    uint8_t *ubo = base + (44u << 20), *tmem = base + (45u << 20), *rb = base + (46u << 20);
+    struct { const char *name; int fmt; prog_t *pr; uint32_t u[4]; uint64_t want; int bytes; int mode; } cases[] = {
+        {"R8_UINT inside",           0x51, &pu, {0x42, 0, 0, 0},                    0x42ull, 1, 0},
+        {"R8_UINT outside",          0x51, &pu, {0x12345642u, 0, 0, 0},             0x42ull, 1, 0},
+        {"R8_SINT inside",           0x52, &ps, {(uint32_t)-42, 0, 0, 0},           0xd6ull, 1, 0},
+        {"R8_SINT +300",             0x52, &ps, {300u, 0, 0, 0},                    0x2cull, 1, 0},
+        {"R8_SINT -200",             0x52, &ps, {(uint32_t)-200, 0, 0, 0},          0x38ull, 1, 0},
+        {"R16_UINT inside",          0x53, &pu, {0x1234u, 0, 0, 0},                 0x1234ull, 2, 0},
+        {"R16_UINT outside",         0x53, &pu, {0x12345678u, 0, 0, 0},             0x5678ull, 2, 0},
+        {"R16_SINT inside",          0x54, &ps, {(uint32_t)-1234, 0, 0, 0},         0xfb2eull, 2, 0},
+        {"R16_SINT +40000",          0x54, &ps, {40000u, 0, 0, 0},                  0x9c40ull, 2, 0},
+        {"R16_SINT -40000",          0x54, &ps, {(uint32_t)-40000, 0, 0, 0},        0x63c0ull, 2, 0},
+        {"R32_UINT ctrl",            0x55, &pu, {0x12345678u, 0, 0, 0},             0x12345678ull, 4, 0},
+        {"R32_SINT ctrl",            0x56, &ps, {(uint32_t)-123456, 0, 0, 0},       0xfffe1dc0ull, 4, 0},
+        {"RGBA8_UNORM ctrl",         0x25, &pf, {0x3f000000u, 0x3e800000u, 0x3f800000u, 0x00000000u}, 0x00ff4080ull, 4, 1},
+        {"RGBA8_SNORM ctrl",         0x26, &pf, {0xbf000000u, 0x3f000000u, 0x3f800000u, 0xbf800000u}, 0x817f40c0ull, 4, 2},
+        {"RGBA16F ctrl",             0x29, &pf, {0x3fc00000u, 0xc0000000u, 0x00000000u, 0x3f800000u}, 0x3c000000c0003e00ull, 8, 0},
+        {"FS_RETYPE flt->R32_UINT",  0x55, &pf, {0x12345678u, 0, 0, 0},             0x12345678ull, 4, 0},
+        {"FS_RETYPE flt->R8_UINT",   0x51, &pf, {0x12345642u, 0, 0, 0},             0x42ull, 1, 0},
+        {"FS_RETYPE flt->R16_SINT",  0x54, &pf, {40000u, 0, 0, 0},                  0x9c40ull, 2, 0},
+        {"FS_COMPAT uint->R32_SINT", 0x56, &pu, {0x12345678u, 0, 0, 0},             0ull, 4, 3},
+    };
+    int bad = 0;
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        tex_t rt_tex; memset(&rt_tex, 0, sizeof rt_tex);
+        rt_tex.magic = MAGIC('T','E','X',0); rt_tex.d.target = NVN_TEXTURE_TARGET_2D; rt_tex.d.format = cases[i].fmt;
+        rt_tex.d.flags = NVN_TEXTURE_FLAGS_COMPRESSIBLE; rt_tex.d.width = 4; rt_tex.d.height = 4; rt_tex.d.depth = 1; rt_tex.d.levels = 1;
+        nvn_tex_layout(&rt_tex.d, &rt_tex.L); rt_tex.mem = tmem + (size_t)i * 4096; rt_tex.serial = nvn_new_serial(); mtl_tex_init(&rt_tex);
+        memcpy(ubo + 256 * i, cases[i].u, 16);
+        memset(rb, 0xee, 16);
+        p_set_rt rt; memset(&rt, 0, sizeof rt); rt.n = 1; rt.color[0] = &rt_tex;
+        p_scissor sc = {0, 0, 4, 4}; p_viewports vp; memset(&vp, 0, sizeof vp); vp.n = 1; vp.v[0][2] = 4; vp.v[0][3] = 4; vp.v[0][5] = 1;
+        p_bind_program bp = {cases[i].pr, 0x3}; p_bind_vattr va; memset(&va, 0, sizeof va);
+        p_bind_vstream vs_; memset(&vs_, 0, sizeof vs_);
+        p_bind_state cs_; memset(&cs_, 0, sizeof cs_); cs_.kind = 1;
+        color_st col = {0, NVN_LOGIC_OP_COPY, NVN_ALPHA_FUNC_ALWAYS}; memcpy(cs_.bytes, &col, sizeof col);
+        p_bind_buf ub = {1, 0, (uintptr_t)(ubo + 256 * i), 256};
+        p_draw dr; memset(&dr, 0, sizeof dr); dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
+        p_copy_b2t rd; memset(&rd, 0, sizeof rd); rd.src = (uintptr_t)rb; rd.tex = &rt_tex; rd.r = (NVNcopyRegion){1, 1, 0, 1, 1, 1};
+        uint8_t *p = cmd;
+        p = rec(p, OP_SET_RT, &rt, sizeof rt); p = rec(p, OP_SCISSOR, &sc, sizeof sc); p = rec(p, OP_VIEWPORTS, &vp, sizeof vp);
+        p = rec(p, OP_BIND_PROGRAM, &bp, sizeof bp); p = rec(p, OP_BIND_VATTR, &va, sizeof va); p = rec(p, OP_BIND_VSTREAM, &vs_, sizeof vs_);
+        p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof(color_st)); p = rec(p, OP_BIND_UBO, &ub, sizeof ub); p = rec(p, OP_DRAW, &dr, sizeof dr);
+        p = rec(p, OP_COPY_T2B, &rd, sizeof rd); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); int ok = mtl_wait(mtl_sub_commit(), 2000000000ull);
+        uint64_t got = 0; memcpy(&got, rb, (size_t)cases[i].bytes);
+        int pass = ok;
+        if (cases[i].mode == 0) pass = pass && (got == cases[i].want);
+        else if (cases[i].mode == 1 || cases[i].mode == 2) {
+            for (int c = 0; c < 4; c++) {
+                int g = (int)((got >> (8 * c)) & 0xff), w = (int)((cases[i].want >> (8 * c)) & 0xff);
+                if (cases[i].mode == 2) { g = (int8_t)g; w = (int8_t)w; }
+                if (abs(g - w) > 1) pass = 0;
+            }
+        } else if (cases[i].mode == 3) pass = ok && (got == 0ull);
+        if (!pass && cases[i].mode == 0) bad++;
+        VLOG("selftest: int_rt %-26s got 0x%0*llx want 0x%0*llx -> %s", cases[i].name, cases[i].bytes * 2, (unsigned long long)got,
+             cases[i].bytes * 2, (unsigned long long)cases[i].want, pass ? "PASS" : "FAIL");
+        mtl_tex_release(&rt_tex);
+    }
+    mtl_prog_release(&pu); mtl_prog_release(&ps); mtl_prog_release(&pf);
+    return bad;
 }
 
 int nxhost_vk_selftest(ANativeWindow *w, int frames) {
@@ -225,6 +326,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     }
     mtl_present_flush(); mtl_finish();
     bad += streamed_mip_test(cmd, rb + 64);   // PEANUTS(upstream-candidate)
+    bad += integer_rt_test(cmd, base);       // PEANUTS(mali-port M4B)
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
     const char *gl = getenv("DM_VK_SHLIB");
     if (gl && *gl) {

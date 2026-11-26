@@ -1079,15 +1079,42 @@ static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
     VRED_ONCE("%s of a packed depth-stencil texture (format %#x) is not on Vulkan yet: NVN's buffer layout interleaves what Vulkan copies by aspect", what, im->d.format);
     return 0;
 }
+static VkFence g_readback_fence;
+static uint64_t g_readback_safe_seq;
+
 static void flush_wait_cb(void) {
     g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK].flush_waits++;
     vka_gbar_settle(g_cb);
     vka_up_flush();
     vka_up_throttle();
     vka_enc_sync();
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_HOST_WRITE_BIT};
+    vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
     part_arg pa = {g_cb, UINT32_MAX, gate_take()};
+    if (VKA_ENV("DM_VK_MALI_FENCE_READBACK", 1) && !vka_hung()) {
+        if (!g_readback_fence) {
+            VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            if (vk.vkCreateFence(V.dev, &fi, NULL, &g_readback_fence)) g_readback_fence = VK_NULL_HANDLE;
+        }
+        if (g_readback_fence) {
+            uint64_t seq_now = vka_tex_gw_seq();
+            vk.vkResetFences(V.dev, 1, &g_readback_fence);
+            VkResult r = vk.vkEndCommandBuffer(pa.cb);
+            if (!r) r = vka_submit_fence(pa.cb, 0, g_readback_fence, pa.gate);
+            if (!r) {
+                r = vk.vkWaitForFences(V.dev, 1, &g_readback_fence, VK_TRUE, vka_hang_ns());
+                if (!r) g_readback_safe_seq = seq_now;
+                else VRED("Mali readback fence wait failed (%d)", r);
+            } else {
+                VRED("Mali readback fence submit failed (%d)", r);
+            }
+            part_begin(&pa);
+            vka_draw_cb_switch(g_cb);
+            return;
+        }
+    }
     part_submit(&pa);
-    vka_queue_idle();
+    if (vka_queue_idle()) g_readback_safe_seq = vka_tex_gw_seq();
     part_begin(&pa);
     vka_draw_cb_switch(g_cb);
 }
@@ -1122,7 +1149,8 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         }
         if (V.mali_staging && vka_tex_gw_since(c->src, span, 0)) {
             uint64_t rwt0 = now_ns();
-            flush_wait_cb();
+            if (vka_tex_gw_since(c->src, span, g_readback_safe_seq))
+                flush_wait_cb();
             vka_mali_sync_from_gpu(c->src, span);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);

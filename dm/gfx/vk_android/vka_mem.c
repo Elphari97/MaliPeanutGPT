@@ -1090,7 +1090,7 @@ static int can_place(uint64_t size) { return size && vka_ok() && placed_on() && 
 // No-ops when mali_staging is off or when addr is not in a Mali shadow segment (mali_mapped == NULL).
 // Size is clamped to the segment's remaining bytes. Caller must NOT hold g_rw.
 
-#define MALI_SYNC_CACHE_SIZE 128
+#define MALI_SYNC_CACHE_SIZE 1024
 typedef struct {
     uint64_t lo;
     uint64_t hi;

@@ -10,18 +10,17 @@
 | M5B.2 Range Invalidation Selftest | **7/7 PASSED** | CPU->GPU, GPU->CPU, newer CPU write, partial/multi overlap, unplace/reuse, MT |
 | `scripts/mali_build.ps1 -Tag m5b-sync-fix` | **PASSED** (`35s`) | `peanut-mali-gpt-0100C49025D3E000-m5b-sync-fix-3466ae6-debug.apk` (SHA-256: `4664A4069895C5C8AB4110A770F0564EE2AA3A58301C24F93CC496A75BCDBD31`) |
 
-## 2. Baseline vs M5B Targets (On-Device Benchmark Pending Xiaomi 15T Pro Run)
+## 2. Baseline vs M5B Measured Results on Xiaomi 15T Pro
 
-| Metric | M5A Baseline (`07c9fa6`, `183744.log`) | M5B Target (`3466ae6`, `m5b-sync-fix`) |
-|---|---|---|
-| CPU replay recording (Kick Off) | `26.0–39.4 ms/frame` | *(measure on device via `M5B diag`)* |
-| `vertex buffers+dynamic` | `19.48–33.26 us/draw` | *(measure on device)* |
-| Queue submits / frame | `7.1–9.0` | *(measure on device)* |
-| `other records` | `29.0–34.1 ms/frame` | *(measure on device)* |
-| Longest GPU part | `4918.1 ms` (frame 992) | *(measure on device + `M5B stall part`)* |
-| Fence timeout (`2.0 s`) | Yes (fence `1065`) | *(measure on device)* |
-| Sync cache capacity | `128` entries (global mid-frame resets) | `1024` entries + range invalidation |
-| BCn GPU-written readback wait | `vka_queue_idle()` per `copy_bt` | Dependency-specific `VkFence` + `g_readback_safe_seq` |
-
-> [!NOTE]
-> On-device Xiaomi 15T Pro metrics are left blank pending manual Kick Off validation of the `m5b-sync-fix` APK.
+| Metric | M5A (`07c9fa6`, `183744.log`) | M5B.0–4 (`3466ae6`, `190124.log`) | M5B Interval Cache (`ec54222`, `190801.log`) |
+|---|---|---|---|
+| `bytes_to_gpu` (at frame 1200) | *(uninstrumented)* | `58,621.57 MB` | **`10,379.15 MB` (-5.65x)** |
+| Cache hit rate / collisions | *(uninstrumented)* | `37.2%` / `36,980` | **`79.7%` (at f1800) / `0`** |
+| `vertex buffers+dynamic` (match) | `19.48–33.26 us/draw` | `26.21–47.15 us/draw` | **`3.35–4.01 us/draw` (-10x)** |
+| `draw path` (match) | `31.94 us/draw` | `38.68–65.81 us/draw` | **`11.43–14.41 us/draw` (-4x)** |
+| CPU replay recording (match) | `26.0–39.4 ms/frame` | `27.5–38.9 ms/frame` | **`17.2–26.7 ms/frame`** (`texture prepare` `11.5 ms`) |
+| `queue_idle` calls / time | *(uninstrumented)* | `3` (`5.1 ms`) | **`3` (`30.0 ms`)** |
+| `readback_wait` (load phase) | *(uninstrumented)* | `1,607` (`3,502.8 ms`) | `1,625` (`3,677.6 ms`) |
+| `GPU busy` p50/p90 (match) | `5.7 / 9.6 ms` | `4.1 / 5.8 ms` | **`3.8 / 7.2 ms`** (`30.0 fps`) |
+| Longest GPU part (1st match frame) | `4918.1 ms` (f992) | `4035.7 ms` (f1055) | `4646.6 ms` (f1077, `150` draws / `68` disp / `0` ind / `0` copies) |
+| Fence timeout (`2.0 s`) | Yes (fence `1065`) | Yes (fence `1157`) | Yes (fence `1174`) |

@@ -6,4 +6,5 @@
 | `M3` (`milestone3-sync2`) | — | `milestone3-sync2` | `DM_VK_MALI_STAGING=1` | 3D rooms restored; font/skin bugs | Black pitch/players | Superseded |
 | `M4B` (`m4b-rt-narrow`) | — | `m4b-rt-narrow` | `DM_VK_MALI_STAGING=1` | Integer RT wrapping fixed | — | Verified |
 | `M4C` (`mali-m4c-verified`) | `07c9fa6` | `m4c-verified` | `DM_VK_MALI_STAGING=1`, `DM_VK_PSO_ASYNC=0` | Text, logos, skin, faces, knees PASS | Stalls/flickers at load (`4918.1 ms` part, fence `1065` 2s timeout) | Verified Baseline |
-| `M5B` (`m5b-sync-fix`) | `3466ae6` | `m5b-sync-fix` | `DM_VK_MALI_STAGING=1`, `DM_VK_PSO_ASYNC=0` | *(Verify M4C non-regression on device)* | *(Pending Xiaomi 15T Pro test)* | **Ready for Device Test** |
+| `M5B` (`m5b-sync-fix`) | `3466ae6` | `m5b-sync-fix` | `DM_VK_MALI_STAGING=1`, `DM_VK_PSO_ASYNC=0` | Menu/Skin PASS | `58.6 GB` `bytes_to_gpu`, `4035.7 ms` f1055 GPU stall | Diagnosed |
+| `M5B` (`m5b-interval-cache`) | `ec54222` | `m5b-interval-cache` | `DM_VK_MALI_STAGING=1`, `DM_VK_PSO_ASYNC=0` | Menu/Skin PASS | `bytes_to_gpu` -5.65x, VB -10x, `30 fps` match, but f1077 `4646 ms` stall + `texture prepare` `11.5 ms` + `1625` readbacks | **Measured** |

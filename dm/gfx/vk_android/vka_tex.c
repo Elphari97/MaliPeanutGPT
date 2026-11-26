@@ -4188,10 +4188,16 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                 qsort(by, (size_t)nby, sizeof *by, img_by_mem);
             }
         }
+        if (V.mali_staging) {
+            for (int i = 0; i < g_ngw; i++) {
+                gw_t *w = &g_gw[i];
+                if (w->fence && w->fence <= done && w->hi > w->lo)
+                    vka_mali_sync_from_gpu(w->lo, w->hi - w->lo);
+            }
+        }
         for (int i = 0; i < g_ngw; i++) {
             gw_t *w = &g_gw[i];
             if (!w->fence || w->fence > done) { g_gw[k++] = *w; continue; }
-            if (V.mali_staging && w->hi > w->lo) vka_mali_sync_from_gpu(w->lo, w->hi - w->lo);
             int lo = 0, hi = nby;   // the first image starting at or after the write's end
             while (lo < hi) { int m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)by[m]->mem < w->hi) lo = m + 1; else hi = m; }
             for (int j = lo - 1; j >= 0 && (uint64_t)(uintptr_t)by[j]->mem + maxsz > w->lo; j--) {

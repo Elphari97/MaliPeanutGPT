@@ -963,6 +963,10 @@ static VkPrimitiveTopology topo_class(VkPrimitiveTopology t) {   // the pipeline
 
 // ---------- Guest memory as descriptors ----------
 static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as the CPU sees them now, overlaid with any inline updates deferred in the open pass
+    if (V.mali_staging) {
+        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0)) vka_tex_gw_reconcile_done(addr, n);
+        vka_mali_auth_reconcile(addr, n);
+    }
     int ok = vka_addr(addr, n, NULL, NULL, NULL) ? (memcpy(out, (const void *)(uintptr_t)addr, n), 1) : !plat_mem_read(addr, out, n);
     if (ok && UB.n) ub_apply(addr, out, n);
     return ok;

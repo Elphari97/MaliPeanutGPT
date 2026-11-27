@@ -918,7 +918,7 @@ int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-enum { M6C_SRC_MTL_WAIT = 0, M6C_SRC_TEX_PREP = 1, M6C_SRC_DROP_POOL = 2 };
+enum { M6C_SRC_MTL_WAIT = 0, M6C_SRC_TEX_PREP = 1, M6C_SRC_DROP_POOL = 2, M6C_SRC_RECONCILE = 3 };
 static int m6c_span_hits_img(uint64_t mlo, uint64_t mhi, vka_img **by, int nby, uint64_t maxsz, int keep) {
     if (!by || !nby || !maxsz) return 0;
     int lo = 0, hi = nby;
@@ -967,13 +967,14 @@ static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_
             if (lo < filter_lo) lo = filter_lo;
             if (hi > filter_hi) hi = filter_hi;
         }
-        if (opt) {
+        if (opt && src != M6C_SRC_RECONCILE) {
             atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_attempted, 1, memory_order_relaxed);
             int is_cna = vka_mem_is_cpu_no_access(lo, hi - lo);
             if (is_cna && (src == M6C_SRC_MTL_WAIT || src == M6C_SRC_DROP_POOL ||
                            (src == M6C_SRC_TEX_PREP && !m6c_span_hits_img(lo, hi, by, nby, maxsz, keep)))) {
                 atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_accepted, 1, memory_order_relaxed);
                 atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_bytes_avoided, hi - lo, memory_order_relaxed);
+                if (src == M6C_SRC_TEX_PREP) vka_mali_auth_mark_gpu(lo, hi - lo);
                 continue;
             }
             atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_rejected, 1, memory_order_relaxed);
@@ -998,6 +999,14 @@ void vka_tex_gw_sync_done(uint64_t done) {
     if (!V.mali_staging || !g_ngw) return;
     pthread_mutex_lock(&g_tmu);
     mali_gw_sync_spans_locked(done, 0, 0, M6C_SRC_MTL_WAIT, NULL, 0, 0, 0);
+    pthread_mutex_unlock(&g_tmu);
+}
+void vka_tex_gw_reconcile_done(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || !g_ngw) return;
+    uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
+    uint64_t done = vka_done();
+    pthread_mutex_lock(&g_tmu);
+    mali_gw_sync_spans_locked(done, addr, end, M6C_SRC_RECONCILE, NULL, 0, 0, 0);
     pthread_mutex_unlock(&g_tmu);
 }
 void vka_tex_gw_drop_pool_range(uint64_t addr, uint64_t size) {
@@ -1033,7 +1042,7 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int ro) {
     if (!V.mali_staging || !size) return;
     if (!g_ngw) {
         if (ro) vka_mali_sync_ro(addr, size);
-        else vka_mali_sync_to_gpu(addr, size);
+        else vka_mali_sync_to_gpu_preserve_auth(addr, size);
         return;
     }
     uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
@@ -1070,7 +1079,7 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int ro) {
     pthread_mutex_unlock(&g_tmu);
     if (!ngw_s) {
         if (ro) vka_mali_sync_ro(addr, size);
-        else vka_mali_sync_to_gpu(addr, size);
+        else vka_mali_sync_to_gpu_preserve_auth(addr, size);
         return;
     }
     if (ngw_s > 1) qsort(gw_s, (size_t)ngw_s, sizeof *gw_s, m5c_gw_span_cmp);
@@ -1082,14 +1091,14 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int ro) {
             if (gw_s[i].lo > cur) {
                 uint64_t len = gw_s[i].lo - cur;
                 if (ro) vka_mali_sync_ro(cur, len);
-                else vka_mali_sync_to_gpu(cur, len);
+                else vka_mali_sync_to_gpu_preserve_auth(cur, len);
             }
             if (gw_s[i].hi > cur) cur = gw_s[i].hi;
         }
         if (cur < qend) {
             uint64_t len = qend - cur;
             if (ro) vka_mali_sync_ro(cur, len);
-            else vka_mali_sync_to_gpu(cur, len);
+            else vka_mali_sync_to_gpu_preserve_auth(cur, len);
         }
     }
 }
@@ -1276,6 +1285,10 @@ static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen) {
 // 1 = known and written to out (or, when out is NULL, known without reading), 0 = an uncompleted opaque write or a copy from a range with a pending write overlaps [addr, addr + n)
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
     if (!n) return 1;
+    if (out && V.mali_staging) {
+        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0)) vka_tex_gw_reconcile_done(addr, n);
+        vka_mali_auth_reconcile(addr, n);
+    }
     if (out) {
         if (vka_addr(addr, n, NULL, NULL, NULL)) memcpy(out, (const void *)(uintptr_t)addr, (size_t)n);
         else dm_guest_read_mapped(out, (uintptr_t)addr, (size_t)n);
@@ -1358,6 +1371,10 @@ static int img_edges_clean(vka_img *im) {
     return 1;
 }
 static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // stamp, protect, then read (nvn_mtl.m pkg_upload): a write during the copy is seen at the next check
+    if (V.mali_staging && t->mem && t->L.size) {
+        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0)) mali_gw_sync_spans_locked(vka_done(), (uintptr_t)t->mem, (uintptr_t)t->mem + t->L.size, M6C_SRC_RECONCILE, NULL, 0, 0, 0);
+        vka_mali_auth_reconcile((uintptr_t)t->mem, t->L.size);
+    }
     im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);
     img_edges_take(im);
     if (vka_nan_on()) im->hash = mem_hash(t->mem, t->L.size);
@@ -1368,6 +1385,10 @@ static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   
         if (!im->snap) im->snap = malloc(256); if (im->snap) memcpy(im->snap, t->mem, t->L.size < 256 ? t->L.size : 256); }
 }
 static void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // the same without tracking (ST_FILL)
+    if (V.mali_staging && t->mem && t->L.size) {
+        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0)) mali_gw_sync_spans_locked(vka_done(), (uintptr_t)t->mem, (uintptr_t)t->mem + t->L.size, M6C_SRC_RECONCILE, NULL, 0, 0, 0);
+        vka_mali_auth_reconcile((uintptr_t)t->mem, t->L.size);
+    }
     uint8_t *c = im->vpool ? NULL : gw_content(t->mem, t->L.size, &im->gw_seen);
     if (!c && !im->vpool) c = unmapped_content(t);
     if (c) { tex_t tc = *t; tc.mem = c; upload(im, &tc, cb); free(c); g_gw_over++; } else upload(im, t, cb);
@@ -1415,6 +1436,7 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
             if (sync_off + sync_len > t->L.size) sync_len = t->L.size - sync_off;
             if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
             if (sync_len) {
+                vka_mali_auth_reconcile((uintptr_t)t->mem + sync_off, sync_len);
                 if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
                 else vka_mali_sync_invalidate_range((uintptr_t)t->mem + sync_off, sync_len);
             }
@@ -1448,6 +1470,7 @@ static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb,
         size_t sync_len = hi > t->L.size ? t->L.size - lo : hi - lo;
         if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
         if (sync_len) {
+            vka_mali_auth_reconcile((uintptr_t)t->mem + lo, sync_len);
             if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + lo, sync_len);
             else vka_mali_sync_invalidate_range((uintptr_t)t->mem + lo, sync_len);
         }
@@ -2713,6 +2736,7 @@ static int img_own(vka_img *im, VkCommandBuffer cb);
 static void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (callers hold g_tmu)
     // Mali staging: sync the texture's guest RAM region into the shadow buffer before reading t->mem via CPU.
     // This is a no-op when V.mali_staging == 0 or when t->mem is not in a Mali shadow segment.
+    vka_mali_auth_reconcile((uintptr_t)t->mem, t->L.size);
     vka_mali_sync_to_gpu((uintptr_t)t->mem, t->L.size);
     // PEANUTS: the storage's texels are the texture's size: a scaled image is made 1x first (vka_resscale.inc); when that cannot be done now, the upload is left out
     if (im->rsc && rs_set_locked(im, cb, 0, RS_WHY_UPLOAD, 0) <= 0) { vka_rs_st.skip++; VRED_ONCE("res scale: an upload into scaled texture serial %llu was left out (it could not be made 1x then)", (unsigned long long)im->serial); return; }

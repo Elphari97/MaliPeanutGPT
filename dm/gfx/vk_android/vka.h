@@ -254,9 +254,13 @@ uint64_t vka_mem_sink(void);   // raw global memory's sink for accesses in no po
 uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan memory now (and the peak)
 // Mali shadow buffer sync (DM_VK_MALI_STAGING): copy [addr, addr+size) between guest RAM and the shadow buffer.
 // No-ops when V.mali_staging == 0 or when addr is not in a Mali shadow segment. Caller must NOT hold g_rw.
-void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);    // guest RAM → shadow buffer (before GPU reads it, un-cached)
+void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);    // guest RAM → shadow buffer (explicit CPU write, clears gpu_auth)
+void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size); // guest RAM → shadow buffer, preserving GPU-authoritative ranges
 void vka_mali_sync_ro(uint64_t addr, uint64_t size);        // cached sync for read-mostly buffers (SSBO, index)
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);  // shadow buffer → guest RAM (after GPU writes it, e.g. compute SSBO)
+void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size);
+void vka_mali_auth_clear_range(uint64_t addr, uint64_t size);
+void vka_mali_auth_reconcile(uint64_t addr, uint64_t size);
 int vka_mem_is_cpu_no_access(uint64_t addr, uint64_t size);
 void vka_tex_set_readback_opt_override(int mode);
 void vka_mali_sync_reset(void);
@@ -699,6 +703,7 @@ int vka_tex_gml_take(VkDescriptorBufferInfo *bi);  // a raw global memory write 
 void vka_tex_gw_commit(uint64_t fence);
 void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int ro);
 void vka_tex_gw_sync_done(uint64_t done);
+void vka_tex_gw_reconcile_done(uint64_t addr, uint64_t size);
 void vka_tex_gw_drop_pool_range(uint64_t addr, uint64_t size);
 void vka_tex_watch_dispatch(uint64_t key);         // DM_VK_NANSCAN: compute shaders by submission, for the storage watch             // the writes recorded since the last commit belong to this submission
 void vka_nan_draw(uint64_t vs, uint64_t fs);
@@ -767,6 +772,16 @@ typedef struct {
     _Atomic uint64_t rb_opt_rejected;
     _Atomic uint64_t rb_opt_fallback;
     _Atomic uint64_t rb_opt_bytes_avoided;
+    // M6D persistent data-authority counters
+    _Atomic uint64_t auth_gpu_ranges;
+    _Atomic uint64_t auth_gpu_bytes;
+    _Atomic uint64_t auth_surviving_resets;
+    _Atomic uint64_t auth_stale_uploads_prevented;
+    _Atomic uint64_t auth_upload_bytes_avoided;
+    _Atomic uint64_t auth_transitions;
+    _Atomic uint64_t auth_unknown_fallbacks;
+    _Atomic uint64_t auth_alias_fallbacks;
+    _Atomic uint64_t auth_cpu_ns;
 } vka_m5b_diag_t;
 extern vka_m5b_diag_t g_m5b_diag;
 void vka_m5b_diag_log(const char *tag);

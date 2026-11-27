@@ -519,6 +519,113 @@ static int mali_readback_opt_selftest(uint8_t *cmd) {
     return bad;
 }
 
+static int mali_m6d_authority_selftest(uint8_t *cmd, const prog_t *cp) {
+    if (!V.mali_staging) return 0;
+    int bad = 0;
+    vka_tex_set_readback_opt_override(1);
+
+    size_t psz = 65536;
+    uint8_t *pc = mmap(NULL, psz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    int ok = (pc != MAP_FAILED);
+    if (ok) {
+        /* Pattern A in guest RAM */
+        for (size_t i = 0; i < 4096 / 4; i++) ((uint32_t *)pc)[i] = 0xAAAAAAAAu;
+        mtl_pool_add(pc, psz);
+        mtl_pool_set_cpu_no_access(pc, psz, 1);
+        mtl_pool_need(pc, psz, "m6d repro cpu_no_access");
+
+        /* Initial RO upload of Pattern A to shadow buffer */
+        vka_mali_sync_ro((uintptr_t)pc, 4096);
+
+        /* Frame 1: GPU compute shader writes Pattern B (4000 + idx) into SSBO [0..1024), OP_CLEAR_BUF writes 0xBBBBBBBB into [1024..2048) */
+        p_bind_program bc = {cp, 0x20};
+        p_bind_buf sb = {5, 0, (uintptr_t)pc, 1024};
+        p_dispatch dp = {4, 1, 1};
+        p_clear_buf cl = {(uintptr_t)pc + 1024, 1024, 0xBBBBBBBBu};
+        uint8_t *p = cmd;
+        p = rec(p, OP_BIND_PROGRAM, &bc, sizeof bc);
+        p = rec(p, OP_BIND_SSBO, &sb, sizeof sb);
+        p = rec(p, OP_DISPATCH, &dp, sizeof dp);
+        p = rec(p, OP_CLEAR_BUF, &cl, sizeof cl);
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); uint64_t f1 = mtl_sub_commit();
+        if (!mtl_wait(f1, 2000000000ull)) ok = 0;
+
+        /* Frame 2: Submit a dummy command so vka_tex_prepare() retires Frame 1's g_gw records AND vka_draw_sub_begin() calls vka_mali_sync_reset() */
+        for (int frame = 0; frame < 3 && ok; frame++) {
+            p_clear_buf cl_other = {(uintptr_t)pc + 8192, 256, 0x12345678u};
+            p = cmd; p = rec(p, OP_CLEAR_BUF, &cl_other, sizeof cl_other); p = rec(p, OP_END, NULL, 0);
+            mtl_sub_begin(); mtl_exec(cmd); uint64_t f2 = mtl_sub_commit();
+            if (!mtl_wait(f2, 2000000000ull)) { ok = 0; break; }
+
+            /* Next frame RO sync after vka_mali_sync_reset(): must NOT overwrite Pattern B in shadow with Pattern A from guest RAM! */
+            vka_mali_sync_reset();
+            vka_mali_sync_ro((uintptr_t)pc, 2048);
+        }
+
+        /* Copy shadow [0..2048) to verification range [4096..6144) on GPU, then read back explicitly */
+        struct { uint64_t s, d, n; } cpx = {(uintptr_t)pc, (uintptr_t)pc + 4096, 2048};
+        p = cmd; p = rec(p, OP_COPY_B2B, &cpx, sizeof cpx); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); uint64_t f3 = mtl_sub_commit();
+        if (!mtl_wait(f3, 2000000000ull)) ok = 0;
+        vka_mali_sync_from_gpu((uintptr_t)pc + 4096, 2048);
+
+        const uint32_t *ver = (const uint32_t *)(pc + 4096);
+        for (size_t i = 0; i < 256 && ok; i++) {
+            if (ver[i] != (uint32_t)(4000 + i)) {
+                VLOG("selftest: m6d authority ssbo[%zu] got %#x want %#x (Pattern A = 0xaaaaaaaa)", i, ver[i], (uint32_t)(4000 + i));
+                ok = 0;
+            }
+        }
+        for (size_t i = 256; i < 512 && ok; i++) {
+            if (ver[i] != 0xBBBBBBBBu) {
+                VLOG("selftest: m6d authority clear[%zu] got %#x want 0xbbbbbbbb", i, ver[i]);
+                ok = 0;
+            }
+        }
+
+        /* Partial unaligned CPU overwrite [60..132) over GPU-authoritative [1024..2048), followed by RO reset & RO sync */
+        for (size_t i = 0; i < 72; i++) pc[1024 + 60 + i] = (uint8_t)(0x40 + (i & 0x3f));
+        vka_mali_sync_to_gpu((uintptr_t)pc + 1024 + 60, 72);
+        vka_mali_sync_reset();
+        vka_mali_sync_ro((uintptr_t)pc + 1024, 1024);
+        struct { uint64_t s, d, n; } cpx2 = {(uintptr_t)pc + 1024, (uintptr_t)pc + 4096, 1024};
+        p = cmd; p = rec(p, OP_COPY_B2B, &cpx2, sizeof cpx2); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); uint64_t f4 = mtl_sub_commit();
+        if (!mtl_wait(f4, 2000000000ull)) ok = 0;
+        vka_mali_sync_from_gpu((uintptr_t)pc + 4096, 1024);
+        for (size_t i = 0; i < 60 && ok; i++) if (pc[4096 + i] != 0xBB) { VLOG("selftest: m6d partial left[%zu] = %#x", i, pc[4096 + i]); ok = 0; }
+        for (size_t i = 0; i < 72 && ok; i++) if (pc[4096 + 60 + i] != (uint8_t)(0x40 + (i & 0x3f))) { VLOG("selftest: m6d partial mid[%zu] = %#x", i, pc[4096 + 60 + i]); ok = 0; }
+        for (size_t i = 132; i < 1024 && ok; i++) if (pc[4096 + i] != 0xBB) { VLOG("selftest: m6d partial right[%zu] = %#x", i, pc[4096 + i]); ok = 0; }
+
+        /* Reconcile fallback: pc[0..1024) is still GPU-authoritative (4000+idx) while guest RAM has 0xAAAAAAAA */
+        vka_mali_auth_reconcile((uintptr_t)pc, 1024);
+        for (size_t i = 0; i < 256 && ok; i++) {
+            if (((const uint32_t *)pc)[i] != (uint32_t)(4000 + i)) { VLOG("selftest: m6d reconcile[%zu] = %#x", i, ((const uint32_t *)pc)[i]); ok = 0; }
+        }
+
+        mtl_pool_del(pc);
+
+        /* Pool reuse at same address: fresh guest RAM must upload via vka_mali_sync_ro */
+        for (size_t i = 0; i < 1024 / 4; i++) ((uint32_t *)pc)[i] = 0x55667788u;
+        mtl_pool_add(pc, psz);
+        mtl_pool_need(pc, psz, "m6d selftest reuse");
+        vka_mali_sync_reset();
+        vka_mali_sync_ro((uintptr_t)pc, 1024);
+        struct { uint64_t s, d, n; } cpx3 = {(uintptr_t)pc, (uintptr_t)pc + 4096, 1024};
+        p = cmd; p = rec(p, OP_COPY_B2B, &cpx3, sizeof cpx3); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); uint64_t f5 = mtl_sub_commit();
+        if (!mtl_wait(f5, 2000000000ull)) ok = 0;
+        for (size_t i = 0; i < 256 && ok; i++) if (((const uint32_t *)(pc + 4096))[i] != 0x55667788u) { VLOG("selftest: m6d reuse[%zu] = %#x", i, ((const uint32_t *)(pc + 4096))[i]); ok = 0; }
+        mtl_pool_del(pc);
+        munmap(pc, psz);
+    }
+    vka_tex_set_readback_opt_override(-1);
+    if (!ok) bad++;
+    VLOG("selftest: m6d cross-frame-authority: %s", ok ? "PASS" : "FAIL");
+    return bad;
+}
+
 int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     if (w) nxhost_set_window(w);
     if (!vka_init()) { VRED("selftest: no Vulkan device"); return 1; }
@@ -649,6 +756,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     bad += mali_mem_lifetime_selftest(cmd, base);   // PEANUTS(mali-port M5D)
     bad += mali_noncoherent_selftest(cmd, base);    // PEANUTS(mali-port M6B)
     bad += mali_readback_opt_selftest(cmd);         // PEANUTS(mali-port M6C)
+    bad += mali_m6d_authority_selftest(cmd, &cp);   // PEANUTS(mali-port M6D)
     if (VKA_ENV("DM_VK_MALI_BENCH", 0)) bad += mali_host_cached_bench();   // PEANUTS(mali-port M6B)
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
     const char *gl = getenv("DM_VK_SHLIB");

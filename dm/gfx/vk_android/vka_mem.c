@@ -1211,9 +1211,235 @@ void vka_m5b_diag_log(const char *tag) {
          (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_opt_rejected, memory_order_relaxed),
          (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_opt_fallback, memory_order_relaxed),
          atomic_load_explicit(&g_m5b_diag.rb_opt_bytes_avoided, memory_order_relaxed) / (1024.0 * 1024.0));
+    VLOG("M6D auth (%s): gpu_ranges %llu (%.2f MB), surviving_resets %llu, stale_up_prev %llu (%.2f MB avoided), transitions %llu, fb_unk/alias %llu/%llu, cpu %.2f ms",
+         tag ? tag : "snap",
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.auth_gpu_ranges, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.auth_gpu_bytes, memory_order_relaxed) / (1024.0 * 1024.0),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.auth_surviving_resets, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.auth_stale_uploads_prevented, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.auth_upload_bytes_avoided, memory_order_relaxed) / (1024.0 * 1024.0),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.auth_transitions, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.auth_unknown_fallbacks, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.auth_alias_fallbacks, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.auth_cpu_ns, memory_order_relaxed) / 1e6);
+}
+
+enum { MALI_GPU_AUTH_MAX_IVS = 8192 };
+typedef struct { uint64_t lo, hi; } mali_auth_iv_t;
+static mali_auth_iv_t *g_gpu_auth;
+static int g_gpu_auth_n, g_gpu_auth_cap;
+static uint64_t g_gpu_auth_bytes;
+static _Atomic int g_gpu_auth_cnt;
+static pthread_mutex_t g_gpu_auth_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_iv_t *out, int max_out, int *alias_fb) {
+    if (!size || !out || max_out <= 0) return 0;
+    uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
+    if (vka_addr(addr, 1, NULL, NULL, NULL)) {
+        out[0] = (mali_auth_iv_t){addr, end};
+        return 1;
+    }
+    int n = 0;
+    uint64_t cur = addr, rem = size;
+    while (rem && n < max_out) {
+        uint64_t phys = 0, mapped = nvn_sparse_run(cur, rem, &phys);
+        if (!mapped) { if (alias_fb) *alias_fb = 1; break; }
+        if (mapped > rem) mapped = rem;
+        out[n++] = (mali_auth_iv_t){phys, phys + mapped};
+        cur += mapped; rem -= mapped;
+    }
+    if (rem && alias_fb) *alias_fb = 1;
+    return n;
+}
+
+static void mali_auth_insert_one(uint64_t lo, uint64_t hi) {
+    if (hi <= lo) return;
+    for (;;) {
+        uint64_t evict_lo = 0, evict_hi = 0;
+        pthread_mutex_lock(&g_gpu_auth_mu);
+        int l = 0, r = g_gpu_auth_n;
+        while (l < r) {
+            int m = (l + r) / 2;
+            if (g_gpu_auth[m].hi < lo) l = m + 1;
+            else r = m;
+        }
+        int first = l, last = l;
+        uint64_t mlo = lo, mhi = hi, old_bytes = 0;
+        while (last < g_gpu_auth_n && g_gpu_auth[last].lo <= hi) {
+            mali_auth_iv_t iv = g_gpu_auth[last];
+            old_bytes += iv.hi - iv.lo;
+            if (iv.lo < mlo) mlo = iv.lo;
+            if (iv.hi > mhi) mhi = iv.hi;
+            last++;
+        }
+        int removed = last - first, delta = 1 - removed;
+        if (g_gpu_auth_n + delta > MALI_GPU_AUTH_MAX_IVS && g_gpu_auth_n > 0) {
+            /* Evict index 0 and reconcile to guest RAM before dropping authority metadata */
+            evict_lo = g_gpu_auth[0].lo;
+            evict_hi = g_gpu_auth[0].hi;
+            g_gpu_auth_bytes -= (evict_hi - evict_lo);
+            g_gpu_auth_n--;
+            if (g_gpu_auth_n > 0) memmove(&g_gpu_auth[0], &g_gpu_auth[1], (size_t)g_gpu_auth_n * sizeof *g_gpu_auth);
+            atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_m5b_diag.auth_gpu_ranges, 0, memory_order_relaxed);
+            pthread_mutex_unlock(&g_gpu_auth_mu);
+            atomic_fetch_add_explicit(&g_m5b_diag.auth_unknown_fallbacks, 1, memory_order_relaxed);
+            vka_mali_sync_from_gpu(evict_lo, evict_hi - evict_lo);
+            continue;
+        }
+        if (g_gpu_auth_n + delta > g_gpu_auth_cap) {
+            int ncap = g_gpu_auth_cap ? g_gpu_auth_cap * 2 : 128;
+            if (ncap < g_gpu_auth_n + delta) ncap = g_gpu_auth_n + delta;
+            g_gpu_auth = realloc(g_gpu_auth, (size_t)ncap * sizeof *g_gpu_auth);
+            g_gpu_auth_cap = ncap;
+        }
+        if (delta != 0 && last < g_gpu_auth_n)
+            memmove(&g_gpu_auth[first + 1], &g_gpu_auth[last], (size_t)(g_gpu_auth_n - last) * sizeof *g_gpu_auth);
+        g_gpu_auth[first] = (mali_auth_iv_t){mlo, mhi};
+        g_gpu_auth_n += delta;
+        g_gpu_auth_bytes = g_gpu_auth_bytes - old_bytes + (mhi - mlo);
+        atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_relaxed);
+        atomic_store_explicit(&g_m5b_diag.auth_gpu_ranges, (uint64_t)g_gpu_auth_n, memory_order_relaxed);
+        atomic_store_explicit(&g_m5b_diag.auth_gpu_bytes, g_gpu_auth_bytes, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_m5b_diag.auth_transitions, 1, memory_order_relaxed);
+        pthread_mutex_unlock(&g_gpu_auth_mu);
+        break;
+    }
+}
+
+static void mali_auth_clear_one(uint64_t lo, uint64_t hi) {
+    if (hi <= lo || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) return;
+    pthread_mutex_lock(&g_gpu_auth_mu);
+    if (!g_gpu_auth_n) { pthread_mutex_unlock(&g_gpu_auth_mu); return; }
+    int l = 0, r = g_gpu_auth_n;
+    while (l < r) {
+        int m = (l + r) / 2;
+        if (g_gpu_auth[m].hi <= lo) l = m + 1;
+        else r = m;
+    }
+    if (l >= g_gpu_auth_n || g_gpu_auth[l].lo >= hi) {
+        pthread_mutex_unlock(&g_gpu_auth_mu);
+        return;
+    }
+    int first = l, last = l;
+    uint64_t old_bytes = 0;
+    mali_auth_iv_t left_iv = {0, 0}, right_iv = {0, 0};
+    int has_left = 0, has_right = 0;
+    while (last < g_gpu_auth_n && g_gpu_auth[last].lo < hi) {
+        mali_auth_iv_t iv = g_gpu_auth[last];
+        old_bytes += iv.hi - iv.lo;
+        if (iv.lo < lo) { has_left = 1; left_iv = (mali_auth_iv_t){iv.lo, lo}; }
+        if (iv.hi > hi) { has_right = 1; right_iv = (mali_auth_iv_t){hi, iv.hi}; }
+        last++;
+    }
+    int removed = last - first;
+    int added = has_left + has_right;
+    int delta = added - removed;
+    if (g_gpu_auth_n + delta > g_gpu_auth_cap) {
+        int ncap = g_gpu_auth_cap ? g_gpu_auth_cap * 2 : 128;
+        if (ncap < g_gpu_auth_n + delta) ncap = g_gpu_auth_n + delta;
+        g_gpu_auth = realloc(g_gpu_auth, (size_t)ncap * sizeof *g_gpu_auth);
+        g_gpu_auth_cap = ncap;
+    }
+    if (delta != 0 && last < g_gpu_auth_n)
+        memmove(&g_gpu_auth[first + added], &g_gpu_auth[last], (size_t)(g_gpu_auth_n - last) * sizeof *g_gpu_auth);
+    int pos = first;
+    uint64_t new_bytes = 0;
+    if (has_left) { g_gpu_auth[pos++] = left_iv; new_bytes += left_iv.hi - left_iv.lo; }
+    if (has_right) { g_gpu_auth[pos++] = right_iv; new_bytes += right_iv.hi - right_iv.lo; }
+    g_gpu_auth_n += delta;
+    g_gpu_auth_bytes = g_gpu_auth_bytes - old_bytes + new_bytes;
+    atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_relaxed);
+    atomic_store_explicit(&g_m5b_diag.auth_gpu_ranges, (uint64_t)g_gpu_auth_n, memory_order_relaxed);
+    atomic_store_explicit(&g_m5b_diag.auth_gpu_bytes, g_gpu_auth_bytes, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_m5b_diag.auth_transitions, 1, memory_order_relaxed);
+    pthread_mutex_unlock(&g_gpu_auth_mu);
+}
+
+void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size) return;
+    uint64_t t0 = now_ns();
+    mali_auth_iv_t sp[16]; int afb = 0;
+    int n = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
+    if (afb) atomic_fetch_add_explicit(&g_m5b_diag.auth_alias_fallbacks, 1, memory_order_relaxed);
+    for (int i = 0; i < n; i++) mali_auth_insert_one(sp[i].lo, sp[i].hi);
+    atomic_fetch_add_explicit(&g_m5b_diag.auth_cpu_ns, now_ns() - t0, memory_order_relaxed);
+}
+
+void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) return;
+    uint64_t t0 = now_ns();
+    mali_auth_iv_t sp[16]; int afb = 0;
+    int n = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
+    if (afb) atomic_fetch_add_explicit(&g_m5b_diag.auth_alias_fallbacks, 1, memory_order_relaxed);
+    for (int i = 0; i < n; i++) mali_auth_clear_one(sp[i].lo, sp[i].hi);
+    atomic_fetch_add_explicit(&g_m5b_diag.auth_cpu_ns, now_ns() - t0, memory_order_relaxed);
+}
+
+void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) return;
+    uint64_t t0 = now_ns();
+    mali_auth_iv_t sp[16]; int afb = 0;
+    int nsp = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
+    if (afb) atomic_fetch_add_explicit(&g_m5b_diag.auth_alias_fallbacks, 1, memory_order_relaxed);
+    mali_auth_iv_t rec[32]; int nrec = 0;
+    pthread_mutex_lock(&g_gpu_auth_mu);
+    for (int si = 0; si < nsp && nrec < 32; si++) {
+        uint64_t lo = sp[si].lo, hi = sp[si].hi;
+        int l = 0, r = g_gpu_auth_n;
+        while (l < r) { int m = (l + r) / 2; if (g_gpu_auth[m].hi <= lo) l = m + 1; else r = m; }
+        for (int i = l; i < g_gpu_auth_n && g_gpu_auth[i].lo < hi && nrec < 32; i++) {
+            uint64_t rlo = g_gpu_auth[i].lo > lo ? g_gpu_auth[i].lo : lo;
+            uint64_t rhi = g_gpu_auth[i].hi < hi ? g_gpu_auth[i].hi : hi;
+            if (rhi > rlo) rec[nrec++] = (mali_auth_iv_t){rlo, rhi};
+        }
+    }
+    pthread_mutex_unlock(&g_gpu_auth_mu);
+    atomic_fetch_add_explicit(&g_m5b_diag.auth_cpu_ns, now_ns() - t0, memory_order_relaxed);
+    for (int i = 0; i < nrec; i++) vka_mali_sync_from_gpu(rec[i].lo, rec[i].hi - rec[i].lo);
+}
+
+static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu);
+
+static void mali_sync_ro_subtract_gpu_auth(uint64_t addr, uint64_t size) {
+    if (!size) return;
+    if (!atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) {
+        mali_sync_dir(addr, size, 1);
+        return;
+    }
+    uint64_t t0 = now_ns();
+    mali_auth_iv_t sp[16]; int afb = 0;
+    int nsp = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
+    if (afb) atomic_fetch_add_explicit(&g_m5b_diag.auth_alias_fallbacks, 1, memory_order_relaxed);
+    mali_auth_iv_t up[64]; int nup = 0;
+    uint64_t avoided = 0, prevented = 0;
+    pthread_mutex_lock(&g_gpu_auth_mu);
+    for (int si = 0; si < nsp; si++) {
+        uint64_t cur = sp[si].lo, end = sp[si].hi;
+        int l = 0, r = g_gpu_auth_n;
+        while (l < r) { int m = (l + r) / 2; if (g_gpu_auth[m].hi <= cur) l = m + 1; else r = m; }
+        for (int i = l; i < g_gpu_auth_n && cur < end; i++) {
+            if (g_gpu_auth[i].lo >= end) break;
+            if (g_gpu_auth[i].lo > cur) {
+                if (nup < 64) up[nup++] = (mali_auth_iv_t){cur, g_gpu_auth[i].lo};
+            }
+            uint64_t ov_lo = g_gpu_auth[i].lo > cur ? g_gpu_auth[i].lo : cur;
+            uint64_t ov_hi = g_gpu_auth[i].hi < end ? g_gpu_auth[i].hi : end;
+            if (ov_hi > ov_lo) { avoided += ov_hi - ov_lo; prevented++; }
+            if (g_gpu_auth[i].hi > cur) cur = g_gpu_auth[i].hi;
+        }
+        if (cur < end && nup < 64) up[nup++] = (mali_auth_iv_t){cur, end};
+    }
+    pthread_mutex_unlock(&g_gpu_auth_mu);
+    if (prevented) atomic_fetch_add_explicit(&g_m5b_diag.auth_stale_uploads_prevented, prevented, memory_order_relaxed);
+    if (avoided) atomic_fetch_add_explicit(&g_m5b_diag.auth_upload_bytes_avoided, avoided, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_m5b_diag.auth_cpu_ns, now_ns() - t0, memory_order_relaxed);
+    for (int i = 0; i < nup; i++) mali_sync_dir(up[i].lo, up[i].hi - up[i].lo, 1);
 }
 
 void vka_mali_sync_reset(void) {
+    if (atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed) > 0)
+        atomic_fetch_add_explicit(&g_m5b_diag.auth_surviving_resets, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_resets, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_mali_sync_epoch, 1, memory_order_relaxed);
     pthread_mutex_lock(&g_mali_cache_mu);
@@ -1367,7 +1593,13 @@ static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
 }
 
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
+    vka_mali_auth_clear_range(addr, size);
     mali_sync_dir(addr, size, 1);
+}
+
+void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size) return;
+    mali_sync_ro_subtract_gpu_auth(addr, size);
 }
 
 static void mali_iv_insert_locked(uint64_t lo, uint64_t hi, uint8_t is_vpool) {
@@ -1459,7 +1691,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
         atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_misses, 1, memory_order_relaxed);
 
         for (int g = 0; g < ngaps; g++)
-            mali_sync_dir(gaps_lo[g], gaps_hi[g] - gaps_lo[g], 1);
+            mali_sync_ro_subtract_gpu_auth(gaps_lo[g], gaps_hi[g] - gaps_lo[g]);
 
         pthread_rwlock_rdlock(&g_rw);
         int si = sg_find((uintptr_t)addr);
@@ -1492,7 +1724,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
     pthread_mutex_unlock(&g_mali_cache_mu);
     atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_misses, 1, memory_order_relaxed);
 
-    mali_sync_dir(addr, size, 1);
+    mali_sync_ro_subtract_gpu_auth(addr, size);
 
     pthread_rwlock_rdlock(&g_rw);
     int si = sg_find((uintptr_t)addr);
@@ -1514,6 +1746,7 @@ void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     atomic_fetch_add_explicit(&g_m5b_diag.gw_range_syncs, 1, memory_order_relaxed);
     vka_mali_sync_invalidate_range(addr, size);
     mali_sync_dir(addr, size, 0);
+    vka_mali_auth_clear_range(addr, size);
 }
 
 void mtl_pool_set_cpu_no_access(const void *mem, uint64_t size, int no_access) {
@@ -1754,7 +1987,10 @@ void mtl_pool_del(const void *mem) {
     pthread_mutex_unlock(&g_pmu);
     if (e.cpu_no_access) atomic_fetch_sub_explicit(&g_cna_pools, 1, memory_order_relaxed);
     free(e.gmap);
-    if (V.mali_staging && e.size) vka_tex_gw_drop_pool_range((uint64_t)(uintptr_t)mem, e.size);
+    if (V.mali_staging && e.size) {
+        vka_tex_gw_drop_pool_range((uint64_t)(uintptr_t)mem, e.size);
+        vka_mali_auth_clear_range((uint64_t)(uintptr_t)mem, e.size);
+    }
     if (!e.segs.n) { free(e.segs.lo); fb_gone((uintptr_t)mem, (uintptr_t)mem + e.size, 1); return; }
     segvec v = {0}; uint64_t t0 = mono_ns();
     pthread_mutex_lock(&g_pl); pthread_rwlock_wrlock(&g_rw); uncover(&e.segs, &v); pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl);

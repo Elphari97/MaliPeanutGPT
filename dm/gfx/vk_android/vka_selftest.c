@@ -15,6 +15,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
+
+static uint64_t st_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 
 void mtl_pso_line(char *out, size_t n);   // vka_pso.c
 static uint8_t *rec(uint8_t *p, uint32_t op, const void *a, uint32_t n) {
@@ -197,6 +200,164 @@ static int integer_rt_test(uint8_t *cmd, uint8_t *base) {
         mtl_tex_release(&rt_tex);
     }
     mtl_prog_release(&pu); mtl_prog_release(&ps); mtl_prog_release(&pf);
+    return bad;
+}
+
+static int mali_host_cached_bench(void) {
+    int bad = 0;
+    VkDeviceSize atom = V.props.limits.nonCoherentAtomSize;
+    VLOG("selftest: m6b bench: nonCoherentAtomSize=%llu", (unsigned long long)atom);
+    static const VkDeviceSize sizes[] = {4u << 10, 64u << 10, 1u << 20, 16u << 20, 64u << 20};
+    static const int iters[] = {256, 64, 16, 4, 2};
+    VkCommandPool cp = VK_NULL_HANDLE; VkCommandBuffer cb = VK_NULL_HANDLE; VkFence fe = VK_NULL_HANDLE;
+    VkCommandPoolCreateInfo pi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V.qf};
+    if (vk.vkCreateCommandPool(V.dev, &pi, NULL, &cp)) return 1;
+    VkCommandBufferAllocateInfo ca = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = cp, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+    VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    if (vk.vkAllocateCommandBuffers(V.dev, &ca, &cb) || vk.vkCreateFence(V.dev, &fi, NULL, &fe)) { vk.vkDestroyCommandPool(V.dev, cp, NULL); return 1; }
+
+    for (int si = 0; si < 5; si++) {
+        VkDeviceSize sz = sizes[si]; int it = iters[si];
+        uint8_t *ram = malloc((size_t)sz);
+        if (!ram) { bad++; break; }
+        VkBuffer dst_b = VK_NULL_HANDLE; VkDeviceMemory dst_m = VK_NULL_HANDLE; void *dst_p = NULL;
+        VkBufferCreateInfo dbi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sz, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        if (vk.vkCreateBuffer(V.dev, &dbi, NULL, &dst_b)) { free(ram); bad++; break; }
+        VkMemoryRequirements dmr; vk.vkGetBufferMemoryRequirements(V.dev, dst_b, &dmr);
+        uint32_t dmt = vka_mem_type(dmr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+        VkMemoryAllocateInfo dai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = dmr.size, .memoryTypeIndex = dmt};
+        if (dmt == UINT32_MAX || vk.vkAllocateMemory(V.dev, &dai, NULL, &dst_m) || vk.vkBindBufferMemory(V.dev, dst_b, dst_m, 0) || vk.vkMapMemory(V.dev, dst_m, 0, VK_WHOLE_SIZE, 0, &dst_p)) {
+            if (dst_m) vk.vkFreeMemory(V.dev, dst_m, NULL); vk.vkDestroyBuffer(V.dev, dst_b, NULL); free(ram); bad++; break;
+        }
+        for (int mode = 0; mode < 2; mode++) {
+            VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | (mode == 0 ? VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+            VkBuffer b = VK_NULL_HANDLE; VkDeviceMemory m = VK_NULL_HANDLE; void *p = NULL;
+            VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sz, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+            if (vk.vkCreateBuffer(V.dev, &bi, NULL, &b)) { bad++; continue; }
+            VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, b, &mr);
+            uint32_t mt = UINT32_MAX;
+            for (uint32_t t = 0; t < V.memp.memoryTypeCount; t++) {
+                if ((mr.memoryTypeBits >> t & 1) && (V.memp.memoryTypes[t].propertyFlags & want) == want) {
+                    if (mode == 0 || !(V.memp.memoryTypes[t].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) { mt = t; break; }
+                }
+            }
+            if (mt == UINT32_MAX) { VLOG("selftest: m6b bench sz=%llu mode=%d skipped (no memory type)", (unsigned long long)sz, mode); vk.vkDestroyBuffer(V.dev, b, NULL); continue; }
+            VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = mt};
+            if (vk.vkAllocateMemory(V.dev, &ai, NULL, &m) || vk.vkBindBufferMemory(V.dev, b, m, 0) || vk.vkMapMemory(V.dev, m, 0, VK_WHOLE_SIZE, 0, &p)) {
+                if (m) vk.vkFreeMemory(V.dev, m, NULL); vk.vkDestroyBuffer(V.dev, b, NULL); bad++; continue;
+            }
+            int nc = mode == 1 && !(V.memp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            VkMappedMemoryRange mmr = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = m, .offset = 0, .size = VK_WHOLE_SIZE};
+            for (size_t i = 0; i < (size_t)sz / 4; i++) ((uint32_t *)ram)[i] = 0x12345678u;
+
+            uint64_t t0 = st_ns();
+            for (int k = 0; k < it; k++) { memcpy(p, ram, (size_t)sz); if (nc) vk.vkFlushMappedMemoryRanges(V.dev, 1, &mmr); }
+            uint64_t w_ns = st_ns() - t0;
+
+            t0 = st_ns();
+            for (int k = 0; k < it; k++) { if (nc) vk.vkInvalidateMappedMemoryRanges(V.dev, 1, &mmr); memcpy(ram, p, (size_t)sz); }
+            uint64_t r_ns = st_ns() - t0;
+
+            uint64_t fi_ns = 0;
+            if (nc) {
+                t0 = st_ns();
+                for (int k = 0; k < it; k++) { vk.vkFlushMappedMemoryRanges(V.dev, 1, &mmr); vk.vkInvalidateMappedMemoryRanges(V.dev, 1, &mmr); }
+                fi_ns = st_ns() - t0;
+            }
+
+            /* End-to-end GPU->CPU readback */
+            t0 = st_ns();
+            for (int k = 0; k < it; k++) {
+                VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+                vk.vkResetCommandBuffer(cb, 0); vk.vkBeginCommandBuffer(cb, &cbi);
+                vk.vkCmdFillBuffer(cb, b, 0, sz, 0xCAFEBABEu);
+                VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+                vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+                vk.vkEndCommandBuffer(cb);
+                vk.vkResetFences(V.dev, 1, &fe);
+                VkSubmitInfo sbi = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+                pthread_mutex_lock(&V.qmu); vk.vkQueueSubmit(V.q, 1, &sbi, fe); pthread_mutex_unlock(&V.qmu);
+                vk.vkWaitForFences(V.dev, 1, &fe, VK_TRUE, 2000000000ull);
+                if (nc) vk.vkInvalidateMappedMemoryRanges(V.dev, 1, &mmr);
+                memcpy(ram, p, (size_t)sz);
+            }
+            uint64_t rb_ns = st_ns() - t0;
+            if (((uint32_t *)ram)[0] != 0xCAFEBABEu || ((uint32_t *)ram)[sz / 4 - 1] != 0xCAFEBABEu) bad++;
+
+            /* End-to-end CPU->GPU upload */
+            for (size_t i = 0; i < (size_t)sz / 4; i++) ((uint32_t *)ram)[i] = 0x12345678u;
+            memset(dst_p, 0, (size_t)sz);
+            t0 = st_ns();
+            for (int k = 0; k < it; k++) {
+                memcpy(p, ram, (size_t)sz);
+                if (nc) vk.vkFlushMappedMemoryRanges(V.dev, 1, &mmr);
+                VkCommandBufferBeginInfo cbi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+                vk.vkResetCommandBuffer(cb, 0); vk.vkBeginCommandBuffer(cb, &cbi);
+                VkBufferCopy bc = {0, 0, sz}; vk.vkCmdCopyBuffer(cb, b, dst_b, 1, &bc);
+                VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+                vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+                vk.vkEndCommandBuffer(cb);
+                vk.vkResetFences(V.dev, 1, &fe);
+                VkSubmitInfo sbi = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+                pthread_mutex_lock(&V.qmu); vk.vkQueueSubmit(V.q, 1, &sbi, fe); pthread_mutex_unlock(&V.qmu);
+                vk.vkWaitForFences(V.dev, 1, &fe, VK_TRUE, 2000000000ull);
+            }
+            uint64_t up_ns = st_ns() - t0;
+            if (((uint32_t *)dst_p)[0] != 0x12345678u || ((uint32_t *)dst_p)[sz / 4 - 1] != 0x12345678u) bad++;
+
+            double tot_gb = (double)sz * it / 1e9;
+            VLOG("selftest: m6b bench sz=%6lluKB type=%u(%s) cpuW=%.2fGB/s cpuR=%.2fGB/s gpuRB=%.2fGB/s gpuUP=%.2fGB/s fi=%.1fus/call",
+                 (unsigned long long)(sz >> 10), mt, nc ? "HOST_CACHED" : "HOST_COHERENT",
+                 tot_gb / (w_ns / 1e9), tot_gb / (r_ns / 1e9), tot_gb / (rb_ns / 1e9), tot_gb / (up_ns / 1e9),
+                 nc ? (fi_ns / 1000.0 / (2 * it)) : 0.0);
+            vk.vkUnmapMemory(V.dev, m); vk.vkDestroyBuffer(V.dev, b, NULL); vk.vkFreeMemory(V.dev, m, NULL);
+        }
+        vk.vkUnmapMemory(V.dev, dst_m); vk.vkDestroyBuffer(V.dev, dst_b, NULL); vk.vkFreeMemory(V.dev, dst_m, NULL); free(ram);
+    }
+    vk.vkDestroyFence(V.dev, fe, NULL); vk.vkDestroyCommandPool(V.dev, cp, NULL);
+    return bad;
+}
+
+static int mali_noncoherent_selftest(uint8_t *cmd, uint8_t *base) {
+    int bad = 0;
+    /* Test unaligned atom-boundary writes + 16 repeated CPU<->GPU ownership transitions */
+    uint8_t *buf = base + (47u << 20);
+    uint8_t *rb  = base + (48u << 20) + 4096;
+    p_clear_buf cl = {(uintptr_t)buf, 4096, 0xAAAAAAAAu};
+    uint8_t *p = cmd; p = rec(p, OP_CLEAR_BUF, &cl, sizeof cl); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); uint64_t f = mtl_sub_commit();
+    int ok1 = mtl_wait(f, 2000000000ull);
+    /* Write unaligned [60..132) via vka_mali_sync_to_gpu directly after GPU fill */
+    for (int i = 60; i < 132; i++) buf[i] = 0xBBu;
+    vka_mali_sync_to_gpu((uintptr_t)buf + 60, 72);
+    struct { uint64_t s, d, n; } cp = {(uintptr_t)buf, (uintptr_t)rb, 4096};
+    p = cmd; p = rec(p, OP_COPY_B2B, &cp, sizeof cp); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+    int ok2 = mtl_wait(f, 2000000000ull);
+    int m1 = 1;
+    for (int i = 0; i < 60; i++) if (rb[i] != 0xAAu) { m1 = 0; break; }
+    for (int i = 60; i < 132 && m1; i++) if (rb[i] != 0xBBu) { m1 = 0; break; }
+    for (int i = 132; i < 4096 && m1; i++) if (rb[i] != 0xAAu) { m1 = 0; break; }
+    if (!ok1 || !ok2 || !m1) bad++;
+    VLOG("selftest: m6b atom-boundary-partial: %s", (ok1 && ok2 && m1) ? "PASS" : "FAIL");
+
+    int ok3 = 1;
+    for (int iter = 0; iter < 16 && ok3; iter++) {
+        uint32_t pat = 0x77000000u | (uint32_t)iter;
+        for (int i = 0; i < 64; i++) ((uint32_t *)buf)[i] = pat;
+        struct { uint64_t s, d, n; } cpa = {(uintptr_t)buf, (uintptr_t)rb, 256};
+        p = cmd; p = rec(p, OP_COPY_B2B, &cpa, sizeof cpa); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+        if (!mtl_wait(f, 2000000000ull)) { ok3 = 0; break; }
+        for (int i = 0; i < 64; i++) if (((uint32_t *)rb)[i] != pat) { ok3 = 0; break; }
+        p_clear_buf cl2 = {(uintptr_t)buf, 256, pat ^ 0xFFFFFFFFu};
+        p = cmd; p = rec(p, OP_CLEAR_BUF, &cl2, sizeof cl2); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+        if (!mtl_wait(f, 2000000000ull)) { ok3 = 0; break; }
+        for (int i = 0; i < 64; i++) if (((uint32_t *)buf)[i] != (pat ^ 0xFFFFFFFFu)) { ok3 = 0; break; }
+    }
+    if (!ok3) bad++;
+    VLOG("selftest: m6b ownership-transitions-16x: %s", ok3 ? "PASS" : "FAIL");
     return bad;
 }
 
@@ -421,6 +582,8 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     bad += streamed_mip_test(cmd, rb + 64);   // PEANUTS(upstream-candidate)
     bad += integer_rt_test(cmd, base);       // PEANUTS(mali-port M4B)
     bad += mali_mem_lifetime_selftest(cmd, base);   // PEANUTS(mali-port M5D)
+    bad += mali_noncoherent_selftest(cmd, base);    // PEANUTS(mali-port M6B)
+    if (VKA_ENV("DM_VK_MALI_BENCH", 0)) bad += mali_host_cached_bench();   // PEANUTS(mali-port M6B)
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
     const char *gl = getenv("DM_VK_SHLIB");
     if (gl && *gl) {

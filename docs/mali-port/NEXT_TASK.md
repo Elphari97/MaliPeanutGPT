@@ -1,17 +1,15 @@
 # Next Task
 
-Milestone 5E stability validation is complete on `mali-port-dev` (clean baseline APK: `peanut-mali-gpt-0100C49025D3E000-m5d-clean-ee86deb-debug.apk`, SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`). Proceed to **Milestone 6A — Performance Profiling**.
+Milestone 6B (`DM_VK_MALI_HOST_CACHED=0/1`, microbenchmark, non-coherent selftests, and 45s A/B check) is complete on `mali-port-dev`.
 
-## Next Priorities (M6A Performance Profiling & Optimization)
+## Decision Gate & Next Priorities
 
-1. **M6A Performance Profiling**:
-   - Profile Copy Mode CPU copy hotspots (`bytes_to_gpu 1.0 TB` and `bytes_from_gpu 310 GB` over 28,826 frames in `085949.log`, `gw_sync`, `dirty_scan`, `readback_wait`).
-   - Preserve Adreno/Turnip parity (`V.mali_staging == 0`).
-2. **`HOST_CACHED` versus `HOST_COHERENT` benchmark**:
-   - Benchmark `HOST_CACHED` (`memoryType 1: 0xb`) with explicit `vkInvalidateMappedMemoryRanges` / `vkFlushMappedMemoryRanges` against `HOST_COHERENT` (`memoryType 0: 0x7`) for `gw_sync` / CPU readback throughput.
-3. **Targeted GPU-to-CPU synchronization**:
-   - Restrict `vka_mali_sync_from_gpu()` to ranges actually read by CPU / `vka_tex_prepare()` rather than syncing all retired `g_gw` spans unconditionally.
-4. **Dirty range scanning optimization**:
-   - Reduce `dirty_scan` overhead on large `tgt 10` buffer textures (`serial 5204`, `5187–5189`).
-5. **Visual tracking**:
-   - Keep nighttime brightness flickering and daytime replay/cutscene flickering tracked until root-caused.
+1. **M6C — Targeted GPU-to-CPU Readback & `tgt 10` `gw_up` / `dirty_scan` Reduction (Recommended Next)**:
+   - Eliminate unconditional `vka_mali_sync_from_gpu()` on all retired `g_gw` ranges (`309.8 GB` `bytes_from_gpu`, `26.88 s` `gw_sync`, `1.09M` RO-cache invalidations in `085949.log`).
+   - Address `tgt 10` `gw_up` (`55.25 s`, `151.5 GB` in top 4 buffer textures) and `dirty_scan` (`28.03 s`).
+2. **Full-Match `DM_VK_MALI_HOST_CACHED=1` A/B Test (Optional)**:
+   - Compare `DM_VK_MALI_HOST_CACHED=0` vs `1` inside an active 3D Kick Off match once M6C reduces redundant `bytes_to_gpu`/`bytes_from_gpu` traffic.
+3. **Preserve Invariants**:
+   - Never overwrite `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk`.
+   - Keep `V.mali_staging == 0` (Adreno/Turnip) untouched.
+   - Keep nighttime brightness flickering and daytime replay/cutscene flickering tracked separately.

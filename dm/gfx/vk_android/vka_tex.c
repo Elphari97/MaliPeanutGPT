@@ -957,7 +957,7 @@ static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_
     static m5c_gw_span_t *spans; static int sp_cap;
     int nsp = 0;
     int ov = atomic_load_explicit(&g_m6c_opt_override, memory_order_relaxed);
-    int opt = ov >= 0 ? ov : (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0) != 0);
+    int opt = ov >= 0 ? ov : (VKA_ENV("DM_VK_MALI_READBACK_OPT", 1) != 0);
     int scope = ov >= 0 ? 0 : VKA_ENV("DM_VK_MALI_OPT_SCOPE", 0);
     for (int i = 0; i < g_ngw; i++) {
         gw_t *w = &g_gw[i];
@@ -1304,7 +1304,7 @@ static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen) {
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
     if (!n) return 1;
     if (out && V.mali_staging) {
-        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0)) vka_tex_gw_reconcile_done(addr, n);
+        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 1)) vka_tex_gw_reconcile_done(addr, n);
         vka_mali_auth_reconcile(addr, n);
     }
     if (out) {
@@ -1390,7 +1390,7 @@ static int img_edges_clean(vka_img *im) {
 }
 static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // stamp, protect, then read (nvn_mtl.m pkg_upload): a write during the copy is seen at the next check
     if (V.mali_staging && t->mem && t->L.size) {
-        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0)) mali_gw_sync_spans_locked(vka_done(), (uintptr_t)t->mem, (uintptr_t)t->mem + t->L.size, M6C_SRC_RECONCILE, NULL, 0, 0, 0);
+        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 1)) mali_gw_sync_spans_locked(vka_done(), (uintptr_t)t->mem, (uintptr_t)t->mem + t->L.size, M6C_SRC_RECONCILE, NULL, 0, 0, 0);
         vka_mali_auth_reconcile((uintptr_t)t->mem, t->L.size);
     }
     im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);
@@ -1404,7 +1404,7 @@ static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   
 }
 static void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // the same without tracking (ST_FILL)
     if (V.mali_staging && t->mem && t->L.size) {
-        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0)) mali_gw_sync_spans_locked(vka_done(), (uintptr_t)t->mem, (uintptr_t)t->mem + t->L.size, M6C_SRC_RECONCILE, NULL, 0, 0, 0);
+        if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 1)) mali_gw_sync_spans_locked(vka_done(), (uintptr_t)t->mem, (uintptr_t)t->mem + t->L.size, M6C_SRC_RECONCILE, NULL, 0, 0, 0);
         vka_mali_auth_reconcile((uintptr_t)t->mem, t->L.size);
     }
     uint8_t *c = im->vpool ? NULL : gw_content(t->mem, t->L.size, &im->gw_seen);

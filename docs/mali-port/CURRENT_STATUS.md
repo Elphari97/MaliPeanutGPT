@@ -1,8 +1,17 @@
 # Current Status
 
 - **Branch**: `mali-port-dev`
-- **Checkpoint**: M6D-F GPU Fault Isolation & Final Authority Stabilization (**PARTIAL PASS**, `DM_VK_MALI_READBACK_OPT=0` default)
+- **Checkpoint**: M6D-V Final Gameplay Verification (**VERIFIED**, commit `2404689`, tag `mali-m6d-verified`, `DM_VK_MALI_READBACK_OPT=0` & `DM_VK_MALI_ROBUST_ACCESS=0` compiled defaults)
 - **Verified M5E Baseline Release**: `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` (SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`, `mali-m5d-verified` `ee86deb`).
+- **Milestone 6D-V Summary (External Research, Robustness, Gates A/B/C)**:
+  - **External Research & MMU Decoding**: Confirmed `sideband` = host GPU VA (`fault->addr`) and `0xC2`/`0xC3` = `TRANSLATION_FAULT_L2`/`L3` via `mali_kbase_csf.c` / `mali_kbase_csf_registers.h`; matched ARM `SDEN-3735689` (`r49p1`); added Mali-only `DM_VK_MALI_ROBUST_ACCESS=0/1` (default `0`, `driverID=9` only) in `vka_dev.c`.
+  - **Verified Clean APK**: [peanut-mali-gpt-0100C49025D3E000-m6d-v-clean-2404689-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m6d-v-clean-2404689-debug.apk) (SHA-256: `CF47F2E92B29B5B2DAAD2DE61831A3FEAE6305AB93F430FB0DD5750E40FF8199`).
+  - **All Gates PASS (`113,333` frames, `6` complete matches, `0` `GROUP_ERROR_FATAL`, `0` `MTK_SUPPRESS_DEVICE_LOST`)**:
+    - **Gate A (`OPT=1, ROB=1, FT=1`)**: `32,511` frames (`1,274.34 s`), `bytes_from_gpu 0.752 MB/f` (`-92.2%` vs Gate B), `Rec-to-GPU p90 33.00 ms`, `126.5` longframes/1k, `M6D auth` peak `1,303/8,192` (`evict 0`).
+    - **Gate B (`OPT=0, ROB=1, FT=1`, matched control)**: `37,618` frames (`2,373.39 s`), `bytes_from_gpu 9.664 MB/f`, `Rec-to-GPU p90 43.90 ms`, `340.2` longframes/1k.
+    - **Gate C (`OPT=1, ROB=1, FT=0`, production config)**: `43,204` frames (`1,596.43 s`), `bytes_from_gpu 0.692 MB/f` (`-92.8%` vs Gate B), `Rec-to-GPU p90 34.10 ms`, `119.9` longframes/1k, `M6D auth` peak `1,046/8,192` (`evict 0`).
+  - **Decision Gate**: M6D-V marked **VERIFIED** (`mali-m6d-verified` -> `2404689`). Compiled defaults remain `0` awaiting explicit user approval to flip Mali-only defaults and export `MaliPeanutGPT-v0.2-FlowState.apk`.
+  - **Reports**: [M6D_FINAL_RELEASE_REPORT.md](M6D_FINAL_RELEASE_REPORT.md), [M6D_V_FINAL_VALIDATION_REPORT.md](M6D_V_FINAL_VALIDATION_REPORT.md), [M6D_V_EXTERNAL_RESEARCH.md](M6D_V_EXTERNAL_RESEARCH.md).
 - **Milestone 6D-F Summary**:
   - **Forensic Confirmation**: Host-side `logcat` + `scripts/mali_fault_watch.ps1` proved single `GROUP_ERROR_FATAL` (`status 0x...2c2`) events occur even with `DM_VK_MALI_READBACK_OPT=0` at boot/MapMemory (`frame 28`), intercepted by the vendor driver (`[MTK_SUPPRESS_DEVICE_LOST] recreating vkqueue`).
   - **Diagnostics & Isolation**: Added lockless 8192-event flight recorder (`DM_VK_MALI_FAULT_TRACE=0/1`, default `0`) and startup isolation scopes (`DM_VK_MALI_OPT_SCOPE=0|1|2`, default `0`), plus `>64` disjoint interval batch-flush selftest.

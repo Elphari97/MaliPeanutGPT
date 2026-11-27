@@ -1,12 +1,12 @@
 # Next Task
 
-Milestone 6D-F (`M6D_F_FAULT_ISOLATION_REPORT.md`) achieved **PARTIAL PASS** on `mali-port-dev` with `DM_VK_MALI_READBACK_OPT=0` (default).
+Milestone 6D-V (`M6D_V_FINAL_VALIDATION_REPORT.md`, `M6D_FINAL_RELEASE_REPORT.md`) is **VERIFIED** (`mali-m6d-verified` -> `2404689`). Gates A, B, and C all passed (`113,333` frames, `6` complete matches, `0` `GROUP_ERROR_FATAL`).
 
 ## Decision Gate & Next Priorities
 
-1. **Extended 2-Match Verification with `DM_VK_MALI_READBACK_OPT=1` (and `OPT_SCOPE=2` fallback if needed)**:
-   - Run 2 consecutive full matches with `DM_VK_MALI_READBACK_OPT=1` (and compare `OPT_SCOPE=0` vs `OPT_SCOPE=2`) to confirm whether the late Match 2 stall/flicker (`gateC_2match.log`) recurs or is eliminated.
-   - Only enable `DM_VK_MALI_READBACK_OPT=1` or tag `mali-m6d-verified` after clean 2-match verification on the clean APK.
+1. **v0.2 FlowState Release Approval (`MaliPeanutGPT-v0.2-FlowState.apk`)**:
+   - Await explicit user approval to flip the Mali-only standalone defaults (`MALI_STAGING=1`, `READBACK_OPT=1`, `ROBUST_ACCESS=1`, `HOST_CACHED=0`, `OPT_SCOPE=0`, `FAULT_TRACE=0`, preserving Adreno/Turnip), rebuild, validate standalone without `env.txt`, and export `MaliPeanutGPT-v0.2-FlowState.apk`.
+2. **M6E — Reduce `tgt 10` `gw_up` (`55.25 s`, `151.5 GB`) & `dirty_scan` (`28.03 s`)** (do not start until v0.2 FlowState decision is settled).
 2. **M6E — Reduce `tgt 10` `gw_up` (`55.25 s`, `151.5 GB`) & `dirty_scan` (`28.03 s`)** (do not start until M6D-F decision gate is approved).
 3. **Preserve Invariants**:
    - Never overwrite `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk`.

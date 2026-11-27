@@ -9,6 +9,7 @@
 #include "vka_selftest_spv.h"
 #include "vka_selftest_rt_spv.h"
 #include "../nvn/nvn_mtl.h"
+#include "../nvn/nvn_dirty.h"
 #include "../nvn/dmsh_chain.h"
 #include "../nvn/dmsh_chain_vk.h"
 #include <math.h>
@@ -664,6 +665,115 @@ static int mali_m6d_authority_selftest(uint8_t *cmd, const prog_t *cp) {
     return bad;
 }
 
+/* M6E.2: Verify persistent dirty-tracked RO sync cache (DM_VK_MALI_UPLOAD_OPT=1) */
+static int mali_upload_opt_selftest(uint8_t *cmd) {
+    if (!V.mali_staging) return 0;
+    int bad = 0, ok = 1;
+    size_t psz = 65536;
+    uint8_t *pc = mmap(NULL, psz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (pc == MAP_FAILED) return 1;
+
+    vka_mali_set_upload_opt_override(1);
+    vka_tex_set_readback_opt_override(1);
+    nvn_dirty_add_range(pc, psz);
+    mtl_pool_add(pc, psz);
+    mtl_pool_need(pc, psz, "m6e upload_opt selftest");
+
+    /* 1. Initial upload + unchanged repeated RO sync across vka_mali_sync_reset() */
+    for (size_t i = 0; i < 16384 / 4; i++) ((uint32_t *)pc)[i] = (uint32_t)(0x1000 + i);
+    vka_mali_sync_reset();
+    vka_mali_sync_ro((uintptr_t)pc, 16384);
+    uint64_t b0 = atomic_load_explicit(&g_m5b_diag.bytes_to_gpu, memory_order_relaxed);
+    uint64_t h0 = atomic_load_explicit(&g_m5b_diag.upload_opt_hits, memory_order_relaxed);
+    vka_mali_sync_reset();
+    vka_mali_sync_ro((uintptr_t)pc, 16384);
+    uint64_t b1 = atomic_load_explicit(&g_m5b_diag.bytes_to_gpu, memory_order_relaxed);
+    uint64_t h1 = atomic_load_explicit(&g_m5b_diag.upload_opt_hits, memory_order_relaxed);
+    if (b1 != b0 || h1 <= h0) {
+        VLOG("selftest: m6e unchanged-repeat FAIL (b0=%llu b1=%llu h0=%llu h1=%llu)", (unsigned long long)b0, (unsigned long long)b1, (unsigned long long)h0, (unsigned long long)h1);
+        ok = 0;
+    }
+
+    /* 2. CPU write between submissions must bump dirty stamp, invalidate, and upload new bytes.
+     * Note: SelftestActivity does not install crash.c's SIGSEGV handler, so use nvn_dirty_hold/unhold
+     * (the host pre-write path) to simulate a write fault on the protected page. */
+    nvn_dirty_hold(pc, 4096);
+    ((uint32_t *)pc)[7] = 0xDEADC0DEu;
+    nvn_dirty_unhold();
+    vka_mali_sync_reset();
+    vka_mali_sync_ro((uintptr_t)pc, 16384);
+    struct { uint64_t s, d, n; } cp1 = {(uintptr_t)pc, (uintptr_t)pc + 16384, 64};
+    uint8_t *p = rec(cmd, OP_COPY_B2B, &cp1, sizeof cp1); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); uint64_t f1 = mtl_sub_commit();
+    if (!mtl_wait(f1, 2000000000ull)) ok = 0;
+    vka_mali_sync_from_gpu((uintptr_t)pc + 16384, 64);
+    if (((const uint32_t *)(pc + 16384))[7] != 0xDEADC0DEu) {
+        VLOG("selftest: m6e cpu-write FAIL (got %#x want 0xdeadcode)", ((const uint32_t *)(pc + 16384))[7]);
+        ok = 0;
+    }
+
+    /* 3. GPU-authoritative range must NOT be overwritten by stale guest RAM across reset */
+    memset(pc + 32768, 0xAA, 4096);
+    mtl_pool_set_cpu_no_access(pc, psz, 1);
+    vka_mali_sync_ro((uintptr_t)pc + 32768, 4096);
+    p_clear_buf cl = {(uintptr_t)pc + 32768, 4096, 0xCAFE1234u};
+    p = rec(cmd, OP_CLEAR_BUF, &cl, sizeof cl); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); uint64_t f2 = mtl_sub_commit();
+    if (!mtl_wait(f2, 2000000000ull)) ok = 0;
+    vka_mali_auth_mark_gpu((uintptr_t)pc + 32768, 4096);
+    vka_mali_sync_reset();
+    vka_mali_sync_ro((uintptr_t)pc + 32768, 4096);
+    struct { uint64_t s, d, n; } cp2 = {(uintptr_t)pc + 32768, (uintptr_t)pc + 16384, 64};
+    p = rec(cmd, OP_COPY_B2B, &cp2, sizeof cp2); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); uint64_t f3 = mtl_sub_commit();
+    if (!mtl_wait(f3, 2000000000ull)) ok = 0;
+    vka_mali_sync_from_gpu((uintptr_t)pc + 16384, 64);
+    if (((const uint32_t *)(pc + 16384))[0] != 0xCAFE1234u) {
+        VLOG("selftest: m6e gpu-auth-preserve FAIL (got %#x want 0xcafe1234)", ((const uint32_t *)(pc + 16384))[0]);
+        ok = 0;
+    }
+
+    /* 4. Pool reuse at same address must upload fresh guest RAM */
+    vka_mali_auth_clear_range((uintptr_t)pc, psz);
+    mtl_pool_del(pc);
+    nvn_dirty_remove_range(pc);
+    for (size_t i = 0; i < 4096 / 4; i++) ((uint32_t *)pc)[i] = 0x778899AAu;
+    nvn_dirty_add_range(pc, psz);
+    mtl_pool_add(pc, psz);
+    mtl_pool_need(pc, psz, "m6e reuse");
+    vka_mali_sync_reset();
+    vka_mali_sync_ro((uintptr_t)pc, 4096);
+    struct { uint64_t s, d, n; } cp3 = {(uintptr_t)pc, (uintptr_t)pc + 16384, 64};
+    p = rec(cmd, OP_COPY_B2B, &cp3, sizeof cp3); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); uint64_t f4 = mtl_sub_commit();
+    if (!mtl_wait(f4, 2000000000ull)) ok = 0;
+    vka_mali_sync_from_gpu((uintptr_t)pc + 16384, 64);
+    if (((const uint32_t *)(pc + 16384))[0] != 0x778899AAu) {
+        VLOG("selftest: m6e pool-reuse FAIL (got %#x want 0x778899aa)", ((const uint32_t *)(pc + 16384))[0]);
+        ok = 0;
+    }
+
+    /* 5. OFF fallback: vka_mali_sync_reset() clears cache and forces upload */
+    vka_mali_set_upload_opt_override(0);
+    vka_mali_sync_reset();
+    uint64_t b2 = atomic_load_explicit(&g_m5b_diag.bytes_to_gpu, memory_order_relaxed);
+    vka_mali_sync_ro((uintptr_t)pc, 4096);
+    uint64_t b3 = atomic_load_explicit(&g_m5b_diag.bytes_to_gpu, memory_order_relaxed);
+    if (b3 <= b2) {
+        VLOG("selftest: m6e off-fallback FAIL (b2=%llu b3=%llu)", (unsigned long long)b2, (unsigned long long)b3);
+        ok = 0;
+    }
+
+    mtl_pool_del(pc);
+    nvn_dirty_remove_range(pc);
+    munmap(pc, psz);
+    vka_mali_set_upload_opt_override(-1);
+    vka_tex_set_readback_opt_override(-1);
+    if (!ok) bad++;
+    VLOG("selftest: m6e upload-opt: %s", ok ? "PASS" : "FAIL");
+    return bad;
+}
+
 int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     if (w) nxhost_set_window(w);
     if (!vka_init()) { VRED("selftest: no Vulkan device"); return 1; }
@@ -795,6 +905,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     bad += mali_noncoherent_selftest(cmd, base);    // PEANUTS(mali-port M6B)
     bad += mali_readback_opt_selftest(cmd);         // PEANUTS(mali-port M6C)
     bad += mali_m6d_authority_selftest(cmd, &cp);   // PEANUTS(mali-port M6D)
+    bad += mali_upload_opt_selftest(cmd);           // PEANUTS(mali-port M6E)
     if (VKA_ENV("DM_VK_MALI_BENCH", 0)) bad += mali_host_cached_bench();   // PEANUTS(mali-port M6B)
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
     const char *gl = getenv("DM_VK_SHLIB");

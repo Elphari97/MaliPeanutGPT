@@ -1,14 +1,14 @@
 # Next Task
 
-Milestone 6D-V (`M6D_V_FINAL_VALIDATION_REPORT.md`, `M6D_FINAL_RELEASE_REPORT.md`) is **VERIFIED** (`mali-m6d-verified` -> `2404689`). Gates A, B, and C all passed (`113,333` frames, `6` complete matches, `0` `GROUP_ERROR_FATAL`).
+**M6E — Operation Overdrive (Upload & Dirty Tracking Optimization)** is **VERIFIED (PASS)** on branch `m6e-overdrive` (`DM_VK_MALI_UPLOAD_OPT=0/1`, default `0`; `-64.6%` `bytes_to_gpu` vs FlowState baseline across 2 consecutive FC 27 matches with `0` `GROUP_ERROR_FATAL`).
 
 ## Decision Gate & Next Priorities
 
-1. **v0.2 FlowState Release Approval (`MaliPeanutGPT-v0.2-FlowState.apk`)**:
-   - Await explicit user approval to flip the Mali-only standalone defaults (`MALI_STAGING=1`, `READBACK_OPT=1`, `ROBUST_ACCESS=1`, `HOST_CACHED=0`, `OPT_SCOPE=0`, `FAULT_TRACE=0`, preserving Adreno/Turnip), rebuild, validate standalone without `env.txt`, and export `MaliPeanutGPT-v0.2-FlowState.apk`.
-2. **M6E — Reduce `tgt 10` `gw_up` (`55.25 s`, `151.5 GB`) & `dirty_scan` (`28.03 s`)** (do not start until v0.2 FlowState decision is settled).
-2. **M6E — Reduce `tgt 10` `gw_up` (`55.25 s`, `151.5 GB`) & `dirty_scan` (`28.03 s`)** (do not start until M6D-F decision gate is approved).
+1. **M6E Approval**: Keep `DM_VK_MALI_UPLOAD_OPT=0` by default until explicitly approved to flip for `v0.3-Overdrive` preparation.
+2. **M6F (Future — Do Not Start Without Approval)**:
+   - Address `dirty_scan` overhead (`54.9 s` per `38.1k` prepares) and `vka_tex_prepare` (`gw_up` / `tgt 10`).
+   - Mali architecture-aware optimization, Vulkan synchronization, and CSF-aware submission strategy.
 3. **Preserve Invariants**:
-   - Never overwrite `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk`.
+   - Never overwrite `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` or `MaliPeanutGPT-v0.2-FlowState.apk`.
    - Keep `V.mali_staging == 0` (Adreno/Turnip) untouched.
-   - Keep nighttime brightness flickering and daytime replay/cutscene flickering tracked separately.
+   - Keep deferred known issues (Manager Mode news scenes, lighting/cutscene issues, occasional startup banner black screen, LSFG, other games/GPUs) out of scope.

@@ -934,7 +934,7 @@ void mtl_drain(void) { vka_pso_pause(1); vka_pso_save(1); mtl_present_flush(); m
 
 // ---------- Buffers ----------
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
-    vka_tex_gw_sync_cpu_to_gpu(src, n, 1);
+    vka_tex_gw_sync_cpu_to_gpu_src(src, n, 1, M6E_SRC_EXEC_COPY);
     vka_tex_gw_copy(src, dst, n);
     while (n) {
         VkBuffer sb, db; VkDeviceSize so, dof;
@@ -1314,7 +1314,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         vka_barrier(g_cb);
         return;
     }
-    if (to_tex) vka_tex_gw_sync_cpu_to_gpu(c->src, span, 1);
+    if (to_tex) vka_tex_gw_sync_cpu_to_gpu_src(c->src, span, 1, M6E_SRC_EXEC_COPY);
     VkBuffer b; VkDeviceSize o;
     if (!vka_addr(c->src, span, &b, &o, NULL)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }
     vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4

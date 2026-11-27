@@ -1056,6 +1056,22 @@ void vka_tex_gw_drop_pool_range(uint64_t addr, uint64_t size) {
     g_ngw = k;
     pthread_mutex_unlock(&g_tmu);
 }
+void vka_tex_gw_sync_cpu_to_gpu_src(uint64_t addr, uint64_t size, int ro, int src) {
+    if (!V.mali_staging || !size) return;
+    int prev = vka_mali_up_src_get();
+    vka_mali_up_src_set(src);
+    if (!VKA_ENV("DM_VK_MALI_UPLOAD_ATTRIB", 0)) {
+        vka_tex_gw_sync_cpu_to_gpu(addr, size, ro);
+        vka_mali_up_src_set(prev);
+        return;
+    }
+    uint64_t t0 = now_ns();
+    atomic_fetch_add_explicit(&g_m5b_diag.up_calls[src], 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_m5b_diag.up_req_bytes[src], size, memory_order_relaxed);
+    vka_tex_gw_sync_cpu_to_gpu(addr, size, ro);
+    atomic_fetch_add_explicit(&g_m5b_diag.up_cpu_ns[src], now_ns() - t0, memory_order_relaxed);
+    vka_mali_up_src_set(prev);
+}
 void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int ro) {
     if (!V.mali_staging || !size) return;
     if (!g_ngw) {
@@ -4494,6 +4510,10 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                 tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
                 if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
                 m5c_tstat_note(im, im->L.size, 1);
+                if (VKA_ENV("DM_VK_MALI_UPLOAD_ATTRIB", 0) && im->d.target == NVN_TEXTURE_TARGET_BUFFER) {
+                    atomic_fetch_add_explicit(&g_m5b_diag.tex_gw_tbuf_calls, 1, memory_order_relaxed);
+                    atomic_fetch_add_explicit(&g_m5b_diag.tex_gw_tbuf_bytes, im->L.size, memory_order_relaxed);
+                }
                 g_gw_late++; atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_gw, 1, memory_order_relaxed); if (g_gw_late <= 8 || !(g_gw_late & (g_gw_late - 1))) VLOG("textures re-uploaded after a GPU write into their storage: %llu (uploads that applied pending GPU writes: %llu; pages raw global memory stores wrote: %llu)", (unsigned long long)g_gw_late, (unsigned long long)g_gw_over, (unsigned long long)g_gml_pages);
                 if (g_gw_late <= 8) VLOG("texture serial %llu %ux%u format %#x: a GPU write into its storage (%s %#llx+%#llx) is done, re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format,
                                           w->kind == GW_COPY ? "copy" : w->kind == GW_FILL ? "fill" : w->kind == GW_UPDATE ? "inline update" : "store", (unsigned long long)w->lo, (unsigned long long)(w->hi - w->lo));
@@ -4516,12 +4536,15 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     int full_scan = now != seen || vnow != vseen || vid_new;   // (else the scan runs only for the images that waited for a copy-back: vka_wbfollow.h wbf_visit)
     if (full_scan || g_wbf_wait) {
         uint64_t m5c_ds0 = now_ns();
+        int m6e_attr = VKA_ENV("DM_VK_MALI_UPLOAD_ATTRIB", 0) != 0;
+        if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_scans, 1, memory_order_relaxed);
         seen = now; vseen = vnow; vw_seen = vw; ve_seen = ve; g_wbf_wait = 0;
         for (int i = 0; i < g_nlive; i++) {
             vka_img *im = g_live[i];
             if (!wbf_visit(full_scan, im->wbf_waiting)) continue;
             im->wbf_waiting = 0;   // (set again below while it still waits)
             if (img_pool_dead(im)) continue;
+            if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_imgs, 1, memory_order_relaxed);
             if (!im->is_video && im->mem && im->vep != ve) {
                 uint32_t vs = 0; im->vep = ve;
                 if (dm_codec_is_video_mem(im->mem, im->L.size, &vs)) {
@@ -4569,10 +4592,11 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             int wbf = im->gpu_owned;   // (counted below once its pages were found written: DM_VK_WB_FOLLOW's line)
             uint64_t size = im->L.size;
             if (!im->span) im->span = nvn_dirty_span(im->mem, size);
-            if (!nvn_dirty_since_span(im->span, im->mem, size, im->stamp)) continue;
-            if (img_edges_clean(im)) continue;
+            if (!nvn_dirty_since_span(im->span, im->mem, size, im->stamp)) { if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); continue; }
+            if (img_edges_clean(im)) { if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); continue; }
             size_t lo, hi;
-            if (!nvn_dirty_bounds_since(im->span, im->mem, size, im->stamp, &lo, &hi)) continue;
+            if (!nvn_dirty_bounds_since(im->span, im->mem, size, im->stamp, &lo, &hi)) { if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); continue; }
+            if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_hits, 1, memory_order_relaxed);
             tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
             if (wbf) { uint64_t k = ++g_wbf_up; if (k <= 4 || !(k & (k - 1))) VLOG("texture serial %llu %ux%u format %#x: the CPU wrote it after its copy-back, its written part uploaded (%llu so far; %llu scans waited for a copy-back; DM_VK_WB_FOLLOW=0 turns this off)",
                                                                          (unsigned long long)im->serial, im->w, im->h, im->d.format, (unsigned long long)k, (unsigned long long)g_wbf_waits); }

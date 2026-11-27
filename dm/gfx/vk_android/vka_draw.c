@@ -1052,7 +1052,7 @@ int vka_mesh_on(void) { return V.mesh && !V.memu; }
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
-    vka_tex_gw_sync_cpu_to_gpu(addr, size, 0);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
+    vka_tex_gw_sync_cpu_to_gpu_src(addr, size, vka_mali_upload_opt_on() ? 1 : 0, M6E_SRC_UBO);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     VkBuffer b; VkDeviceSize o;
     uint64_t run = vka_gpu_addr_run(addr, size, &b, &o);
     if (UB.n && ub_overlaps(addr, run ? run : size)) {
@@ -1324,7 +1324,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;
     uint64_t sync_sz = size ? (size <= run ? size : run) : run;
-    vka_tex_gw_sync_cpu_to_gpu(addr, sync_sz, 1);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
+    vka_tex_gw_sync_cpu_to_gpu_src(addr, sync_sz, 1, M6E_SRC_SSBO);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     uint64_t desc_range = size ? (size <= run ? size : run) : (V.mali_staging ? sync_sz : run);
     if (V.mali_staging && desc_range > sync_sz) desc_range = sync_sz;
     *bi = (VkDescriptorBufferInfo){b, o, desc_range}; return 1;
@@ -1629,7 +1629,7 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
             (unsigned long long)addr, (unsigned long long)bytes, run < bytes ? "not in placed guest memory" : "not aligned to the device's texel buffer offset");
         return VK_NULL_HANDLE; }
     uint64_t mx = (uint64_t)V.props.limits.maxTexelBufferElements; if (texel && bytes / texel > mx) bytes = mx * texel;
-    vka_tex_gw_sync_cpu_to_gpu(addr, bytes, 1);   // Mali staging: sync guest RAM into shadow buffer before GPU reads/RMWs it in place
+    vka_tex_gw_sync_cpu_to_gpu_src(addr, bytes, 1, M6E_SRC_TBUF);   // Mali staging: sync guest RAM into shadow buffer before GPU reads/RMWs it in place
     if (storage && (r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && VKA_ENV("DM_VK_TBUF_GW", 1)) vka_tex_gw_tbuf(addr, bytes);   // PEANUTS: the shader may store into it: the CPU does not have those bytes until this submission is done
     uint64_t gen = vka_mem_gen();
     // PEANUTS: the table is also started again when 7/8 full (each view destroyed once this submission is done, as at a new generation). It used to fill and then return no
@@ -2142,7 +2142,7 @@ static void vin_bind(const vka_dstate *d) {
             VkBuffer cb; VkDeviceSize co; uint64_t run = vka_gpu_addr_run(addr, size, &cb, &co);   // PEANUTS: a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)
             if (run) {
                 uint64_t sync_sz = size <= run ? size : run;
-                vka_tex_gw_sync_cpu_to_gpu(addr, sync_sz, 1);   // Mali staging: epoch-cached sync into shadow buffer before bind
+                vka_tex_gw_sync_cpu_to_gpu_src(addr, sync_sz, 1, M6E_SRC_VERTEX);   // Mali staging: epoch-cached sync into shadow buffer before bind
                 b = cb; o = co; sz = run;
             } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); }
         }
@@ -2338,7 +2338,7 @@ static int inst_ib(const p_draw_idx *di, VkBuffer *ib, VkDeviceSize *io, VkIndex
     // PEANUTS: Resolve index buffers through sparse pools too.
     if (!(di->count > 0 && vka_gpu_addr(di->ibuf, isz * (uint64_t)di->count, ib, io) && !(*io % isz))) return 0;
     uint64_t idx_sync = isz * (uint64_t)di->count;
-    if (di->ibuf && idx_sync) vka_tex_gw_sync_cpu_to_gpu(di->ibuf, idx_sync, 1);
+    if (di->ibuf && idx_sync) vka_tex_gw_sync_cpu_to_gpu_src(di->ibuf, idx_sync, 1, M6E_SRC_INDEX);
     return 1;
 }
 typedef struct { uint64_t pt[9], ps[6], n, tot; } dprof;
@@ -2656,8 +2656,8 @@ static int mdi_ranges(uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st, uint3
     uint64_t ispan = vkdi_arg_span(n, st, rec);
     if (!vka_gpu_addr(ind, ispan, b, o) || (*o & 3) || !vka_gpu_addr(cnt, 4, cb, co) || (*co & 3)) return 0;   // PEANUTS: bounded draw ranges
     if (V.mali_staging) {
-        vka_tex_gw_sync_cpu_to_gpu(ind, ispan, 0);
-        vka_tex_gw_sync_cpu_to_gpu(cnt, 4, 0);
+        vka_tex_gw_sync_cpu_to_gpu_src(ind, ispan, 0, M6E_SRC_INDIRECT);
+        vka_tex_gw_sync_cpu_to_gpu_src(cnt, 4, 0, M6E_SRC_INDIRECT);
     }
     return 1;
 }
@@ -3200,7 +3200,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    VRED_ONCE("indirect draws: outside vertex shaders, the driver segment's base instance (c0 + 0x644) reads the record's, not the GPU's");
                    if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 16, &b, &o, &cb, &co)) vk.vkCmdDrawIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(0, ind, mdi, mdi_n, mdi_st); }
-                   else { vka_tex_gw_sync_cpu_to_gpu(ind, 16, 0);   // Mali staging: sync indirect draw args before GPU reads them
+                   else { vka_tex_gw_sync_cpu_to_gpu_src(ind, 16, 0, M6E_SRC_INDIRECT);   // Mali staging: sync indirect draw args before GPU reads them
                           if (!vka_gpu_addr(ind, 16, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* PEANUTS: counted */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                           vk.vkCmdDrawIndirect(g_cb, b, o, 1, 16); } }
         else { if (tfc) vka_tf_begin(g_cb); vk.vkCmdDraw(g_cb, (uint32_t)dw->count, inst, (uint32_t)dw->first, binst); if (tfc) vka_tf_end(g_cb); }   // PEANUTS: tfc: the transform feedback capture around it (vka_tf.c)
@@ -3225,7 +3225,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         } else if (icand) {
             ib = i_ib; io = i_io; it = i_it;
             uint64_t idx_sync = ibytes;
-            if (di->ibuf && idx_sync) vka_tex_gw_sync_cpu_to_gpu(di->ibuf, idx_sync, 1);
+            if (di->ibuf && idx_sync) vka_tex_gw_sync_cpu_to_gpu_src(di->ibuf, idx_sync, 1, M6E_SRC_INDEX);
         }
         else {
             uint64_t run = vka_gpu_addr_run(di->ibuf, ind ? UINT64_MAX : ibytes, &ib, &io);   // PEANUTS: bounded index range
@@ -3233,13 +3233,13 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
             uint64_t idx_sync = ind ? run : ibytes;
             if (idx_sync > run) idx_sync = run;
-            if (run && idx_sync) vka_tex_gw_sync_cpu_to_gpu(di->ibuf, idx_sync, 1);   // Mali staging: sync index buffer region before bind
+            if (run && idx_sync) vka_tex_gw_sync_cpu_to_gpu_src(di->ibuf, idx_sync, 1, M6E_SRC_INDEX);   // Mali staging: sync index buffer region before bind
         }
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 20, &b, &o, &cb, &co)) vk.vkCmdDrawIndexedIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(1, ind, mdi, mdi_n, mdi_st); }
                    else { vka_mali_ft_rec(M6DF_FT_INDIRECT, 1, ind, 20);
-                          vka_tex_gw_sync_cpu_to_gpu(ind, 20, 0);   // Mali staging: sync indexed indirect draw args before GPU reads them
+                          vka_tex_gw_sync_cpu_to_gpu_src(ind, 20, 0, M6E_SRC_INDIRECT);   // Mali staging: sync indexed indirect draw args before GPU reads them
                           if (!vka_gpu_addr(ind, 20, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* PEANUTS: counted */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                           vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); } }
         else if (istart) {   // the run's first draw: indirect, its instance count raised by the draws that join
@@ -3640,7 +3640,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     d->b.dispatch[0] = (uint32_t)dp->x; d->b.dispatch[1] = (uint32_t)dp->y; d->b.dispatch[2] = (uint32_t)dp->z; d->b.nvn2 = (uint32_t)vka_nvn2();
     vka_m5b_note_dispatch(sh[5]->key, dp->ind);
     VkBuffer ib = VK_NULL_HANDLE; VkDeviceSize io = 0;
-    if (dp->ind) { vka_mali_ft_rec(M6DF_FT_INDIRECT, 2, dp->ind, 12); vka_tex_gw_sync_cpu_to_gpu(dp->ind, 12, 0); }   // Mali staging: sync indirect dispatch args before GPU reads them
+    if (dp->ind) { vka_mali_ft_rec(M6DF_FT_INDIRECT, 2, dp->ind, 12); vka_tex_gw_sync_cpu_to_gpu_src(dp->ind, 12, 0, M6E_SRC_INDIRECT); }   // Mali staging: sync indirect dispatch args before GPU reads them
     if (dp->ind && (!vka_gpu_addr(dp->ind, 12, &ib, &io) || (io & 3))) SKIPU(UNP_INDIRECT, dp->ind, /* PEANUTS: counted */ "indirect dispatch arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)dp->ind);
     uint32_t sb = spill_bytes(sh[5]); uint64_t ns = 0;   // shared memory in the spill buffer: the slices this dispatch binds (spill_buf)
     if (sb) {

@@ -51,7 +51,7 @@ VkBufferView vka_tbuf_view(int id, int writes) {
     VkDeviceSize range = (VkDeviceSize)n * t.f.bpb, off = 0; VkBuffer buf = VK_NULL_HANDLE;
     if (vka_gpu_addr_run(t.addr, range, &buf, &off) < range) { not_placed(&t, "texel buffer"); return VK_NULL_HANDLE; }
     if (!writes)
-        vka_tex_gw_sync_cpu_to_gpu(t.addr, range, 1);
+        vka_tex_gw_sync_cpu_to_gpu_src(t.addr, range, 1, M6E_SRC_TBUF);
     VkDeviceSize al = V.props.limits.minTexelBufferOffsetAlignment;
     if (al > 1 && off % al) {
         static _Atomic int k; if (atomic_fetch_add(&k, 1) < 8)
@@ -172,7 +172,7 @@ void vka_tbuf_refresh(int id, uint8_t dim, VkCommandBuffer cb) {
             VRED("buffer texture ID %d at %#llx: offset %#llx in its segment is not a multiple of its texel size (%u): not copied into its image", id, (unsigned long long)t.addr, (unsigned long long)off, t.f.bpb);
         return;
     }
-    vka_tex_gw_sync_cpu_to_gpu(t.addr, bytes, 0);
+    vka_tex_gw_sync_cpu_to_gpu_src(t.addr, bytes, vka_mali_upload_opt_on() ? 1 : 0, M6E_SRC_TBUF);
     vka_barrier(cb);   // the work recorded before (stores into the memory) before the copy reads it
     if (!x->laid) {
         VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = 0, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,

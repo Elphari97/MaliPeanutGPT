@@ -617,6 +617,31 @@ static int mali_m6d_authority_selftest(uint8_t *cmd, const prog_t *cp) {
         mtl_sub_begin(); mtl_exec(cmd); uint64_t f5 = mtl_sub_commit();
         if (!mtl_wait(f5, 2000000000ull)) ok = 0;
         for (size_t i = 0; i < 256 && ok; i++) if (((const uint32_t *)(pc + 4096))[i] != 0x55667788u) { VLOG("selftest: m6d reuse[%zu] = %#x", i, ((const uint32_t *)(pc + 4096))[i]); ok = 0; }
+        /* Indirect-draw ro=0 sync preservation: OP_CLEAR_BUF -> g_gpu_auth -> vka_tex_gw_sync_cpu_to_gpu(..., 0) must NOT overwrite shadow */
+        memset(pc + 16384, 0x33, 4096);
+        mtl_pool_add(pc, psz);
+        mtl_pool_set_cpu_no_access(pc, psz, 1);
+        mtl_pool_need(pc, psz, "m6d-r indirect ro=0 test");
+        vka_mali_sync_ro((uintptr_t)pc + 16384, 4096);
+        p_clear_buf cl_ind = {(uintptr_t)pc + 16384, 4096, 0xCAFEBABEu};
+        p = cmd; p = rec(p, OP_CLEAR_BUF, &cl_ind, sizeof cl_ind); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); uint64_t f_ind = mtl_sub_commit();
+        if (!mtl_wait(f_ind, 2000000000ull)) ok = 0;
+        /* Force g_gw retirement */
+        p_clear_buf cl_ret = {(uintptr_t)pc + 20480, 256, 0x11111111u};
+        p = cmd; p = rec(p, OP_CLEAR_BUF, &cl_ret, sizeof cl_ret); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); uint64_t f_ret = mtl_sub_commit();
+        if (!mtl_wait(f_ret, 2000000000ull)) ok = 0;
+        /* Simulate indirect draw args sync (ro=0) */
+        vka_tex_gw_sync_cpu_to_gpu((uintptr_t)pc + 16384, 20, 0);
+        struct { uint64_t s, d, n; } cpx_ind = {(uintptr_t)pc + 16384, (uintptr_t)pc + 24576, 64};
+        p = cmd; p = rec(p, OP_COPY_B2B, &cpx_ind, sizeof cpx_ind); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); uint64_t f_ind2 = mtl_sub_commit();
+        if (!mtl_wait(f_ind2, 2000000000ull)) ok = 0;
+        vka_mali_sync_from_gpu((uintptr_t)pc + 24576, 64);
+        for (size_t i = 0; i < 16 && ok; i++) {
+            if (((const uint32_t *)(pc + 24576))[i] != 0xCAFEBABEu) { VLOG("selftest: m6d-r indirect ro=0[%zu] = %#x", i, ((const uint32_t *)(pc + 24576))[i]); ok = 0; }
+        }
         mtl_pool_del(pc);
         munmap(pc, psz);
     }

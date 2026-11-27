@@ -775,6 +775,9 @@ typedef struct {
     // M6D persistent data-authority counters
     _Atomic uint64_t auth_gpu_ranges;
     _Atomic uint64_t auth_gpu_bytes;
+    _Atomic uint64_t auth_peak_ranges;
+    _Atomic uint64_t auth_peak_bytes;
+    _Atomic uint64_t auth_evictions;
     _Atomic uint64_t auth_surviving_resets;
     _Atomic uint64_t auth_stale_uploads_prevented;
     _Atomic uint64_t auth_upload_bytes_avoided;

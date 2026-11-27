@@ -266,7 +266,13 @@ static int init_once(void) {
     VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
-    f2.features.robustBufferAccess = VK_FALSE; f13.robustImageAccess = VK_FALSE;
+    int mali_robust = 0;
+    if (pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY) {
+        const char *re = getenv("DM_VK_MALI_ROBUST_ACCESS");
+        mali_robust = re && (atoi(re) > 0 || !strcmp(re, "true"));
+    }
+    f2.features.robustBufferAccess = mali_robust && f2.features.robustBufferAccess ? VK_TRUE : VK_FALSE;
+    f13.robustImageAccess = VK_FALSE;
     f12.bufferDeviceAddressCaptureReplay = VK_FALSE; f12.bufferDeviceAddressMultiDevice = VK_FALSE;
     frob.robustBufferAccess2 = VK_FALSE; frob.robustImageAccess2 = VK_FALSE;   // only nullDescriptor: unbound slots read a null descriptor
     ffault.deviceFaultVendorBinary = VK_FALSE; g_fault_on = x_fault && ffault.deviceFault;   // (the vendor's binary dump: not read)
@@ -318,7 +324,8 @@ static int init_once(void) {
     }
     { const char *mali_env = getenv("DM_VK_MALI_STAGING");
       V.mali_staging = mali_env && (atoi(mali_env) > 0 || !strcmp(mali_env, "true"));
-      if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (DM_VK_MALI_STAGING=1)"); }
+      if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (DM_VK_MALI_STAGING=1)");
+      if (f2.features.robustBufferAccess) VLOG("Mali robustBufferAccess enabled (DM_VK_MALI_ROBUST_ACCESS=1)"); }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
     VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");

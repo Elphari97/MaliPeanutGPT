@@ -926,7 +926,7 @@ int mtl_wait(uint64_t fence, uint64_t timeout_ns) {
     if (r && V.mali_staging) vka_tex_gw_sync_done(vka_done());
     return r;
 }
-int mtl_wait_acq(uint64_t fence, uint64_t timeout_ns) { int r = vka_wait_done(fence, timeout_ns); if (r && V.mali_staging) vka_tex_gw_sync_done(vka_done()); return r; }
+int mtl_wait_acq(uint64_t fence, uint64_t timeout_ns) { int r = vka_wait_done(fence, timeout_ns); if (r && V.mali_staging) vka_tex_gw_sync_done_acq(vka_done()); return r; }
 void mtl_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); if (V.mali_staging) vka_tex_gw_sync_done(vka_done()); }
 void mtl_present_flush(void);
 void vka_pso_pause(int on);

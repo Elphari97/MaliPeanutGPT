@@ -973,10 +973,11 @@ static void *completion_main(void *arg) {
             if (r == VK_TIMEOUT && v <= done) {   // no progress in this wait
                 if (!stall_t0 || stall_at != done) { stall_t0 = t - 500000000ull; stall_at = done; stall_logged = 0; }
                 double st = (t - stall_t0) / 1e9;
-                if (st >= 2 && !stall_logged) { stall_logged = 1; VRED("GPU: fence %llu not reached after %.1f s (at %llu, %llu handed to the queue)", (unsigned long long)want, st, (unsigned long long)v, (unsigned long long)vka_fence_queued()); vka_m5b_diag_log("fence-stall"); vka_m5b_stall_dump(want); }
+                if (st >= 2 && !stall_logged) { stall_logged = 1; VRED("GPU: fence %llu not reached after %.1f s (at %llu, %llu handed to the queue)", (unsigned long long)want, st, (unsigned long long)v, (unsigned long long)vka_fence_queued()); vka_m5b_diag_log("fence-stall"); vka_m5b_stall_dump(want); vka_mali_ft_dump("fence-stall", 128); }
                 if (t - stall_t0 < vka_hang_ns()) continue;
                 hang_declare(want, v, st, "no progress");
             } else if (r && r != VK_TIMEOUT) {
+                vka_mali_ft_dump("device-lost", 128);
                 char w[64]; snprintf(w, sizeof w, "vkWaitSemaphores %d (the device is lost)", r);
                 hang_declare(want, v > done ? v : done, 0, w);   // (a lost device reads its timeline as 0: the last value published done instead)
             } else stall_t0 = 0;

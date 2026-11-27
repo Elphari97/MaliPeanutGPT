@@ -643,6 +643,19 @@ static int mali_m6d_authority_selftest(uint8_t *cmd, const prog_t *cp) {
             if (((const uint32_t *)(pc + 24576))[i] != 0xCAFEBABEu) { VLOG("selftest: m6d-r indirect ro=0[%zu] = %#x", i, ((const uint32_t *)(pc + 24576))[i]); ok = 0; }
         }
         mtl_pool_del(pc);
+
+        /* >64 disjoint GPU-authoritative intervals during RO subtraction (tests batch flush in mali_sync_ro_subtract_gpu_auth) */
+        for (size_t i = 0; i < 65536 / 4; i++) ((uint32_t *)pc)[i] = 0x11223344u;
+        mtl_pool_add(pc, psz);
+        mtl_pool_set_cpu_no_access(pc, psz, 1);
+        mtl_pool_need(pc, psz, "m6d-f >64 intervals");
+        for (int k = 0; k < 70; k++) {
+            vka_mali_auth_mark_gpu((uintptr_t)pc + (size_t)k * 512, 256);
+        }
+        vka_mali_sync_reset();
+        vka_mali_sync_ro((uintptr_t)pc, 70 * 512);
+        vka_mali_auth_clear_range((uintptr_t)pc, psz);
+        mtl_pool_del(pc);
         munmap(pc, psz);
     }
     vka_tex_set_readback_opt_override(-1);

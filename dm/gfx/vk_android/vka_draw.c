@@ -3238,7 +3238,8 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 20, &b, &o, &cb, &co)) vk.vkCmdDrawIndexedIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(1, ind, mdi, mdi_n, mdi_st); }
-                   else { vka_tex_gw_sync_cpu_to_gpu(ind, 20, 0);   // Mali staging: sync indexed indirect draw args before GPU reads them
+                   else { vka_mali_ft_rec(M6DF_FT_INDIRECT, 1, ind, 20);
+                          vka_tex_gw_sync_cpu_to_gpu(ind, 20, 0);   // Mali staging: sync indexed indirect draw args before GPU reads them
                           if (!vka_gpu_addr(ind, 20, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* PEANUTS: counted */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                           vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); } }
         else if (istart) {   // the run's first draw: indirect, its instance count raised by the draws that join
@@ -3639,7 +3640,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     d->b.dispatch[0] = (uint32_t)dp->x; d->b.dispatch[1] = (uint32_t)dp->y; d->b.dispatch[2] = (uint32_t)dp->z; d->b.nvn2 = (uint32_t)vka_nvn2();
     vka_m5b_note_dispatch(sh[5]->key, dp->ind);
     VkBuffer ib = VK_NULL_HANDLE; VkDeviceSize io = 0;
-    if (dp->ind) vka_tex_gw_sync_cpu_to_gpu(dp->ind, 12, 0);   // Mali staging: sync indirect dispatch args before GPU reads them
+    if (dp->ind) { vka_mali_ft_rec(M6DF_FT_INDIRECT, 2, dp->ind, 12); vka_tex_gw_sync_cpu_to_gpu(dp->ind, 12, 0); }   // Mali staging: sync indirect dispatch args before GPU reads them
     if (dp->ind && (!vka_gpu_addr(dp->ind, 12, &ib, &io) || (io & 3))) SKIPU(UNP_INDIRECT, dp->ind, /* PEANUTS: counted */ "indirect dispatch arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)dp->ind);
     uint32_t sb = spill_bytes(sh[5]); uint64_t ns = 0;   // shared memory in the spill buffer: the slices this dispatch binds (spill_buf)
     if (sb) {

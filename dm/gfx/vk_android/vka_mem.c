@@ -1227,6 +1227,72 @@ void vka_m5b_diag_log(const char *tag) {
          atomic_load_explicit(&g_m5b_diag.auth_cpu_ns, memory_order_relaxed) / 1e6);
 }
 
+enum { MALI_FT_CAP = 8192 };
+typedef struct {
+    uint64_t ts_ns, addr, size;
+    uint32_t frame, tid;
+    uint16_t op, flags;
+} mali_ft_ev_t;
+static mali_ft_ev_t *g_ft_buf;
+static _Atomic uint32_t g_ft_head;
+static _Atomic int g_ft_init;
+static pthread_mutex_t g_ft_dump_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static int mali_ft_enabled(void) {
+    int s = atomic_load_explicit(&g_ft_init, memory_order_acquire);
+    if (s == 0) {
+        int on = VKA_ENV("DM_VK_MALI_FAULT_TRACE", 0) ? 1 : -1;
+        if (on > 0) {
+            mali_ft_ev_t *b = calloc(MALI_FT_CAP, sizeof *b);
+            if (b) {
+                if (!__sync_bool_compare_and_swap(&g_ft_buf, NULL, b)) free(b);
+            } else {
+                on = -1;
+            }
+        }
+        atomic_store_explicit(&g_ft_init, on, memory_order_release);
+        s = on;
+    }
+    return s > 0;
+}
+
+uint64_t vka_frame(void);
+void vka_mali_ft_rec(uint16_t op, uint16_t flags, uint64_t addr, uint64_t size) {
+    if (!mali_ft_enabled() || !g_ft_buf) return;
+    uint32_t idx = atomic_fetch_add_explicit(&g_ft_head, 1, memory_order_relaxed) & (MALI_FT_CAP - 1);
+    g_ft_buf[idx] = (mali_ft_ev_t){
+        .ts_ns = now_ns(),
+        .addr = addr,
+        .size = size,
+        .frame = (uint32_t)vka_frame(),
+        .tid = (uint32_t)gettid(),
+        .op = op,
+        .flags = flags
+    };
+}
+
+void vka_mali_ft_dump(const char *why, uint32_t max_events) {
+    if (!mali_ft_enabled() || !g_ft_buf) return;
+    static const char *const k_names[] = {
+        "NONE", "RESET", "MARK_GPU", "CLEAR_AUTH", "RECONCILE",
+        "RO_SKIP", "PRES_SKIP", "RB_SKIP_W", "RB_SKIP_P", "RB_SYNC",
+        "POOL_ADD", "POOL_DEL", "INDIRECT"
+    };
+    pthread_mutex_lock(&g_ft_dump_mu);
+    uint32_t head = atomic_load_explicit(&g_ft_head, memory_order_relaxed);
+    uint32_t n = max_events && max_events < MALI_FT_CAP ? max_events : 128;
+    if (n > head) n = head;
+    VLOG("M6DF fault_trace (%s): dumping last %u of %u events", why ? why : "dump", n, head);
+    for (uint32_t i = n; i > 0; i--) {
+        uint32_t idx = (head - i) & (MALI_FT_CAP - 1);
+        mali_ft_ev_t e = g_ft_buf[idx];
+        const char *nm = e.op < (sizeof k_names / sizeof k_names[0]) ? k_names[e.op] : "?";
+        VLOG("  ft[-%u] f=%u tid=%u %s(%u) %#llx+%#llx",
+             i, e.frame, e.tid, nm, e.flags, (unsigned long long)e.addr, (unsigned long long)e.size);
+    }
+    pthread_mutex_unlock(&g_ft_dump_mu);
+}
+
 enum { MALI_GPU_AUTH_MAX_IVS = 8192 };
 typedef struct { uint64_t lo, hi; } mali_auth_iv_t;
 static mali_auth_iv_t *g_gpu_auth;
@@ -1367,6 +1433,7 @@ static void mali_auth_clear_one(uint64_t lo, uint64_t hi) {
 
 void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
+    vka_mali_ft_rec(M6DF_FT_MARK_GPU, 0, addr, size);
     uint64_t t0 = now_ns();
     mali_auth_iv_t sp[16]; int afb = 0;
     int n = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
@@ -1377,6 +1444,7 @@ void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size) {
 
 void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) return;
+    vka_mali_ft_rec(M6DF_FT_CLEAR_AUTH, 0, addr, size);
     uint64_t t0 = now_ns();
     mali_auth_iv_t sp[16]; int afb = 0;
     int n = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
@@ -1387,6 +1455,7 @@ void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
 
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) return;
+    vka_mali_ft_rec(M6DF_FT_RECONCILE, 0, addr, size);
     uint64_t t0 = now_ns();
     mali_auth_iv_t sp[16]; int afb = 0;
     int nsp = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
@@ -1458,13 +1527,17 @@ static void mali_sync_ro_subtract_gpu_auth(uint64_t addr, uint64_t size) {
         }
     }
     pthread_mutex_unlock(&g_gpu_auth_mu);
-    if (prevented) atomic_fetch_add_explicit(&g_m5b_diag.auth_stale_uploads_prevented, prevented, memory_order_relaxed);
+    if (prevented) {
+        atomic_fetch_add_explicit(&g_m5b_diag.auth_stale_uploads_prevented, prevented, memory_order_relaxed);
+        vka_mali_ft_rec(M6DF_FT_RO_SKIP_AUTH, (uint16_t)prevented, addr, avoided);
+    }
     if (avoided) atomic_fetch_add_explicit(&g_m5b_diag.auth_upload_bytes_avoided, avoided, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_m5b_diag.auth_cpu_ns, now_ns() - t0, memory_order_relaxed);
     for (int i = 0; i < nup; i++) mali_sync_dir(up[i].lo, up[i].hi - up[i].lo, 1);
 }
 
 void vka_mali_sync_reset(void) {
+    vka_mali_ft_rec(M6DF_FT_RESET, (uint16_t)atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed), 0, 0);
     if (atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed) > 0)
         atomic_fetch_add_explicit(&g_m5b_diag.auth_surviving_resets, 1, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_resets, 1, memory_order_relaxed);

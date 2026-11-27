@@ -1,14 +1,14 @@
 # Current Status
 
 - **Branch**: `mali-port-dev`
-- **Checkpoint**: M6D-R Authority Stabilization & 2-Match Extended Validation (**PARTIAL PASS**, `DM_VK_MALI_READBACK_OPT=0` default)
+- **Checkpoint**: M6D-F GPU Fault Isolation & Final Authority Stabilization (**PARTIAL PASS**, `DM_VK_MALI_READBACK_OPT=0` default)
 - **Verified M5E Baseline Release**: `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` (SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`, `mali-m5d-verified` `ee86deb`).
-- **Milestone 6D-R Summary**:
-  - Fixed virtual alias unmap clearing physical `g_gpu_auth` (`vka_mem.c:mtl_pool_del`), removed fixed 64-fragment cap in `mali_sync_ro_subtract_gpu_auth`, and added peak/eviction counters.
-  - **Selftests (`HOST_CACHED=1`)**: **9/9 PASS** (`graphics selftest returned 0: PASS`, `0` `GROUP_ERROR_FATAL`).
-  - **2-Match Extended Validation (`READBACK_OPT=1`, `HOST_CACHED=0`, `gateC_2match.log`, `24,900` frames / `15.7 min`)**: Match 1 + Menu + Match 2 up to frame `24,653` ran with `0` `GROUP_ERROR_FATAL`, bounded `g_gpu_auth` (peak `1,449` / `8,192` ranges, `84.09 MB`, `0` evictions, `0.50 ms/f`), `94%` `bytes_from_gpu` reduction (`17.94 GB` vs `309.81 GB` in M5E), and `-63.4%` normalized longframes (`127.6` vs `348.5 / 1k f`).
-  - **Blocker**: `14` `GROUP_ERROR_FATAL` (`status 0x...2c3`) events + flicker/hang occurred in the last ~5 s of Match 2 (frames `24,660–24,703`). **Kept `DM_VK_MALI_READBACK_OPT=0` by default; `mali-m6d-verified` not tagged.**
-  - **Report**: [M6D_R_STABILIZATION_REPORT.md](M6D_R_STABILIZATION_REPORT.md).
+- **Milestone 6D-F Summary**:
+  - **Forensic Confirmation**: Host-side `logcat` + `scripts/mali_fault_watch.ps1` proved single `GROUP_ERROR_FATAL` (`status 0x...2c2`) events occur even with `DM_VK_MALI_READBACK_OPT=0` at boot/MapMemory (`frame 28`), intercepted by the vendor driver (`[MTK_SUPPRESS_DEVICE_LOST] recreating vkqueue`).
+  - **Diagnostics & Isolation**: Added lockless 8192-event flight recorder (`DM_VK_MALI_FAULT_TRACE=0/1`, default `0`) and startup isolation scopes (`DM_VK_MALI_OPT_SCOPE=0|1|2`, default `0`), plus `>64` disjoint interval batch-flush selftest.
+  - **Selftests**: **9/9 PASS** under both `HOST_CACHED=0, READBACK_OPT=0` and `HOST_CACHED=1, READBACK_OPT=1, FAULT_TRACE=1` (`0` `GROUP_ERROR_FATAL`).
+  - **Decision Gate**: Kept `DM_VK_MALI_READBACK_OPT=0` by default (`mali-m6d-verified` not tagged) pending a clean 2-consecutive-match run with `READBACK_OPT=1` free of the late Match 2 stall (`gateC_2match.log`).
+  - **Report**: [M6D_F_FAULT_ISOLATION_REPORT.md](M6D_F_FAULT_ISOLATION_REPORT.md).
 - **Milestone 6D Summary (Persistent Memory Ownership & Readback Recovery)**:
   - **Root Causes Fixed**: (1) Persistent `g_gpu_auth` interval set survives `vka_mali_sync_reset()` and prevents `vka_mali_sync_ro()` from overwriting GPU-authoritative `s.mali_mapped` ranges; (2) indirect draw/dispatch `ro=0` syncs use `vka_mali_sync_to_gpu_preserve_auth()` instead of clobbering `g_gpu_auth`; (3) host CPU reads reconcile both `g_gpu_auth` and completed `!mali_synced` `g_gw` entries; (4) fixed M6C `copy_bt` attribution double-count.
   - **Selftests**: **9/9** Mali selftests **PASS** (`graphics selftest returned 0: PASS`).

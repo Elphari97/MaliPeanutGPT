@@ -918,7 +918,7 @@ int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-enum { M6C_SRC_MTL_WAIT = 0, M6C_SRC_TEX_PREP = 1, M6C_SRC_DROP_POOL = 2, M6C_SRC_RECONCILE = 3 };
+enum { M6C_SRC_MTL_WAIT = 0, M6C_SRC_TEX_PREP = 1, M6C_SRC_DROP_POOL = 2, M6C_SRC_RECONCILE = 3, M6C_SRC_MTL_WAIT_ACQ = 4 };
 static int m6c_span_hits_img(uint64_t mlo, uint64_t mhi, vka_img **by, int nby, uint64_t maxsz, int keep) {
     if (!by || !nby || !maxsz) return 0;
     int lo = 0, hi = nby;
@@ -942,7 +942,7 @@ static void m6c_sync_span_attrib(uint64_t mlo, uint64_t mhi, int src, vka_img **
             atomic_fetch_add_explicit(&g_m5b_diag.rb_tex_prep_no_img_calls, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&g_m5b_diag.rb_tex_prep_no_img_bytes, db, memory_order_relaxed);
         }
-    } else if (src == M6C_SRC_MTL_WAIT) {
+    } else if (src == M6C_SRC_MTL_WAIT || src == M6C_SRC_MTL_WAIT_ACQ) {
         atomic_fetch_add_explicit(&g_m5b_diag.rb_mtl_wait_calls, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(&g_m5b_diag.rb_mtl_wait_bytes, db, memory_order_relaxed);
     } else if (src == M6C_SRC_DROP_POOL) {
@@ -958,6 +958,7 @@ static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_
     int nsp = 0;
     int ov = atomic_load_explicit(&g_m6c_opt_override, memory_order_relaxed);
     int opt = ov >= 0 ? ov : (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0) != 0);
+    int scope = ov >= 0 ? 0 : VKA_ENV("DM_VK_MALI_OPT_SCOPE", 0);
     for (int i = 0; i < g_ngw; i++) {
         gw_t *w = &g_gw[i];
         if (!w->fence || w->fence > done || w->mali_synced || w->hi <= w->lo) continue;
@@ -968,16 +969,27 @@ static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_
             if (hi > filter_hi) hi = filter_hi;
         }
         if (opt && src != M6C_SRC_RECONCILE) {
-            atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_attempted, 1, memory_order_relaxed);
-            int is_cna = vka_mem_is_cpu_no_access(lo, hi - lo);
-            if (is_cna && (src == M6C_SRC_MTL_WAIT || src == M6C_SRC_DROP_POOL ||
-                           (src == M6C_SRC_TEX_PREP && !m6c_span_hits_img(lo, hi, by, nby, maxsz, keep)))) {
-                atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_accepted, 1, memory_order_relaxed);
-                atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_bytes_avoided, hi - lo, memory_order_relaxed);
-                if (src == M6C_SRC_TEX_PREP) vka_mali_auth_mark_gpu(lo, hi - lo);
-                continue;
+            int allow_src = (src == M6C_SRC_TEX_PREP) ||
+                            (src == M6C_SRC_DROP_POOL) ||
+                            (src == M6C_SRC_MTL_WAIT_ACQ && (scope == 0 || scope == 2)) ||
+                            (src == M6C_SRC_MTL_WAIT && scope == 0);
+            if (allow_src) {
+                atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_attempted, 1, memory_order_relaxed);
+                int is_cna = vka_mem_is_cpu_no_access(lo, hi - lo);
+                if (is_cna && (src == M6C_SRC_MTL_WAIT || src == M6C_SRC_MTL_WAIT_ACQ || src == M6C_SRC_DROP_POOL ||
+                               (src == M6C_SRC_TEX_PREP && !m6c_span_hits_img(lo, hi, by, nby, maxsz, keep)))) {
+                    atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_accepted, 1, memory_order_relaxed);
+                    atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_bytes_avoided, hi - lo, memory_order_relaxed);
+                    if (src == M6C_SRC_TEX_PREP) {
+                        vka_mali_ft_rec(M6DF_FT_RB_SKIP_PREP, (uint16_t)w->kind, lo, hi - lo);
+                        vka_mali_auth_mark_gpu(lo, hi - lo);
+                    } else {
+                        vka_mali_ft_rec(M6DF_FT_RB_SKIP_WAIT, (uint16_t)src, lo, hi - lo);
+                    }
+                    continue;
+                }
+                atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_rejected, 1, memory_order_relaxed);
             }
-            atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_rejected, 1, memory_order_relaxed);
         }
         if (filter_hi <= filter_lo) w->mali_synced = 1;
         if (w->kind < 4) atomic_fetch_add_explicit(&g_m5b_diag.rb_kind_bytes[w->kind], hi - lo, memory_order_relaxed);
@@ -999,6 +1011,12 @@ void vka_tex_gw_sync_done(uint64_t done) {
     if (!V.mali_staging || !g_ngw) return;
     pthread_mutex_lock(&g_tmu);
     mali_gw_sync_spans_locked(done, 0, 0, M6C_SRC_MTL_WAIT, NULL, 0, 0, 0);
+    pthread_mutex_unlock(&g_tmu);
+}
+void vka_tex_gw_sync_done_acq(uint64_t done) {
+    if (!V.mali_staging || !g_ngw) return;
+    pthread_mutex_lock(&g_tmu);
+    mali_gw_sync_spans_locked(done, 0, 0, M6C_SRC_MTL_WAIT_ACQ, NULL, 0, 0, 0);
     pthread_mutex_unlock(&g_tmu);
 }
 void vka_tex_gw_reconcile_done(uint64_t addr, uint64_t size) {

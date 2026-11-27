@@ -703,6 +703,7 @@ int vka_tex_gml_take(VkDescriptorBufferInfo *bi);  // a raw global memory write 
 void vka_tex_gw_commit(uint64_t fence);
 void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int ro);
 void vka_tex_gw_sync_done(uint64_t done);
+void vka_tex_gw_sync_done_acq(uint64_t done);
 void vka_tex_gw_reconcile_done(uint64_t addr, uint64_t size);
 void vka_tex_gw_drop_pool_range(uint64_t addr, uint64_t size);
 void vka_tex_watch_dispatch(uint64_t key);         // DM_VK_NANSCAN: compute shaders by submission, for the storage watch             // the writes recorded since the last commit belong to this submission
@@ -788,6 +789,23 @@ typedef struct {
 } vka_m5b_diag_t;
 extern vka_m5b_diag_t g_m5b_diag;
 void vka_m5b_diag_log(const char *tag);
+enum {
+    M6DF_FT_NONE = 0,
+    M6DF_FT_RESET,
+    M6DF_FT_MARK_GPU,
+    M6DF_FT_CLEAR_AUTH,
+    M6DF_FT_RECONCILE,
+    M6DF_FT_RO_SKIP_AUTH,
+    M6DF_FT_PRESERVE_SKIP_AUTH,
+    M6DF_FT_RB_SKIP_WAIT,
+    M6DF_FT_RB_SKIP_PREP,
+    M6DF_FT_RB_SYNC,
+    M6DF_FT_POOL_ADD,
+    M6DF_FT_POOL_DEL,
+    M6DF_FT_INDIRECT
+};
+void vka_mali_ft_rec(uint16_t op, uint16_t flags, uint64_t addr, uint64_t size);
+void vka_mali_ft_dump(const char *why, uint32_t max_events);
 void vka_m5b_stall_dump(uint64_t fence);
 void vka_m5b_note_draw(uint64_t vs, uint64_t fs, uint64_t ind_addr);
 void vka_m5b_note_dispatch(uint64_t cs, uint64_t ind_addr);

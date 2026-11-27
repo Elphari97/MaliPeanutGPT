@@ -1,18 +1,14 @@
 # Current Status
 
 - **Branch**: `mali-port-dev`
-- **Checkpoint**: M5D Memory Correctness & Resource Lifetime Audit/Fixes (built over M5C Playable Alpha `5dcfa78`)
-- **Verified M5B Tag**: `mali-m5b-verified` (`ec54222`)
-- **Milestone 5D Summary (Memory Correctness, Resource Lifetime & Deterministic Selftests)**:
-  - **Resource Lifetime (`vka_tbuf.c`)**: Fixed premature destruction in `retire_view()` and `retire_img()` (`vka_fence_last()` -> `vka_fence_last() + 1`) so evicted texel buffer views/images are never destroyed while still referenced by the currently-recording submission.
-  - **Partial Overlapping Writes & `inst_ib()` (`vka_tex.c`, `vka_draw.c`, `vka_exec.c`, `vka_tbuf.c`)**: Added `vka_tex_gw_sync_cpu_to_gpu()` to subtract active `g_gw` intervals and sync only uncovered CPU sub-ranges; fixed missing `g_gw` guard and 16 MiB clamp in `inst_ib()`.
-  - **GPU Write -> Newer CPU Write (`vka_tex.c`, `vka_exec.c`)**: Added `gw_t.mali_synced` and `vka_tex_gw_sync_done()` on fence waits (`mtl_wait`, `mtl_wait_acq`, `mtl_finish`, `copy_bt`) so `vka_tex_prepare()` never overwrites newer CPU writes with stale shadow buffer data.
-  - **Virtual Pool Aliasing & Pool Reuse (`vka_mem.c`, `vka_tex.c`)**: Added `g_hole` guard in `mali_sync_dir()`, physical range invalidation in `vka_mali_sync_invalidate_range()`, physical-range recording for virtual pool writes in `gw_add()`, and `vka_tex_gw_drop_pool_range()` in `mtl_pool_del()`.
-  - **Deterministic Selftests (`vka_selftest.c`)**: Added `mali_mem_lifetime_selftest()` covering CPU->GPU, GPU->CPU, GPU->newer-CPU, partial overlap, cross-segment copy, and repeated pool allocation/destruction.
-- **Latest Built M5D Debug APK**: [peanut-mali-gpt-0100C49025D3E000-m5d-verified-5dcfa78-dirty-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m5d-verified-5dcfa78-dirty-debug.apk) (SHA-256: `0E99968DE69ADB22B6C3C8B4C49A23D48E819600C8F923EBA2B8E8AC32652C37`; verified on Xiaomi 15T Pro in `0100C49025D3E000-20261127-084756.log`: `NXHOST_VK_SELFTEST` passed 5/5 `m5d` checks, 0 crashes, 0 `GROUP_ERROR_FATAL`).
-- **Latest Clean Verified APK (M5C)**: [peanut-mali-gpt-0100C49025D3E000-m5c-verified-73a77b1-dirty-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m5c-verified-73a77b1-dirty-debug.apk) (SHA-256: `0781AA3328E571221FC88ADDD10C5A80A6267EF2524BA046A5FEF173200BAC88`).
+- **Checkpoint**: M5E Playable Baseline (built on `mali-m5d-verified` `ee86deb`, verified on Xiaomi 15T Pro)
+- **Verified M5D Tag**: `mali-m5d-verified` (`ee86deb`)
+- **Milestone 5E Summary (Stability Validation)**:
+  - **10x Cold Startup / Stop-Start**: 10/10 clean (`0` crashes, `0` `GROUP_ERROR_FATAL`, `0` timeouts, `0` OOM).
+  - **Handheld (`DM_OPMODE=0`) & Docked (`DM_OPMODE=1`) + Pause/Resume**: Both reached active gameplay frames (`585` / `635`), `0` crashes, `0` `GROUP_ERROR_FATAL`.
+  - **19.3-Minute 2-Match Session (`085949.log`, `28,826+` frames)**: Nighttime Kick Off + Restart Match + Daytime Full-Time Match completed with `0` crashes, `0` `GROUP_ERROR_FATAL`, `0` fence timeouts, `0` OOM, `placed pools` steady at `443 MiB`, `GPU 18.3–21.8 ms`, `0` steady-state audio underruns.
+- **Latest Clean Verified APK (M5D/M5E Baseline)**: [peanut-mali-gpt-0100C49025D3E000-m5d-clean-ee86deb-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m5d-clean-ee86deb-debug.apk) (SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`).
 - **Remaining Known Issues (Not Claimed Resolved)**:
-  - Intermittent nighttime brightness flickering ("nháy sáng" in nighttime Kick Off matches).
-  - Startup black flickering and earlier Mali `GROUP_ERROR_FATAL` (`status(0xb0002c2)`) — causality not assumed without on-device verification.
-  - `gw_sync` / `dirty_scan` CPU copy overhead (`5248.9 ms` + `1319.9 ms` per 1,800 prepares in `215559.log`).
-- **Reports**: [M5D_MEMORY_CORRECTNESS_REPORT.md](M5D_MEMORY_CORRECTNESS_REPORT.md), [M5D_RESOURCE_LIFETIME_REPORT.md](M5D_RESOURCE_LIFETIME_REPORT.md), [M5D_SELFTEST_REPORT.md](M5D_SELFTEST_REPORT.md), [M5C_GPU_STALL_REPORT.md](M5C_GPU_STALL_REPORT.md), [M5C_BENCHMARK.md](M5C_BENCHMARK.md).
+  - Nighttime brightness flickering ("nháy sáng") and brief brightness flickering in daytime replays/cutscenes (daytime gameplay itself is clean).
+  - High Copy Mode memory bandwidth (`bytes_to_gpu 1.0 TB`, `bytes_from_gpu 310 GB` over 28,826 frames) and `gw_sync` / `dirty_scan` CPU copy overhead -> primary target for **M6A Performance Profiling**.
+- **Reports**: [M5E_STABILITY_REPORT.md](M5E_STABILITY_REPORT.md), [M5D_MEMORY_CORRECTNESS_REPORT.md](M5D_MEMORY_CORRECTNESS_REPORT.md), [M5D_RESOURCE_LIFETIME_REPORT.md](M5D_RESOURCE_LIFETIME_REPORT.md), [M5D_SELFTEST_REPORT.md](M5D_SELFTEST_REPORT.md), [M5C_GPU_STALL_REPORT.md](M5C_GPU_STALL_REPORT.md), [M5C_BENCHMARK.md](M5C_BENCHMARK.md).

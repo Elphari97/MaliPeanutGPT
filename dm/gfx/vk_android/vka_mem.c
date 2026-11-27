@@ -1171,6 +1171,13 @@ int vka_mali_upload_opt_on(void) {
     int ov = atomic_load_explicit(&g_m6e_opt_override, memory_order_relaxed);
     return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_UPLOAD_OPT", 0) != 0);
 }
+static _Atomic int g_m6f_arch_override = -1;
+void vka_mali_set_arch_opt_override(int mode) { atomic_store_explicit(&g_m6f_arch_override, mode, memory_order_relaxed); }
+int vka_mali_arch_opt_on(void) {
+    if (!V.mali_staging) return 0;
+    int ov = atomic_load_explicit(&g_m6f_arch_override, memory_order_relaxed);
+    return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_ARCH_OPT", 0) != 0);
+}
 
 static mali_sync_entry g_mali_sync_cache[MALI_SYNC_CACHE_SIZE];
 static mali_interval_t g_mali_ivs[MALI_SYNC_MAX_INTERVALS];
@@ -1271,6 +1278,12 @@ void vka_m5b_diag_log(const char *tag) {
              (unsigned long long)atomic_load_explicit(&g_m5b_diag.upload_opt_hits, memory_order_relaxed),
              (unsigned long long)atomic_load_explicit(&g_m5b_diag.upload_opt_dirty_misses, memory_order_relaxed),
              atomic_load_explicit(&g_m5b_diag.upload_opt_bytes_avoided, memory_order_relaxed) / (1024.0 * 1024.0));
+    }
+    if (vka_mali_arch_opt_on()) {
+        VLOG("M6F arch_opt (%s): pass_splits_avoided %llu, chunk_splits_avoided %llu",
+             tag ? tag : "snap",
+             (unsigned long long)atomic_load_explicit(&g_m5b_diag.arch_opt_pass_splits_avoided, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_m5b_diag.arch_opt_chunk_splits_avoided, memory_order_relaxed));
     }
 }
 

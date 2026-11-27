@@ -265,6 +265,8 @@ int vka_mem_is_cpu_no_access(uint64_t addr, uint64_t size);
 void vka_tex_set_readback_opt_override(int mode);
 void vka_mali_set_upload_opt_override(int mode);
 int vka_mali_upload_opt_on(void);
+void vka_mali_set_arch_opt_override(int mode);
+int vka_mali_arch_opt_on(void);
 void vka_mali_sync_reset(void);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);                             // invalidate Mali shadow sync cache
 
@@ -807,6 +809,9 @@ typedef struct {
     _Atomic uint64_t upload_opt_hits;
     _Atomic uint64_t upload_opt_dirty_misses;
     _Atomic uint64_t upload_opt_bytes_avoided;
+    // M6F architecture-aware optimization counters (active when DM_VK_MALI_ARCH_OPT=1)
+    _Atomic uint64_t arch_opt_pass_splits_avoided;
+    _Atomic uint64_t arch_opt_chunk_splits_avoided;
 } vka_m5b_diag_t;
 enum {
     M6E_SRC_TEX_UP = 0,

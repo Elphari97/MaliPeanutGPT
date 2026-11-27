@@ -669,7 +669,7 @@ static int mali_m6d_authority_selftest(uint8_t *cmd, const prog_t *cp) {
 static int mali_upload_opt_selftest(uint8_t *cmd) {
     if (!V.mali_staging) return 0;
     int bad = 0, ok = 1;
-    size_t psz = 65536;
+    size_t psz = 131072;
     uint8_t *pc = mmap(NULL, psz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (pc == MAP_FAILED) return 1;
 
@@ -679,14 +679,14 @@ static int mali_upload_opt_selftest(uint8_t *cmd) {
     mtl_pool_add(pc, psz);
     mtl_pool_need(pc, psz, "m6e upload_opt selftest");
 
-    /* 1. Initial upload + unchanged repeated RO sync across vka_mali_sync_reset() */
-    for (size_t i = 0; i < 16384 / 4; i++) ((uint32_t *)pc)[i] = (uint32_t)(0x1000 + i);
+    /* 1. Initial upload + unchanged repeated RO sync across vka_mali_sync_reset() (>=64KiB & TBUF) */
+    for (size_t i = 0; i < 65536 / 4; i++) ((uint32_t *)pc)[i] = (uint32_t)(0x1000 + i);
     vka_mali_sync_reset();
-    vka_mali_sync_ro((uintptr_t)pc, 16384);
+    vka_mali_sync_ro((uintptr_t)pc, 65536);
     uint64_t b0 = atomic_load_explicit(&g_m5b_diag.bytes_to_gpu, memory_order_relaxed);
     uint64_t h0 = atomic_load_explicit(&g_m5b_diag.upload_opt_hits, memory_order_relaxed);
     vka_mali_sync_reset();
-    vka_mali_sync_ro((uintptr_t)pc, 16384);
+    vka_mali_sync_ro((uintptr_t)pc, 65536);
     uint64_t b1 = atomic_load_explicit(&g_m5b_diag.bytes_to_gpu, memory_order_relaxed);
     uint64_t h1 = atomic_load_explicit(&g_m5b_diag.upload_opt_hits, memory_order_relaxed);
     if (b1 != b0 || h1 <= h0) {
@@ -701,35 +701,35 @@ static int mali_upload_opt_selftest(uint8_t *cmd) {
     ((uint32_t *)pc)[7] = 0xDEADC0DEu;
     nvn_dirty_unhold();
     vka_mali_sync_reset();
-    vka_mali_sync_ro((uintptr_t)pc, 16384);
-    struct { uint64_t s, d, n; } cp1 = {(uintptr_t)pc, (uintptr_t)pc + 16384, 64};
+    vka_mali_sync_ro((uintptr_t)pc, 65536);
+    struct { uint64_t s, d, n; } cp1 = {(uintptr_t)pc, (uintptr_t)pc + 65536, 64};
     uint8_t *p = rec(cmd, OP_COPY_B2B, &cp1, sizeof cp1); p = rec(p, OP_END, NULL, 0);
     mtl_sub_begin(); mtl_exec(cmd); uint64_t f1 = mtl_sub_commit();
     if (!mtl_wait(f1, 2000000000ull)) ok = 0;
-    vka_mali_sync_from_gpu((uintptr_t)pc + 16384, 64);
-    if (((const uint32_t *)(pc + 16384))[7] != 0xDEADC0DEu) {
-        VLOG("selftest: m6e cpu-write FAIL (got %#x want 0xdeadcode)", ((const uint32_t *)(pc + 16384))[7]);
+    vka_mali_sync_from_gpu((uintptr_t)pc + 65536, 64);
+    if (((const uint32_t *)(pc + 65536))[7] != 0xDEADC0DEu) {
+        VLOG("selftest: m6e cpu-write FAIL (got %#x want 0xdeadcode)", ((const uint32_t *)(pc + 65536))[7]);
         ok = 0;
     }
 
     /* 3. GPU-authoritative range must NOT be overwritten by stale guest RAM across reset */
-    memset(pc + 32768, 0xAA, 4096);
+    memset(pc + 98304, 0xAA, 4096);
     mtl_pool_set_cpu_no_access(pc, psz, 1);
-    vka_mali_sync_ro((uintptr_t)pc + 32768, 4096);
-    p_clear_buf cl = {(uintptr_t)pc + 32768, 4096, 0xCAFE1234u};
+    vka_mali_sync_ro((uintptr_t)pc + 98304, 4096);
+    p_clear_buf cl = {(uintptr_t)pc + 98304, 4096, 0xCAFE1234u};
     p = rec(cmd, OP_CLEAR_BUF, &cl, sizeof cl); p = rec(p, OP_END, NULL, 0);
     mtl_sub_begin(); mtl_exec(cmd); uint64_t f2 = mtl_sub_commit();
     if (!mtl_wait(f2, 2000000000ull)) ok = 0;
-    vka_mali_auth_mark_gpu((uintptr_t)pc + 32768, 4096);
+    vka_mali_auth_mark_gpu((uintptr_t)pc + 98304, 4096);
     vka_mali_sync_reset();
-    vka_mali_sync_ro((uintptr_t)pc + 32768, 4096);
-    struct { uint64_t s, d, n; } cp2 = {(uintptr_t)pc + 32768, (uintptr_t)pc + 16384, 64};
+    vka_mali_sync_ro((uintptr_t)pc + 98304, 4096);
+    struct { uint64_t s, d, n; } cp2 = {(uintptr_t)pc + 98304, (uintptr_t)pc + 65536, 64};
     p = rec(cmd, OP_COPY_B2B, &cp2, sizeof cp2); p = rec(p, OP_END, NULL, 0);
     mtl_sub_begin(); mtl_exec(cmd); uint64_t f3 = mtl_sub_commit();
     if (!mtl_wait(f3, 2000000000ull)) ok = 0;
-    vka_mali_sync_from_gpu((uintptr_t)pc + 16384, 64);
-    if (((const uint32_t *)(pc + 16384))[0] != 0xCAFE1234u) {
-        VLOG("selftest: m6e gpu-auth-preserve FAIL (got %#x want 0xcafe1234)", ((const uint32_t *)(pc + 16384))[0]);
+    vka_mali_sync_from_gpu((uintptr_t)pc + 65536, 64);
+    if (((const uint32_t *)(pc + 65536))[0] != 0xCAFE1234u) {
+        VLOG("selftest: m6e gpu-auth-preserve FAIL (got %#x want 0xcafe1234)", ((const uint32_t *)(pc + 65536))[0]);
         ok = 0;
     }
 
@@ -737,19 +737,19 @@ static int mali_upload_opt_selftest(uint8_t *cmd) {
     vka_mali_auth_clear_range((uintptr_t)pc, psz);
     mtl_pool_del(pc);
     nvn_dirty_remove_range(pc);
-    for (size_t i = 0; i < 4096 / 4; i++) ((uint32_t *)pc)[i] = 0x778899AAu;
+    for (size_t i = 0; i < 65536 / 4; i++) ((uint32_t *)pc)[i] = 0x778899AAu;
     nvn_dirty_add_range(pc, psz);
     mtl_pool_add(pc, psz);
     mtl_pool_need(pc, psz, "m6e reuse");
     vka_mali_sync_reset();
-    vka_mali_sync_ro((uintptr_t)pc, 4096);
-    struct { uint64_t s, d, n; } cp3 = {(uintptr_t)pc, (uintptr_t)pc + 16384, 64};
+    vka_mali_sync_ro((uintptr_t)pc, 65536);
+    struct { uint64_t s, d, n; } cp3 = {(uintptr_t)pc, (uintptr_t)pc + 65536, 64};
     p = rec(cmd, OP_COPY_B2B, &cp3, sizeof cp3); p = rec(p, OP_END, NULL, 0);
     mtl_sub_begin(); mtl_exec(cmd); uint64_t f4 = mtl_sub_commit();
     if (!mtl_wait(f4, 2000000000ull)) ok = 0;
-    vka_mali_sync_from_gpu((uintptr_t)pc + 16384, 64);
-    if (((const uint32_t *)(pc + 16384))[0] != 0x778899AAu) {
-        VLOG("selftest: m6e pool-reuse FAIL (got %#x want 0x778899aa)", ((const uint32_t *)(pc + 16384))[0]);
+    vka_mali_sync_from_gpu((uintptr_t)pc + 65536, 64);
+    if (((const uint32_t *)(pc + 65536))[0] != 0x778899AAu) {
+        VLOG("selftest: m6e pool-reuse FAIL (got %#x want 0x778899aa)", ((const uint32_t *)(pc + 65536))[0]);
         ok = 0;
     }
 
@@ -771,6 +771,95 @@ static int mali_upload_opt_selftest(uint8_t *cmd) {
     vka_tex_set_readback_opt_override(-1);
     if (!ok) bad++;
     VLOG("selftest: m6e upload-opt: %s", ok ? "PASS" : "FAIL");
+    return bad;
+}
+
+/* M6F.4: Verify Mali TBDR/CSF render-pass split avoidance (DM_VK_MALI_ARCH_OPT=0/1) */
+static int mali_arch_opt_selftest(prog_t *gp, tex_t *t, uint8_t *vbuf, uint8_t *ubo, uint8_t *rb) {
+    if (!V.mali_staging) return 0;
+    extern uint64_t vka_n_rp;
+    uint8_t *acmd = malloc(32768);
+    if (!acmd) return 1;
+    int bad = 0, ok = 1;
+    p_set_rt rt; memset(&rt, 0, sizeof rt); rt.n = 1; rt.color[0] = t;
+    p_scissor all = {0, 0, 1 << 16, 1 << 16};
+    p_clear_color cc = {0, 0xf, {0.0f, 1.0f, 0.0f, 1.0f}};
+    p_bind_program bp = {gp, 0x03};
+    p_bind_state cs_; memset(&cs_, 0, sizeof cs_); cs_.kind = 1; color_st col = {0, NVN_LOGIC_OP_COPY, NVN_ALPHA_FUNC_GREATER}; memcpy(cs_.bytes, &col, sizeof col);
+    p_alpha_ref ar = {0.5f};
+    p_bind_vattr va; memset(&va, 0, sizeof va); va.first = 0; va.n = 2;
+    va_st a0 = {0x16, 0, 0}, a1 = {0x16, 8, 0}; memcpy(&va.st[0], &a0, 4); memcpy(&va.st[1], &a1, 4);
+    p_bind_vstream vs; memset(&vs, 0, sizeof vs); vs.first = 0; vs.n = 1; vs.st[0] = (vs_st){16, 0};
+    p_bind_vbuf vb; memset(&vb, 0, sizeof vb); vb.first = 0; vb.n = 1; vb.r[0] = (NVNbufferRange){(uintptr_t)vbuf, 48};
+    p_bind_buf ub = {0, 0, (uintptr_t)ubo, 256};
+    p_bind_handles th; memset(&th, 0, sizeof th); th.stage = 1; th.first = 0; th.n = 1; th.h[0] = 300 | 5ull << 20;
+    p_viewports vp; memset(&vp, 0, sizeof vp); vp.first = 0; vp.n = 1; vp.v[0][2] = 1280; vp.v[0][3] = 720; vp.v[0][5] = 1;
+    p_draw dr; memset(&dr, 0, sizeof dr); dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
+    p_copy_b2t cp_out; memset(&cp_out, 0, sizeof cp_out); cp_out.src = (uintptr_t)rb; cp_out.tex = t; cp_out.r = (NVNcopyRegion){100, 100, 0, 1, 1, 1};
+
+    /* 1. ARCH_OPT=1: 165 draws in one pass must NOT split mid-pass (passes delta == 1) */
+    vka_mali_set_arch_opt_override(1);
+    uint64_t rp0 = vka_n_rp;
+    uint64_t av0 = atomic_load_explicit(&g_m5b_diag.arch_opt_pass_splits_avoided, memory_order_relaxed);
+    uint8_t *p = rec(acmd, OP_SET_RT, &rt, sizeof rt);
+    p = rec(p, OP_SCISSOR, &all, sizeof all);
+    p = rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec(p, OP_BIND_PROGRAM, &bp, sizeof bp);
+    p = rec(p, OP_BIND_VATTR, &va, sizeof va);
+    p = rec(p, OP_BIND_VSTREAM, &vs, sizeof vs);
+    p = rec(p, OP_BIND_VBUF, &vb, sizeof vb);
+    p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col);
+    p = rec(p, OP_ALPHA_REF, &ar, sizeof ar);
+    p = rec(p, OP_BIND_UBO, &ub, sizeof ub);
+    p = rec(p, OP_BIND_TEX, &th, sizeof th);
+    p = rec(p, OP_VIEWPORTS, &vp, sizeof vp);
+    for (int i = 0; i < 165; i++) p = rec(p, OP_DRAW, &dr, sizeof dr);
+    p = rec(p, OP_COPY_T2B, &cp_out, sizeof cp_out);
+    p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(acmd); uint64_t f1 = mtl_sub_commit();
+    if (!mtl_wait(f1, 2000000000ull)) ok = 0;
+    uint64_t rp1 = vka_n_rp;
+    uint64_t av1 = atomic_load_explicit(&g_m5b_diag.arch_opt_pass_splits_avoided, memory_order_relaxed);
+    vka_mali_sync_from_gpu((uintptr_t)rb, 16);
+    uint32_t px1 = 0; memcpy(&px1, rb, 4);
+    if (rp1 - rp0 != 1 || av1 <= av0 || px1 != 0xff00ff00u) {
+        VLOG("selftest: m6f arch_opt=1 FAIL (rp_delta=%llu av_delta=%llu px=%#x want 0xff00ff00)",
+             (unsigned long long)(rp1 - rp0), (unsigned long long)(av1 - av0), px1);
+        ok = 0;
+    }
+
+    /* 2. ARCH_OPT=0: fallback splits mid-pass at 150 draws (passes delta >= 2) and preserves output */
+    vka_mali_set_arch_opt_override(0);
+    uint64_t rp2 = vka_n_rp;
+    p = rec(acmd, OP_SET_RT, &rt, sizeof rt);
+    p = rec(p, OP_SCISSOR, &all, sizeof all);
+    p = rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec(p, OP_BIND_PROGRAM, &bp, sizeof bp);
+    p = rec(p, OP_BIND_VATTR, &va, sizeof va);
+    p = rec(p, OP_BIND_VSTREAM, &vs, sizeof vs);
+    p = rec(p, OP_BIND_VBUF, &vb, sizeof vb);
+    p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col);
+    p = rec(p, OP_ALPHA_REF, &ar, sizeof ar);
+    p = rec(p, OP_BIND_UBO, &ub, sizeof ub);
+    p = rec(p, OP_BIND_TEX, &th, sizeof th);
+    p = rec(p, OP_VIEWPORTS, &vp, sizeof vp);
+    for (int i = 0; i < 165; i++) p = rec(p, OP_DRAW, &dr, sizeof dr);
+    p = rec(p, OP_COPY_T2B, &cp_out, sizeof cp_out);
+    p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(acmd); uint64_t f2 = mtl_sub_commit();
+    if (!mtl_wait(f2, 2000000000ull)) ok = 0;
+    uint64_t rp3 = vka_n_rp;
+    vka_mali_sync_from_gpu((uintptr_t)rb, 16);
+    uint32_t px2 = 0; memcpy(&px2, rb, 4);
+    if (rp3 - rp2 < 2 || px2 != 0xff00ff00u) {
+        VLOG("selftest: m6f arch_opt=0 FAIL (rp_delta=%llu px=%#x want 0xff00ff00)", (unsigned long long)(rp3 - rp2), px2);
+        ok = 0;
+    }
+
+    free(acmd);
+    vka_mali_set_arch_opt_override(-1);
+    if (!ok) bad++;
+    VLOG("selftest: m6f arch-opt: %s", ok ? "PASS" : "FAIL");
     return bad;
 }
 
@@ -906,6 +995,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     bad += mali_readback_opt_selftest(cmd);         // PEANUTS(mali-port M6C)
     bad += mali_m6d_authority_selftest(cmd, &cp);   // PEANUTS(mali-port M6D)
     bad += mali_upload_opt_selftest(cmd);           // PEANUTS(mali-port M6E)
+    bad += mali_arch_opt_selftest(&gp, &t, vbuf, ubo, rb + 128); // PEANUTS(mali-port M6F)
     if (VKA_ENV("DM_VK_MALI_BENCH", 0)) bad += mali_host_cached_bench();   // PEANUTS(mali-port M6B)
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
     const char *gl = getenv("DM_VK_SHLIB");

@@ -1,52 +1,13 @@
 # Current Status
 
-- **Branch**: `m6e-overdrive` (branched from `c345669`, `mali-v0.2-flowstate`)
-- **M6E Checkpoint Status**: **VERIFIED (PASS)** — `DM_VK_MALI_UPLOAD_OPT=0/1` (default **`0`**, Mali-only; Adreno/Turnip untouched).
-  - **Attribution (`M6E_UPLOAD_ATTRIBUTION.md`)**: `TBUF` (`35.6%`, `100%` unchanged), `VERTEX` (`23.4%`, `98%` unchanged), `UBO` (`18.0%`, `98.4%` unchanged) accounted for `77%` of `bytes_to_gpu`.
-  - **Optimization (`M6E_UPLOAD_OPTIMIZATION_REPORT.md`)**: Same-submission RO cache for `UBO` (`vka_draw.c:1055`) + RO cache & cross-submission `nvn_dirty_protect` / `nvn_sparse_protect` persistence for `TBUF` (`vka_tbuf.c:175`) and `>= 64 KiB` read-mostly buffers (`vka_mem.c`).
-  - **Selftest**: **10/10 PASS** (`selftest_m6e_opt2.log`, `graphics selftest returned 0: PASS`).
-  - **Controlled A/B (`m6e-opt6`)**: `bytes_to_gpu` `21.49 -> 13.05 MB/frame` (**`-39.3%`**), `longframes` `127.1 -> 111.7 / 1k` (`-12.1%`), `0` `GROUP_ERROR_FATAL`.
-  - **2-Match Final Verification (`m6e_2match_upload_opt1.log`, `37,859` frames)**: `bytes_to_gpu` **`11.38 MB/frame`** (**`-64.6%`** vs FlowState `32.16 MB/frame`), `bytes_from_gpu` **`0.212 MB/frame`** (`-73.5%`), `longframes` `103.6 / 1k` (`-10.9%`), `0` `GROUP_ERROR_FATAL`, `0` `MTK_SUPPRESS_DEVICE_LOST`, `0` `fence-stall`, `0` `OOM`.
-- **Current Baseline Release (`v0.2-FlowState`)**: `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.2-FlowState.apk` (SHA-256: `E7BED779C0D7C24A4E69F3D86829499C683202F7CC6D05B5DE6277F7C5D86516`, commit `c34566961158a3d69b975ed0da35e8338fd18611`, tag `mali-v0.2-flowstate`, metadata in `D:\MaliPeanutGPT-Releases\v0.2-FlowState\`)
-- **Verified M6D-V Checkpoint**: `2404689bbef8ffbbe84b1c64884243838132b746`, tag `mali-m6d-verified` (`113,333` frames, 6 matches, `0` `GROUP_ERROR_FATAL`).
+- **Branch**: `m6f-overdrive` (branched from `28a81d1`, `mali-m6e-verified`)
+- **M6F Checkpoint Status**: **IMPLEMENTED & VALIDATED (EXPERIMENTAL, `DM_VK_MALI_ARCH_OPT=0` DEFAULT)** — Mali-only (`V.mali_staging`); Adreno/Turnip untouched.
+  - **Attribution (`M6F_ARCHITECTURE_ATTRIBUTION.md`)**: CPU draw recording (`11.20 ms/f`, `71%`) and Adreno-tuned 150-draw mid-pass splits (`51.5` passes/f, `86.3` barriers/f) identified as primary targets on Mali-G925 TBDR+CSF.
+  - **Optimization (`M6F_OPTIMIZATION_REPORT.md`)**: `DM_VK_MALI_ARCH_OPT=0/1` (default `0`) disables mid-pass `VKA_CHUNK_PASS_DEFAULT=150` splits (`cp=0`) while preserving pass-boundary `DM_VK_CHUNK=150` pipelining (`vka_exec.c`, `vka_mem.c`, `vka.h`).
+  - **Selftest (`selftest_arch2.log`)**: **11/11** Mali selftests **PASS** (`m5d` 5 + `m6b` 2 + `m6c` + `m6d` + `m6e` + `m6f`).
+  - **Controlled A/B (`m6f-arch2`, `M6F_BENCHMARK.md`)**: `Passes/frame 47.3 -> 41.8` (`-11.6%`), `Longframes 112.7 -> 102.2 / 1k` (`-9.3%`), `Thermal headroom min 0.23 -> 0.33`, `0` GPU fatal events.
+  - **2-Match Extended Validation (`m6f_2match_arch_opt1.log`, `34,265` frames)**: `64,029` mid-pass splits avoided, `0 GROUP_ERROR_FATAL`, `0 MTK_SUPPRESS_DEVICE_LOST`, `0 fence stall`, `0 OOM`, `Thermal Status 0`, `bytes_to_gpu 13.16 MB/f`, `bytes_from_gpu 0.181 MB/f`, `M6D auth` peak `1,702/8,192` (`0` evictions).
+- **M6E Checkpoint (`mali-m6e-verified`)**: `28a81d12923389dd0d5c74c09c5573020077fbf7` (`DM_VK_MALI_UPLOAD_OPT=0/1`, default `0`; backup in `D:\MaliPeanutGPT-Backups\M6E-28a81d1\`).
+- **Current Baseline Release (`v0.2-FlowState`)**: `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.2-FlowState.apk` (SHA-256: `E7BED779C0D7C24A4E69F3D86829499C683202F7CC6D05B5DE6277F7C5D86516`, commit `c34566961158a3d69b975ed0da35e8338fd18611`, tag `mali-v0.2-flowstate`).
 - **Preserved M5E Baseline Release**: `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` (SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`, `mali-m5d-verified` `ee86deb`).
-- **v0.2-FlowState Standalone Defaults & Validation (`c345669`, no `env.txt`)**:
-  - Mali-only standalone defaults (`driverID=9`): `DM_VK_MALI_STAGING=1`, `DM_VK_MALI_HOST_CACHED=0`, `DM_VK_MALI_READBACK_OPT=1`, `DM_VK_MALI_OPT_SCOPE=0`, `DM_VK_MALI_ROBUST_ACCESS=1`, `DM_VK_MALI_FAULT_TRACE=0` (Adreno/Turnip preserved unchanged; explicit env overrides honored).
-  - Standalone Selftest (`selftest_flowstate_c345669.log`): **PASS** (`600` frames, `0` fatal).
-  - Standalone 2-Match Gameplay (`flowstate_standalone_2match.log`, `42,702` frames, `1,595.65 s`): **PASS** — `0` `GROUP_ERROR_FATAL`, `0` `fence-stall`, median `30.00 fps` (`avg 29.16`), `Rec-to-GPU p50/p90 29.50/32.60 ms`, `bytes_from_gpu 0.800 MB/frame`, `bytes_to_gpu 32.16 MB/frame`, `116.3` longframes/1k, `M6D auth` peak `1,432 / 8,192` (`90.28 MB`, `evict 0`).
-- **Milestone 6D-V Summary (External Research, Robustness, Gates A/B/C)**:
-  - **External Research & MMU Decoding**: Confirmed `sideband` = host GPU VA (`fault->addr`) and `0xC2`/`0xC3` = `TRANSLATION_FAULT_L2`/`L3` via `mali_kbase_csf.c` / `mali_kbase_csf_registers.h`; matched ARM `SDEN-3735689` (`r49p1`); added Mali-only `DM_VK_MALI_ROBUST_ACCESS=0/1` (default `0`, `driverID=9` only) in `vka_dev.c`.
-  - **Verified Clean APK**: [peanut-mali-gpt-0100C49025D3E000-m6d-v-clean-2404689-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m6d-v-clean-2404689-debug.apk) (SHA-256: `CF47F2E92B29B5B2DAAD2DE61831A3FEAE6305AB93F430FB0DD5750E40FF8199`).
-  - **All Gates PASS (`113,333` frames, `6` complete matches, `0` `GROUP_ERROR_FATAL`, `0` `MTK_SUPPRESS_DEVICE_LOST`)**:
-    - **Gate A (`OPT=1, ROB=1, FT=1`)**: `32,511` frames (`1,274.34 s`), `bytes_from_gpu 0.752 MB/f` (`-92.2%` vs Gate B), `Rec-to-GPU p90 33.00 ms`, `126.5` longframes/1k, `M6D auth` peak `1,303/8,192` (`evict 0`).
-    - **Gate B (`OPT=0, ROB=1, FT=1`, matched control)**: `37,618` frames (`2,373.39 s`), `bytes_from_gpu 9.664 MB/f`, `Rec-to-GPU p90 43.90 ms`, `340.2` longframes/1k.
-    - **Gate C (`OPT=1, ROB=1, FT=0`, production config)**: `43,204` frames (`1,596.43 s`), `bytes_from_gpu 0.692 MB/f` (`-92.8%` vs Gate B), `Rec-to-GPU p90 34.10 ms`, `119.9` longframes/1k, `M6D auth` peak `1,046/8,192` (`evict 0`).
-  - **Decision Gate**: M6D-V marked **VERIFIED** (`mali-m6d-verified` -> `2404689`). Compiled defaults remain `0` awaiting explicit user approval to flip Mali-only defaults and export `MaliPeanutGPT-v0.2-FlowState.apk`.
-  - **Reports**: [M6D_FINAL_RELEASE_REPORT.md](M6D_FINAL_RELEASE_REPORT.md), [M6D_V_FINAL_VALIDATION_REPORT.md](M6D_V_FINAL_VALIDATION_REPORT.md), [M6D_V_EXTERNAL_RESEARCH.md](M6D_V_EXTERNAL_RESEARCH.md).
-- **Milestone 6D-F Summary**:
-  - **Forensic Confirmation**: Host-side `logcat` + `scripts/mali_fault_watch.ps1` proved single `GROUP_ERROR_FATAL` (`status 0x...2c2`) events occur even with `DM_VK_MALI_READBACK_OPT=0` at boot/MapMemory (`frame 28`), intercepted by the vendor driver (`[MTK_SUPPRESS_DEVICE_LOST] recreating vkqueue`).
-  - **Diagnostics & Isolation**: Added lockless 8192-event flight recorder (`DM_VK_MALI_FAULT_TRACE=0/1`, default `0`) and startup isolation scopes (`DM_VK_MALI_OPT_SCOPE=0|1|2`, default `0`), plus `>64` disjoint interval batch-flush selftest.
-  - **Selftests**: **9/9 PASS** under both `HOST_CACHED=0, READBACK_OPT=0` and `HOST_CACHED=1, READBACK_OPT=1, FAULT_TRACE=1` (`0` `GROUP_ERROR_FATAL`).
-  - **Decision Gate**: Kept `DM_VK_MALI_READBACK_OPT=0` by default (`mali-m6d-verified` not tagged) pending a clean 2-consecutive-match run with `READBACK_OPT=1` free of the late Match 2 stall (`gateC_2match.log`).
-  - **Report**: [M6D_F_FAULT_ISOLATION_REPORT.md](M6D_F_FAULT_ISOLATION_REPORT.md).
-- **Milestone 6D Summary (Persistent Memory Ownership & Readback Recovery)**:
-  - **Root Causes Fixed**: (1) Persistent `g_gpu_auth` interval set survives `vka_mali_sync_reset()` and prevents `vka_mali_sync_ro()` from overwriting GPU-authoritative `s.mali_mapped` ranges; (2) indirect draw/dispatch `ro=0` syncs use `vka_mali_sync_to_gpu_preserve_auth()` instead of clobbering `g_gpu_auth`; (3) host CPU reads reconcile both `g_gpu_auth` and completed `!mali_synced` `g_gw` entries; (4) fixed M6C `copy_bt` attribution double-count.
-  - **Selftests**: **9/9** Mali selftests **PASS** (`graphics selftest returned 0: PASS`).
-  - **Staged Gameplay (`READBACK_OPT=1`, `HOST_CACHED=0`)**: Visual regression (menu bg, team selection players/hair, match load) and >2 min active Kick Off gameplay passed, reducing `bytes_from_gpu` by **91.4%** (`9.213 -> 0.792 MB/frame`) and `longframes` by **62.1%** (`2,071 -> 785`).
-  - **Decision Gate**: Kept `DM_VK_MALI_READBACK_OPT=0` by default (`mali-m6d-verified` not tagged) due to `2` `GROUP_ERROR_FATAL` warnings at frame `2637` and pending 2-match extended validation.
-- **Latest M6D Test APK**: [peanut-mali-gpt-0100C49025D3E000-m6d-test-55adef0-dirty-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m6d-test-55adef0-dirty-debug.apk) (SHA-256: `0B8214C666B1A3165B42A5723FADFB0964CFA6803D32063BF418477C3F1BE6FA`).
-- **Milestone 6B Summary (`HOST_CACHED` Memory Optimization)**:
-  - Implemented `DM_VK_MALI_HOST_CACHED=0/1` (default `0`) in `vka_mem.c` + `vka.h` using `nonCoherentAtomSize=64` aligned `vkFlushMappedMemoryRanges` / `vkInvalidateMappedMemoryRanges` and boundary-atom invalidation before unaligned writes.
-  - Verified 7/7 selftests (`5` M5D + `2` M6B non-coherent) **PASS** under both `DM_VK_MALI_HOST_CACHED=0` and `1` on Xiaomi 15T Pro.
-  - Microbenchmark (`4 KiB–64 MiB`): `HOST_CACHED` is **6.0x–13.5x faster** on CPU reads and **7.8x faster** on 64 MiB GPU->CPU readbacks, while `HOST_COHERENT` is **1.6x–5.6x faster** on pure CPU writes (`vkFlushMappedMemoryRanges` overhead).
-  - Kept `DM_VK_MALI_HOST_CACHED=0` by default pending full-match A/B validation and **M6C Targeted GPU->CPU Readback**.
-- **Latest M6B Test APK**: [peanut-mali-gpt-0100C49025D3E000-m6b-test-d9c0417-dirty-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m6b-test-d9c0417-dirty-debug.apk) (SHA-256: `CFD1A5FAA1210B8D51DB83160E689946AF30ADFD80BED3117349D21483AC99CC`).
-- **Milestone 5E Summary (Stability Validation)**:
-  - **10x Cold Startup / Stop-Start**: 10/10 clean (`0` crashes, `0` `GROUP_ERROR_FATAL`, `0` timeouts, `0` OOM).
-  - **Handheld (`DM_OPMODE=0`) & Docked (`DM_OPMODE=1`) + Pause/Resume**: Both reached active gameplay frames (`585` / `635`), `0` crashes, `0` `GROUP_ERROR_FATAL`.
-  - **19.3-Minute 2-Match Session (`085949.log`, `28,826+` frames)**: Nighttime Kick Off + Restart Match + Daytime Full-Time Match completed with `0` crashes, `0` `GROUP_ERROR_FATAL`, `0` fence timeouts, `0` OOM, `placed pools` steady at `443 MiB`, `GPU 18.3–21.8 ms`, `0` steady-state audio underruns.
-- **Latest Clean Verified APK (M5D/M5E Baseline)**: [peanut-mali-gpt-0100C49025D3E000-m5d-clean-ee86deb-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m5d-clean-ee86deb-debug.apk) (SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`).
-- **Remaining Known Issues (Not Claimed Resolved)**:
-  - Nighttime brightness flickering ("nháy sáng") and brief brightness flickering in daytime replays/cutscenes (daytime gameplay itself is clean).
-  - High Copy Mode memory bandwidth (`bytes_to_gpu 1.0 TB`, `bytes_from_gpu 310 GB` over 28,826 frames) and `gw_sync` / `dirty_scan` CPU copy overhead -> primary target for **M6A Performance Profiling**.
-- **Reports**: [M6A_PERFORMANCE_BASELINE.md](M6A_PERFORMANCE_BASELINE.md), [M6A_SYNC_HOTSPOTS.md](M6A_SYNC_HOTSPOTS.md), [M6A_BOTTLENECK_RANKING.md](M6A_BOTTLENECK_RANKING.md), [M6A_OPTIMIZATION_DECISION.md](M6A_OPTIMIZATION_DECISION.md), [M5E_STABILITY_REPORT.md](M5E_STABILITY_REPORT.md), [M5D_MEMORY_CORRECTNESS_REPORT.md](M5D_MEMORY_CORRECTNESS_REPORT.md), [M5D_RESOURCE_LIFETIME_REPORT.md](M5D_RESOURCE_LIFETIME_REPORT.md), [M5D_SELFTEST_REPORT.md](M5D_SELFTEST_REPORT.md).
+- **Remaining Known Issues (Deferred)**: Manager Mode missing news visuals, suspected temporal auto-exposure/luminance issues, existing lighting and cutscene flicker, startup banner black screen.

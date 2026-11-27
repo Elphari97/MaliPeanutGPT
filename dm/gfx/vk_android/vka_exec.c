@@ -716,7 +716,7 @@ void vka_rp_sub_begin(uint64_t reserved) {   // PEANUTS: known before texture pr
     // N's GPU work (Breath of the Wild) leaves it idle that long every frame; the GPU then also ran under the clock governor's step-up (81 % busy at 550-615 MHz). Breath of
     // the Wild's field on the Thor (Turnip): 47.2 -> 52.5 fps, head 3.4 -> 1.9 ms, GPU clock 615 -> 680 MHz; 64 for the in-pass split was worse (39 fps), 100 and 250 a
     // little worse than 150 (2026-11-21)
-    g_chunk_draws = VKA_ENV("DM_VK_CHUNK", 150);   // live: from the next submission
+    g_chunk_draws = VKA_ENV("DM_VK_CHUNK", 150);   // keep pass-boundary pipelining; Mali ARCH_OPT only disables mid-pass TBDR splits (cp=0)
     g_nx = 0; g_chunk_d0 = g_stat_draws;
     g_t_begin += now_ns() - tb0;
 }
@@ -804,8 +804,19 @@ static inline void chunk_check(void) {
     }
     if (!g_cb || g_nx >= NCHUNK) return;   // no part left: chunk() would do nothing and leave the draw count, so every later draw would end its pass
     uint64_t in = g_stat_draws - g_chunk_d0;
+    int arch_opt = vka_mali_arch_opt_on();
     if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end(); chunk(); return; }
-    int cp = VKA_ENV("DM_VK_CHUNK_PASS", VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: the default above
+    const char *e_cp = getenv("DM_VK_CHUNK_PASS");
+    int cp = (arch_opt && (!e_cp || !*e_cp)) ? 0 : VKA_ENV("DM_VK_CHUNK_PASS", VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: the default above
+    if (arch_opt && in >= (uint64_t)VKA_CHUNK_PASS_DEFAULT) {
+        if (vka_rp_open_for(&S.rt, S.has_rt) && !cp) {
+            static uint64_t last_ap;
+            if (vka_n_rp != last_ap) { last_ap = vka_n_rp; atomic_fetch_add_explicit(&g_m5b_diag.arch_opt_pass_splits_avoided, 1, memory_order_relaxed); }
+        } else if (!g_chunk_draws) {
+            static uint64_t last_ac;
+            if (g_n_sub != last_ac) { last_ac = g_n_sub; atomic_fetch_add_explicit(&g_m5b_diag.arch_opt_chunk_splits_avoided, 1, memory_order_relaxed); }
+        }
+    }
     if (cp > 0 && in >= (uint64_t)cp && vka_rp_open_for(&S.rt, S.has_rt)) {
         uint32_t w = 0, h = 0; int dep = vka_rp_depth(&w, &h);
         if ((uint64_t)w * h >= (16ull << 20)) return;   // a 6400x6400 ink map costs ~400 MB to store and load on a tiler: never split it mid-pass for chunking

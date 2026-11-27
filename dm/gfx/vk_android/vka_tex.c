@@ -833,31 +833,52 @@ static uint64_t mem_hash(const uint8_t *p, uint64_t n) { uint64_t h = 1469598103
 //     know at recording (shader stores, texture → buffer copies), and images first used before the write
 // Images whose content is the GPU's (gpu_owned: render targets, copy destinations) keep it, as for CPU writes
 enum { GW_COPY, GW_FILL, GW_UPDATE, GW_OPAQUE };
-typedef struct { uint64_t lo, hi, src, seq, fence; uint32_t kind, value; uint8_t *data; } gw_t;
+typedef struct { uint64_t lo, hi, src, seq, fence; uint32_t kind, value; uint8_t *data; uint8_t mali_synced; } gw_t;
+typedef struct { uint64_t lo, hi; } m5c_gw_span_t;
+static int m5c_gw_span_cmp(const void *a, const void *b) {
+    const m5c_gw_span_t *x = a, *y = b;
+    return x->lo < y->lo ? -1 : x->lo > y->lo ? 1 : 0;
+}
 static gw_t *g_gw; static int g_ngw, g_gwcap; static uint64_t g_gwseq = 1, g_gw_over, g_gw_late;
 static uint64_t g_gw_done;   // PEANUTS: (under g_tmu) vka_done() as the last vka_tex_prepare read it for the done writes it dropped (vka_tex_gw_tbuf_pending)
 static _Atomic int g_gw_tb;   // PEANUTS: the entries of g_gw that are a storage texel buffer's stores (GW_OPAQUE with value 1: vka_tex_gw_tbuf), so vka_tex_gw_tbuf_pending need not look when there is none. Changed under g_tmu
-static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t value, const void *data) {
-    if (!n) return;
-    vka_tbuf_wrote(dst, n);   // (images of buffer textures over it are copied again at their next use)
-    pthread_mutex_lock(&g_tmu);
+uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
+static void gw_add_locked(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t value, const void *data) {
     if (g_ngw == g_gwcap) { g_gwcap = g_gwcap ? 2 * g_gwcap : 256; g_gw = realloc(g_gw, (size_t)g_gwcap * sizeof *g_gw); }
     if (kind == GW_OPAQUE)   // the same range again in this submission (a storage buffer bound by draw after draw): one entry, at the newest place
         for (int i = g_ngw - 1; i >= 0 && i >= g_ngw - 16 && !g_gw[i].fence; i--) if (g_gw[i].kind == GW_OPAQUE && g_gw[i].lo == dst && g_gw[i].hi == dst + n) {
-            gw_t w = g_gw[i]; memmove(&g_gw[i], &g_gw[i + 1], (size_t)(g_ngw - 1 - i) * sizeof *g_gw); w.seq = g_gwseq++; if (value && !w.value) atomic_fetch_add_explicit(&g_gw_tb, 1, memory_order_relaxed); w.value |= value; /* PEANUTS: a storage texel buffer's flag stays (vka_tex_gw_tbuf), counted in g_gw_tb */ g_gw[g_ngw - 1] = w; pthread_mutex_unlock(&g_tmu); return; }
+            gw_t w = g_gw[i]; memmove(&g_gw[i], &g_gw[i + 1], (size_t)(g_ngw - 1 - i) * sizeof *g_gw); w.seq = g_gwseq++; if (value && !w.value) atomic_fetch_add_explicit(&g_gw_tb, 1, memory_order_relaxed); w.value |= value; w.mali_synced = 0; /* PEANUTS: a storage texel buffer's flag stays (vka_tex_gw_tbuf), counted in g_gw_tb */ g_gw[g_ngw - 1] = w; return; }
     if (kind == GW_UPDATE)   // the same inline update range again in this submission (Splatoon Raiders' 1,550 occlusion queries: 11,010 updates to 7 ranges): overwrite in place
         for (int i = g_ngw - 1; i >= 0 && i >= g_ngw - 16 && !g_gw[i].fence; i--) {
             if (g_gw[i].kind == GW_COPY) break;
             if (g_gw[i].kind == GW_UPDATE && g_gw[i].lo == dst && g_gw[i].hi == dst + n && g_gw[i].data) {
                 memcpy(g_gw[i].data, data, (size_t)n);
-                gw_t w = g_gw[i]; memmove(&g_gw[i], &g_gw[i + 1], (size_t)(g_ngw - 1 - i) * sizeof *g_gw); w.seq = g_gwseq++; g_gw[g_ngw - 1] = w;
-                pthread_mutex_unlock(&g_tmu); return;
+                gw_t w = g_gw[i]; memmove(&g_gw[i], &g_gw[i + 1], (size_t)(g_ngw - 1 - i) * sizeof *g_gw); w.seq = g_gwseq++; w.mali_synced = 0; g_gw[g_ngw - 1] = w;
+                return;
             }
             if (g_gw[i].lo < dst + n && dst < g_gw[i].hi) break;
         }
     uint8_t *cp = NULL; if (kind == GW_UPDATE && (cp = malloc(n))) memcpy(cp, data, n); else if (kind == GW_UPDATE) kind = GW_OPAQUE;
-    g_gw[g_ngw++] = (gw_t){dst, dst + n, src, g_gwseq++, 0, (uint32_t)kind, value, cp};
+    g_gw[g_ngw++] = (gw_t){dst, dst + n, src, g_gwseq++, 0, (uint32_t)kind, value, cp, 0};
     if (kind == GW_OPAQUE && value) atomic_fetch_add_explicit(&g_gw_tb, 1, memory_order_relaxed);   // PEANUTS: (g_gw_tb)
+}
+static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t value, const void *data) {
+    if (!n) return;
+    vka_tbuf_wrote(dst, n);   // (images of buffer textures over it are copied again at their next use)
+    m5c_gw_span_t vp_phys[16]; int nvp = 0;
+    if (V.mali_staging && !vka_addr(dst, 1, NULL, NULL, NULL)) {
+        uint64_t cur = dst, rem = n;
+        while (rem && nvp < 16) {
+            uint64_t phys = 0, mapped = nvn_sparse_run(cur, rem, &phys);
+            if (!mapped) break;
+            if (mapped > rem) mapped = rem;
+            if (phys != cur) vp_phys[nvp++] = (m5c_gw_span_t){phys, phys + mapped};
+            cur += mapped; rem -= mapped;
+        }
+    }
+    pthread_mutex_lock(&g_tmu);
+    gw_add_locked(kind, dst, n, src, value, data);
+    for (int i = 0; i < nvp; i++) gw_add_locked(GW_OPAQUE, vp_phys[i].lo, vp_phys[i].hi - vp_phys[i].lo, 0, value, NULL);
     pthread_mutex_unlock(&g_tmu);
 }
 void vka_tex_gw_copy(uint64_t src, uint64_t dst, uint64_t n) { gw_add(GW_COPY, dst, n, src, 0, NULL); }
@@ -888,10 +909,141 @@ uint64_t vka_tex_gw_seq(void) { pthread_mutex_lock(&g_tmu); uint64_t s = g_gwseq
 int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
     if (!n || !g_ngw) return 0;
     int r = 0;
+    uint64_t done = vka_done();
     pthread_mutex_lock(&g_tmu);
-    for (int i = g_ngw - 1; i >= 0 && !r; i--) r = g_gw[i].seq > seq && g_gw[i].lo < addr + n && addr < g_gw[i].hi;
+    for (int i = g_ngw - 1; i >= 0 && !r; i--) {
+        if (g_gw[i].fence && g_gw[i].fence <= done && g_gw[i].mali_synced) continue;
+        r = g_gw[i].seq > seq && g_gw[i].lo < addr + n && addr < g_gw[i].hi;
+    }
     pthread_mutex_unlock(&g_tmu);
     return r;
+}
+static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_t filter_hi) {
+    if (!V.mali_staging || !g_ngw) return;
+    static m5c_gw_span_t *spans; static int sp_cap;
+    int nsp = 0;
+    for (int i = 0; i < g_ngw; i++) {
+        gw_t *w = &g_gw[i];
+        if (!w->fence || w->fence > done || w->mali_synced || w->hi <= w->lo) continue;
+        uint64_t lo = w->lo, hi = w->hi;
+        if (filter_hi > filter_lo) {
+            if (hi <= filter_lo || lo >= filter_hi) continue;
+            if (lo < filter_lo) lo = filter_lo;
+            if (hi > filter_hi) hi = filter_hi;
+        } else {
+            w->mali_synced = 1;
+        }
+        if (nsp == sp_cap) { sp_cap = sp_cap ? sp_cap * 2 : 128; spans = realloc(spans, (size_t)sp_cap * sizeof *spans); }
+        spans[nsp++] = (m5c_gw_span_t){lo, hi};
+    }
+    if (!nsp) return;
+    if (nsp > 1) qsort(spans, (size_t)nsp, sizeof *spans, m5c_gw_span_cmp);
+    uint64_t mlo = 0, mhi = 0;
+    for (int i = 0; i < nsp; i++) {
+        if (!mhi) { mlo = spans[i].lo; mhi = spans[i].hi; }
+        else if (spans[i].lo <= mhi) { if (spans[i].hi > mhi) mhi = spans[i].hi; }
+        else { vka_mali_sync_from_gpu(mlo, mhi - mlo); mlo = spans[i].lo; mhi = spans[i].hi; }
+    }
+    if (mhi > mlo) vka_mali_sync_from_gpu(mlo, mhi - mlo);
+}
+void vka_tex_gw_sync_done(uint64_t done) {
+    if (!V.mali_staging || !g_ngw) return;
+    pthread_mutex_lock(&g_tmu);
+    mali_gw_sync_spans_locked(done, 0, 0);
+    pthread_mutex_unlock(&g_tmu);
+}
+void vka_tex_gw_drop_pool_range(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || !g_ngw) return;
+    uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
+    uint64_t done = vka_done();
+    pthread_mutex_lock(&g_tmu);
+    mali_gw_sync_spans_locked(done, addr, end);
+    int k = 0;
+    for (int i = 0; i < g_ngw; i++) {
+        gw_t *w = &g_gw[i];
+        if (w->fence && w->fence <= done && w->lo < end && addr < w->hi) {
+            if (w->lo >= addr && w->hi <= end) {
+                if (w->kind == GW_OPAQUE && w->value) atomic_fetch_sub_explicit(&g_gw_tb, 1, memory_order_relaxed);
+                free(w->data);
+                continue;
+            }
+            if (w->lo < addr && w->hi > end) {
+                /* Keep prefix; tail clipped out if unsplit, or just mark mali_synced so it won't overwrite */
+                w->hi = addr;
+            } else if (w->lo < addr) {
+                w->hi = addr;
+            } else {
+                w->lo = end;
+            }
+        }
+        g_gw[k++] = *w;
+    }
+    g_ngw = k;
+    pthread_mutex_unlock(&g_tmu);
+}
+void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int ro) {
+    if (!V.mali_staging || !size) return;
+    if (!g_ngw) {
+        if (ro) vka_mali_sync_ro(addr, size);
+        else vka_mali_sync_to_gpu(addr, size);
+        return;
+    }
+    uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
+    m5c_gw_span_t q[16]; int nq = 0;
+    if (vka_addr(addr, 1, NULL, NULL, NULL)) {
+        q[nq++] = (m5c_gw_span_t){addr, end};
+    } else {
+        uint64_t cur = addr, rem = size;
+        while (rem && nq < 16) {
+            uint64_t phys = 0, mapped = nvn_sparse_run(cur, rem, &phys);
+            if (!mapped) break;
+            if (mapped > rem) mapped = rem;
+            q[nq++] = (m5c_gw_span_t){phys, phys + mapped};
+            cur += mapped; rem -= mapped;
+        }
+        if (!nq) q[nq++] = (m5c_gw_span_t){addr, end};
+    }
+    uint64_t done = vka_done();
+    static m5c_gw_span_t *gw_s; static int gw_cap;
+    int ngw_s = 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int i = 0; i < g_ngw; i++) {
+        const gw_t *w = &g_gw[i];
+        if (w->fence && w->fence <= done && w->mali_synced) continue;
+        if (w->hi <= w->lo) continue;
+        for (int qi = 0; qi < nq; qi++) {
+            if (w->lo < q[qi].hi && q[qi].lo < w->hi) {
+                if (ngw_s == gw_cap) { gw_cap = gw_cap ? gw_cap * 2 : 64; gw_s = realloc(gw_s, (size_t)gw_cap * sizeof *gw_s); }
+                gw_s[ngw_s++] = (m5c_gw_span_t){w->lo, w->hi};
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_tmu);
+    if (!ngw_s) {
+        if (ro) vka_mali_sync_ro(addr, size);
+        else vka_mali_sync_to_gpu(addr, size);
+        return;
+    }
+    if (ngw_s > 1) qsort(gw_s, (size_t)ngw_s, sizeof *gw_s, m5c_gw_span_cmp);
+    for (int qi = 0; qi < nq; qi++) {
+        uint64_t cur = q[qi].lo, qend = q[qi].hi;
+        for (int i = 0; i < ngw_s && cur < qend; i++) {
+            if (gw_s[i].hi <= cur) continue;
+            if (gw_s[i].lo >= qend) break;
+            if (gw_s[i].lo > cur) {
+                uint64_t len = gw_s[i].lo - cur;
+                if (ro) vka_mali_sync_ro(cur, len);
+                else vka_mali_sync_to_gpu(cur, len);
+            }
+            if (gw_s[i].hi > cur) cur = gw_s[i].hi;
+        }
+        if (cur < qend) {
+            uint64_t len = qend - cur;
+            if (ro) vka_mali_sync_ro(cur, len);
+            else vka_mali_sync_to_gpu(cur, len);
+        }
+    }
 }
 int vka_tex_gw_pending_fence(uint64_t addr, uint64_t n, uint64_t since_seq, int *need_flush, uint64_t *wait_fence) {
     *need_flush = 0; *wait_fence = 0;
@@ -4112,12 +4264,6 @@ static void m5c_tstat_note(const vka_img *im, uint64_t bytes, int is_gw) {
     if (is_gw) g_m5c_tstat[slot].gw_n++; else g_m5c_tstat[slot].dirty_n++;
 }
 
-typedef struct { uint64_t lo, hi; } m5c_gw_span_t;
-static int m5c_gw_span_cmp(const void *a, const void *b) {
-    const m5c_gw_span_t *x = a, *y = b;
-    return x->lo < y->lo ? -1 : x->lo > y->lo ? 1 : 0;
-}
-
 void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image retirement covers the recording submission
     bindless_init();
     nvn_pool_use(1);   // the re-uploads below read guest storage: no pool is finalized (and unmapped) under them. Taken before g_tmu, as write_tex does
@@ -4243,25 +4389,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             }
         }
         uint64_t m5c_t0 = now_ns();
-        if (V.mali_staging) {
-            static m5c_gw_span_t *spans; static int sp_cap;
-            int nsp = 0;
-            for (int i = 0; i < g_ngw; i++) {
-                gw_t *w = &g_gw[i];
-                if (w->fence && w->fence <= done && w->hi > w->lo) {
-                    if (nsp == sp_cap) { sp_cap = sp_cap ? sp_cap * 2 : 128; spans = realloc(spans, (size_t)sp_cap * sizeof *spans); }
-                    spans[nsp++] = (m5c_gw_span_t){w->lo, w->hi};
-                }
-            }
-            if (nsp > 1) qsort(spans, (size_t)nsp, sizeof *spans, m5c_gw_span_cmp);
-            uint64_t mlo = 0, mhi = 0;
-            for (int i = 0; i < nsp; i++) {
-                if (!mhi) { mlo = spans[i].lo; mhi = spans[i].hi; }
-                else if (spans[i].lo <= mhi) { if (spans[i].hi > mhi) mhi = spans[i].hi; }
-                else { vka_mali_sync_from_gpu(mlo, mhi - mlo); mlo = spans[i].lo; mhi = spans[i].hi; }
-            }
-            if (mhi > mlo) vka_mali_sync_from_gpu(mlo, mhi - mlo);
-        }
+        mali_gw_sync_spans_locked(done, 0, 0);
         uint64_t m5c_t1 = now_ns();
         g_m5c_gw_sync_ns += m5c_t1 - m5c_t0;
         for (int i = 0; i < g_ngw; i++) {

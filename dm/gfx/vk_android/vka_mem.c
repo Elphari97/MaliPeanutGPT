@@ -1147,12 +1147,7 @@ void vka_mali_sync_reset(void) {
     pthread_mutex_unlock(&g_mali_cache_mu);
 }
 
-void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size) return;
-    if (!VKA_ENV("DM_VK_MALI_RANGE_INVAL", 1)) {
-        vka_mali_sync_reset();
-        return;
-    }
+static void mali_invalidate_range_one(uint64_t addr, uint64_t size) {
     uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
     uint32_t ep = atomic_load_explicit(&g_mali_sync_epoch, memory_order_relaxed);
     pthread_mutex_lock(&g_mali_cache_mu);
@@ -1193,6 +1188,32 @@ void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size) {
     atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_range_invals, 1, memory_order_relaxed);
 }
 
+void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size) return;
+    if (!VKA_ENV("DM_VK_MALI_RANGE_INVAL", 1)) {
+        vka_mali_sync_reset();
+        return;
+    }
+    mali_invalidate_range_one(addr, size);
+    /* If addr is in a virtual pool, also invalidate its resolved physical range(s) so physical-VA cache entries stay coherent. */
+    pthread_rwlock_rdlock(&g_rw);
+    int si = sg_find((uintptr_t)addr);
+    int in_sg = (si >= 0 && (uintptr_t)addr < g_sg[si].hi);
+    pthread_rwlock_unlock(&g_rw);
+    if (!in_sg) {
+        uint64_t cur = addr, rem = size;
+        while (rem) {
+            uint64_t physical = 0;
+            uint64_t mapped = nvn_sparse_run(cur, rem, &physical);
+            if (!mapped) break;
+            if (mapped > rem) mapped = rem;
+            if (physical != cur) mali_invalidate_range_one(physical, mapped);
+            cur += mapped;
+            rem -= mapped;
+        }
+    }
+}
+
 static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
     if (!V.mali_staging || !size) return;
     uint64_t cur = addr, rem = size;
@@ -1201,7 +1222,22 @@ static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
         int i = sg_find((uintptr_t)cur);
         if (i >= 0 && (uintptr_t)cur < g_sg[i].hi) {
             if (g_sg[i].mali_mapped) {
-                uint64_t avail = g_sg[i].hi - (uintptr_t)cur;
+                uint64_t seg_hi = g_sg[i].hi;
+                if (atomic_load_explicit(&g_nhole, memory_order_relaxed)) {
+                    uint64_t plo = 0, phi = 0;
+                    if (!vkh_piece(&g_hole, g_sg[i].lo, g_sg[i].hi, (uintptr_t)cur, &plo, &phi)) {
+                        int hi_idx = vkh_find(&g_hole, (uintptr_t)cur);
+                        uint64_t skip_to = (hi_idx < g_hole.n && g_hole.r[hi_idx].lo <= (uintptr_t)cur && g_hole.r[hi_idx].hi > (uintptr_t)cur)
+                                           ? g_hole.r[hi_idx].hi : g_sg[i].hi;
+                        pthread_rwlock_unlock(&g_rw);
+                        uint64_t step = skip_to - cur;
+                        if (!step || step >= rem) break;
+                        cur += step; rem -= step;
+                        continue;
+                    }
+                    seg_hi = phi;
+                }
+                uint64_t avail = seg_hi - (uintptr_t)cur;
                 uint64_t chunk = rem < avail ? rem : avail;
                 uint8_t *shadow = (uint8_t *)g_sg[i].mali_mapped + ((uintptr_t)cur - g_sg[i].lo);
                 if (to_gpu) { memcpy(shadow, (const void *)(uintptr_t)cur, (size_t)chunk); atomic_fetch_add_explicit(&g_m5b_diag.bytes_to_gpu, chunk, memory_order_relaxed); }
@@ -1592,6 +1628,7 @@ void mtl_pool_del(const void *mem) {
     }
     pthread_mutex_unlock(&g_pmu);
     free(e.gmap);
+    if (V.mali_staging && e.size) vka_tex_gw_drop_pool_range((uint64_t)(uintptr_t)mem, e.size);
     if (!e.segs.n) { free(e.segs.lo); fb_gone((uintptr_t)mem, (uintptr_t)mem + e.size, 1); return; }
     segvec v = {0}; uint64_t t0 = mono_ns();
     pthread_mutex_lock(&g_pl); pthread_rwlock_wrlock(&g_rw); uncover(&e.segs, &v); pthread_rwlock_unlock(&g_rw); pthread_mutex_unlock(&g_pl);

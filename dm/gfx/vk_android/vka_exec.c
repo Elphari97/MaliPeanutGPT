@@ -915,23 +915,26 @@ uint64_t mtl_last_fence(void) { return vka_fence_last(); }
 // submission's recording and queueing times (vka_rp_sub_commit), on one clock (ms): where a frame's wait goes. The count starts again when the value changes
 static int synclog(void) { static int last; int v = VKA_ENV("DM_VK_SYNCLOG", 0); if (v != last) { last = v; atomic_store(&g_synclog, v); } return atomic_load(&g_synclog) > 0; }
 int mtl_wait(uint64_t fence, uint64_t timeout_ns) {
+    int r;
     if (timeout_ns && vka_done() < fence && synclog()) {
-        double t0 = ms_now(); int r = vka_wait_done(fence, timeout_ns);
+        double t0 = ms_now(); r = vka_wait_done(fence, timeout_ns);
         if (atomic_fetch_sub(&g_synclog, 1) > 0) VLOG("sync wait: frame %llu fence %llu (last reserved %llu, queued %llu, done %s): %.2f-%.2f ms, %.2f ms", (unsigned long long)g_frame, (unsigned long long)fence,
                                                 (unsigned long long)vka_fence_last(), (unsigned long long)vka_fence_queued(), r ? "yes" : "timeout", t0, ms_now(), ms_now() - t0);
-        return r;
+    } else {
+        r = vka_wait_done(fence, timeout_ns);
     }
-    return vka_wait_done(fence, timeout_ns);
+    if (r && V.mali_staging) vka_tex_gw_sync_done(vka_done());
+    return r;
 }
-int mtl_wait_acq(uint64_t fence, uint64_t timeout_ns) { return vka_wait_done(fence, timeout_ns); }
-void mtl_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
+int mtl_wait_acq(uint64_t fence, uint64_t timeout_ns) { int r = vka_wait_done(fence, timeout_ns); if (r && V.mali_staging) vka_tex_gw_sync_done(vka_done()); return r; }
+void mtl_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); if (V.mali_staging) vka_tex_gw_sync_done(vka_done()); }
 void mtl_present_flush(void);
 void vka_pso_pause(int on);
 void mtl_drain(void) { vka_pso_pause(1); vka_pso_save(1); mtl_present_flush(); mtl_finish(); if (vka_ok()) vka_queue_idle(); }
 
 // ---------- Buffers ----------
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
-    if (V.mali_staging && !vka_tex_gw_since(src, n, 0)) vka_mali_sync_ro(src, n);
+    vka_tex_gw_sync_cpu_to_gpu(src, n, 1);
     vka_tex_gw_copy(src, dst, n);
     while (n) {
         VkBuffer sb, db; VkDeviceSize so, dof;
@@ -1245,6 +1248,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             } else if (vka_tex_gw_since(c->src, span, g_readback_safe_seq)) {
                 flush_wait_cb();
             }
+            vka_tex_gw_sync_done(vka_done());
             vka_mali_sync_from_gpu(c->src, span);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);
@@ -1306,8 +1310,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         vka_barrier(g_cb);
         return;
     }
-    if (to_tex && V.mali_staging && !vka_tex_gw_since(c->src, span, 0))
-        vka_mali_sync_ro(c->src, span);
+    if (to_tex) vka_tex_gw_sync_cpu_to_gpu(c->src, span, 1);
     VkBuffer b; VkDeviceSize o;
     if (!vka_addr(c->src, span, &b, &o, NULL)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }
     vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4

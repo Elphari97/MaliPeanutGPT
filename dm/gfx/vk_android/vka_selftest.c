@@ -200,6 +200,99 @@ static int integer_rt_test(uint8_t *cmd, uint8_t *base) {
     return bad;
 }
 
+static int mali_mem_lifetime_selftest(uint8_t *cmd, uint8_t *base) {
+    int bad = 0;
+    uint32_t *src = (uint32_t *)(base + (44u << 20));
+    uint32_t *dst = (uint32_t *)(base + (45u << 20));
+    uint32_t *part = (uint32_t *)(base + (46u << 20));
+    uint8_t *p;
+    uint64_t f;
+
+    /* 1. CPU write -> GPU read */
+    for (int i = 0; i < 64; i++) src[i] = 0xA1B2C300u ^ (uint32_t)i;
+    memset(dst, 0, 256);
+    struct { uint64_t s, d, n; } cp1 = {(uintptr_t)src, (uintptr_t)dst, 256};
+    p = cmd; p = rec(p, OP_COPY_B2B, &cp1, sizeof cp1); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+    int ok1 = mtl_wait(f, 2000000000ull);
+    int m1 = 1;
+    for (int i = 0; i < 64; i++) if (dst[i] != (0xA1B2C300u ^ (uint32_t)i)) { m1 = 0; break; }
+    if (!ok1 || !m1) bad++;
+    VLOG("selftest: m5d cpu->gpu: %s", (ok1 && m1) ? "PASS" : "FAIL");
+
+    /* 2. GPU write -> CPU read */
+    p_clear_buf cl2 = {(uintptr_t)dst, 256, 0xDEADBEEFu};
+    p = cmd; p = rec(p, OP_CLEAR_BUF, &cl2, sizeof cl2); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+    int ok2 = mtl_wait(f, 2000000000ull);
+    int m2 = 1;
+    for (int i = 0; i < 64; i++) if (dst[i] != 0xDEADBEEFu) { m2 = 0; break; }
+    if (!ok2 || !m2) bad++;
+    VLOG("selftest: m5d gpu->cpu: %s", (ok2 && m2) ? "PASS" : "FAIL");
+
+    /* 3. GPU write -> newer CPU write (must not overwrite newer CPU write at next prepare) */
+    p_clear_buf cl3 = {(uintptr_t)src, 256, 0x11111111u};
+    p = cmd; p = rec(p, OP_CLEAR_BUF, &cl3, sizeof cl3); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+    int ok3a = mtl_wait(f, 2000000000ull);
+    for (int i = 0; i < 64; i++) src[i] = 0x22222222u;
+    memset(dst, 0, 256);
+    p = cmd; p = rec(p, OP_COPY_B2B, &cp1, sizeof cp1); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+    int ok3b = mtl_wait(f, 2000000000ull);
+    int m3 = 1;
+    for (int i = 0; i < 64; i++) if (src[i] != 0x22222222u || dst[i] != 0x22222222u) { m3 = 0; break; }
+    if (!ok3a || !ok3b || !m3) bad++;
+    VLOG("selftest: m5d gpu->newer-cpu: %s", (ok3a && ok3b && m3) ? "PASS" : "FAIL");
+
+    /* 4. Partial overlapping writes: GPU writes [0..256), CPU writes [256..512) in same submission */
+    for (int i = 0; i < 128; i++) part[i] = 0xCCCCCCCCu;
+    memset(dst, 0, 512);
+    p_clear_buf cl4 = {(uintptr_t)part, 256, 0x33333333u};
+    struct { uint64_t s, d, n; } cp4 = {(uintptr_t)part, (uintptr_t)dst, 512};
+    p = cmd; p = rec(p, OP_CLEAR_BUF, &cl4, sizeof cl4); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd);
+    for (int i = 64; i < 128; i++) part[i] = 0x44444444u;
+    uint8_t *cmd2 = cmd + 1024;
+    uint8_t *p2 = cmd2; p2 = rec(p2, OP_COPY_B2B, &cp4, sizeof cp4); p2 = rec(p2, OP_END, NULL, 0);
+    mtl_exec(cmd2); f = mtl_sub_commit();
+    int ok4 = mtl_wait(f, 2000000000ull);
+    int m4 = 1;
+    for (int i = 0; i < 64; i++) if (dst[i] != 0x33333333u) { m4 = 0; break; }
+    for (int i = 64; i < 128; i++) if (dst[i] != 0x44444444u) { m4 = 0; break; }
+    if (!ok4 || !m4) bad++;
+    VLOG("selftest: m5d partial-overlap: %s", (ok4 && m4) ? "PASS" : "FAIL");
+
+    /* 5. Repeated pool allocation/destruction, remapping & cross-segment copy */
+    size_t psz = 65536;
+    uint8_t *pa = mmap(NULL, psz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    uint8_t *pb = mmap(NULL, psz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    int ok5 = (pa != MAP_FAILED && pb != MAP_FAILED);
+    if (ok5) {
+        for (int iter = 0; iter < 4 && ok5; iter++) {
+            uint32_t pat_a = 0x55000000u | (uint32_t)iter;
+            uint32_t pat_b = 0x66000000u | (uint32_t)iter;
+            for (size_t i = 0; i < 64; i++) ((uint32_t *)pa)[i] = pat_a;
+            for (size_t i = 0; i < 64; i++) ((uint32_t *)pb)[i] = 0;
+            mtl_pool_add(pa, psz); mtl_pool_need(pa, psz, "m5d selftest pool A");
+            mtl_pool_add(pb, psz); mtl_pool_need(pb, psz, "m5d selftest pool B");
+            p_clear_buf clf = {(uintptr_t)pb, 256, pat_b};
+            struct { uint64_t s, d, n; } cpx = {(uintptr_t)pa, (uintptr_t)pb + 256, 256};
+            p = cmd; p = rec(p, OP_CLEAR_BUF, &clf, sizeof clf); p = rec(p, OP_COPY_B2B, &cpx, sizeof cpx); p = rec(p, OP_END, NULL, 0);
+            mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+            if (!mtl_wait(f, 2000000000ull)) ok5 = 0;
+            for (size_t i = 0; i < 64 && ok5; i++) if (((uint32_t *)pb)[i] != pat_b || ((uint32_t *)pb)[64 + i] != pat_a) ok5 = 0;
+            mtl_pool_del(pa);
+            mtl_pool_del(pb);
+        }
+    }
+    if (pa != MAP_FAILED) munmap(pa, psz);
+    if (pb != MAP_FAILED) munmap(pb, psz);
+    if (!ok5) bad++;
+    VLOG("selftest: m5d pool-reuse-cross-seg: %s", ok5 ? "PASS" : "FAIL");
+    return bad;
+}
+
 int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     if (w) nxhost_set_window(w);
     if (!vka_init()) { VRED("selftest: no Vulkan device"); return 1; }
@@ -327,6 +420,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     mtl_present_flush(); mtl_finish();
     bad += streamed_mip_test(cmd, rb + 64);   // PEANUTS(upstream-candidate)
     bad += integer_rt_test(cmd, base);       // PEANUTS(mali-port M4B)
+    bad += mali_mem_lifetime_selftest(cmd, base);   // PEANUTS(mali-port M5D)
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
     const char *gl = getenv("DM_VK_SHLIB");
     if (gl && *gl) {

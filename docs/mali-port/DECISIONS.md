@@ -20,4 +20,5 @@
 | `aad5e71` | `exp-gpt` | Baseline | Independent `dev.nxnative.peanutmali.gpt` (`Peanut Mali GPT`) identity over `52f0934` | `git diff` verified |
 | `3d42b0e` | `mali-port-dev` | Phase 01 | Preservation audit, `.gitignore` rules, `AGENTS.md`, and `docs/mali-port/` baseline checkpoint | `test_docs.py`, `test_android_games.py`, `test_vk_android_abi.py` |
 | `73a77b1` | `mali-port-dev` | M3–M5B | Copy Mode sync fixes, `vpool` resolution, `mali_bc_dec` fixes, M5B counters | Device verified on Xiaomi 15T Pro |
-| *(M5C checkpoint)* | `mali-port-dev` | M5C | Playable alpha checkpoint: `DM_VK_MALI_TEX_SHADOW_SYNC=1` default, `tbuf` recovery, `vka_nan_pass` `R.cf[i]` float filter, stall watch | `215559.log` (30 fps Kick Off), unit tests pass, `m5c-verified` APK (`0781AA33...`) |
+| `5dcfa78` | `mali-port-dev` | M5C | Playable alpha checkpoint: `DM_VK_MALI_TEX_SHADOW_SYNC=1` default, `tbuf` recovery, `vka_nan_pass` `R.cf[i]` float filter, stall watch | `215559.log` (30 fps Kick Off), unit tests pass, `m5c-verified` APK (`0781AA33...`) |
+| `mali-m5d-verified` | `mali-port-dev` | M5D | Shadow memory correctness (`vka_tex_gw_sync_cpu_to_gpu`, `mali_synced`, `vpool` aliasing, `g_hole` guard), `vka_tbuf.c` `+ 1` lifetime fix, 5/5 deterministic selftests | `0100C49025D3E000-20261127-084756.log` (5/5 `m5d` PASS, 0 crash, 0 `GROUP_ERROR_FATAL`) |

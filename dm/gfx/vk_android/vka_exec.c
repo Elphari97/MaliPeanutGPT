@@ -1248,8 +1248,12 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             } else if (vka_tex_gw_since(c->src, span, g_readback_safe_seq)) {
                 flush_wait_cb();
             }
+            uint64_t b0 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
             vka_tex_gw_sync_done(vka_done());
             vka_mali_sync_from_gpu(c->src, span);
+            uint64_t b1 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_m5b_diag.rb_copy_bt_calls, 1, memory_order_relaxed);
+            if (b1 > b0) atomic_fetch_add_explicit(&g_m5b_diag.rb_copy_bt_bytes, b1 - b0, memory_order_relaxed);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);
         }

@@ -918,10 +918,46 @@ int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_t filter_hi) {
+enum { M6C_SRC_MTL_WAIT = 0, M6C_SRC_TEX_PREP = 1, M6C_SRC_DROP_POOL = 2 };
+static int m6c_span_hits_img(uint64_t mlo, uint64_t mhi, vka_img **by, int nby, uint64_t maxsz, int keep) {
+    if (!by || !nby || !maxsz) return 0;
+    int lo = 0, hi = nby;
+    while (lo < hi) { int m = (lo + hi) / 2; if ((uint64_t)(uintptr_t)by[m]->mem < mhi) lo = m + 1; else hi = m; }
+    for (int j = lo - 1; j >= 0 && (uint64_t)(uintptr_t)by[j]->mem + maxsz > mlo; j--) {
+        vka_img *im = by[j]; uint64_t a = (uint64_t)(uintptr_t)im->mem;
+        if (mlo >= a + im->L.size || im->gpu_owned) continue;
+        if (keep && !(im->from_mem && !im->gpu_owned && im->mem && !im->vpool && !img_pool_dead(im))) continue;
+        return 1;
+    }
+    return 0;
+}
+static void m6c_sync_span_attrib(uint64_t mlo, uint64_t mhi, int src, vka_img **by, int nby, uint64_t maxsz, int keep) {
+    uint64_t b0 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
+    vka_mali_sync_from_gpu(mlo, mhi - mlo);
+    uint64_t db = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed) - b0;
+    if (src == M6C_SRC_TEX_PREP) {
+        atomic_fetch_add_explicit(&g_m5b_diag.rb_tex_prep_calls, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_m5b_diag.rb_tex_prep_bytes, db, memory_order_relaxed);
+        if (!m6c_span_hits_img(mlo, mhi, by, nby, maxsz, keep)) {
+            atomic_fetch_add_explicit(&g_m5b_diag.rb_tex_prep_no_img_calls, 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_m5b_diag.rb_tex_prep_no_img_bytes, db, memory_order_relaxed);
+        }
+    } else if (src == M6C_SRC_MTL_WAIT) {
+        atomic_fetch_add_explicit(&g_m5b_diag.rb_mtl_wait_calls, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_m5b_diag.rb_mtl_wait_bytes, db, memory_order_relaxed);
+    } else if (src == M6C_SRC_DROP_POOL) {
+        atomic_fetch_add_explicit(&g_m5b_diag.rb_drop_pool_calls, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_m5b_diag.rb_drop_pool_bytes, db, memory_order_relaxed);
+    }
+}
+static _Atomic int g_m6c_opt_override = -1;
+void vka_tex_set_readback_opt_override(int mode) { atomic_store_explicit(&g_m6c_opt_override, mode, memory_order_relaxed); }
+static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_t filter_hi, int src, vka_img **by, int nby, uint64_t maxsz, int keep) {
     if (!V.mali_staging || !g_ngw) return;
     static m5c_gw_span_t *spans; static int sp_cap;
     int nsp = 0;
+    int ov = atomic_load_explicit(&g_m6c_opt_override, memory_order_relaxed);
+    int opt = ov >= 0 ? ov : (VKA_ENV("DM_VK_MALI_READBACK_OPT", 0) != 0);
     for (int i = 0; i < g_ngw; i++) {
         gw_t *w = &g_gw[i];
         if (!w->fence || w->fence > done || w->mali_synced || w->hi <= w->lo) continue;
@@ -930,9 +966,21 @@ static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_
             if (hi <= filter_lo || lo >= filter_hi) continue;
             if (lo < filter_lo) lo = filter_lo;
             if (hi > filter_hi) hi = filter_hi;
-        } else {
-            w->mali_synced = 1;
         }
+        if (opt) {
+            atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_attempted, 1, memory_order_relaxed);
+            int is_cna = vka_mem_is_cpu_no_access(lo, hi - lo);
+            if (is_cna && (src == M6C_SRC_MTL_WAIT || src == M6C_SRC_DROP_POOL ||
+                           (src == M6C_SRC_TEX_PREP && !m6c_span_hits_img(lo, hi, by, nby, maxsz, keep)))) {
+                atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_accepted, 1, memory_order_relaxed);
+                atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_bytes_avoided, hi - lo, memory_order_relaxed);
+                continue;
+            }
+            atomic_fetch_add_explicit(&g_m5b_diag.rb_opt_rejected, 1, memory_order_relaxed);
+        }
+        if (filter_hi <= filter_lo) w->mali_synced = 1;
+        if (w->kind < 4) atomic_fetch_add_explicit(&g_m5b_diag.rb_kind_bytes[w->kind], hi - lo, memory_order_relaxed);
+        if (w->kind == GW_OPAQUE && w->value) atomic_fetch_add_explicit(&g_m5b_diag.rb_tbuf_opaque_bytes, hi - lo, memory_order_relaxed);
         if (nsp == sp_cap) { sp_cap = sp_cap ? sp_cap * 2 : 128; spans = realloc(spans, (size_t)sp_cap * sizeof *spans); }
         spans[nsp++] = (m5c_gw_span_t){lo, hi};
     }
@@ -942,14 +990,14 @@ static void mali_gw_sync_spans_locked(uint64_t done, uint64_t filter_lo, uint64_
     for (int i = 0; i < nsp; i++) {
         if (!mhi) { mlo = spans[i].lo; mhi = spans[i].hi; }
         else if (spans[i].lo <= mhi) { if (spans[i].hi > mhi) mhi = spans[i].hi; }
-        else { vka_mali_sync_from_gpu(mlo, mhi - mlo); mlo = spans[i].lo; mhi = spans[i].hi; }
+        else { m6c_sync_span_attrib(mlo, mhi, src, by, nby, maxsz, keep); mlo = spans[i].lo; mhi = spans[i].hi; }
     }
-    if (mhi > mlo) vka_mali_sync_from_gpu(mlo, mhi - mlo);
+    if (mhi > mlo) m6c_sync_span_attrib(mlo, mhi, src, by, nby, maxsz, keep);
 }
 void vka_tex_gw_sync_done(uint64_t done) {
     if (!V.mali_staging || !g_ngw) return;
     pthread_mutex_lock(&g_tmu);
-    mali_gw_sync_spans_locked(done, 0, 0);
+    mali_gw_sync_spans_locked(done, 0, 0, M6C_SRC_MTL_WAIT, NULL, 0, 0, 0);
     pthread_mutex_unlock(&g_tmu);
 }
 void vka_tex_gw_drop_pool_range(uint64_t addr, uint64_t size) {
@@ -957,7 +1005,7 @@ void vka_tex_gw_drop_pool_range(uint64_t addr, uint64_t size) {
     uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
     uint64_t done = vka_done();
     pthread_mutex_lock(&g_tmu);
-    mali_gw_sync_spans_locked(done, addr, end);
+    mali_gw_sync_spans_locked(done, addr, end, M6C_SRC_DROP_POOL, NULL, 0, 0, 0);
     int k = 0;
     for (int i = 0; i < g_ngw; i++) {
         gw_t *w = &g_gw[i];
@@ -4389,7 +4437,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             }
         }
         uint64_t m5c_t0 = now_ns();
-        mali_gw_sync_spans_locked(done, 0, 0);
+        mali_gw_sync_spans_locked(done, 0, 0, M6C_SRC_TEX_PREP, by, nby, maxsz, keep);
         uint64_t m5c_t1 = now_ns();
         g_m5c_gw_sync_ns += m5c_t1 - m5c_t0;
         for (int i = 0; i < g_ngw; i++) {

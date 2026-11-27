@@ -1114,8 +1114,9 @@ int vka_mem_chunks(uint64_t *lo, uint64_t *hi, uint64_t *bda, int max) {
 // so a granule no buffer or texture lies in is one the GPU is never sent to. A range given to the GPU across a granule placed earlier and one placed now lies in two
 // segments, and lookups over the whole range would fail there (vka_addr: index buffers, indirect arguments, storage buffers): the segments are joined into one at the
 // replay's next submission (Joining parts, below)
-typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (mtl_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); id: unique (two pools may share a start)
+typedef struct { uintptr_t mem; uint64_t size; seglist segs; int lazy, part; uint64_t id, pbytes; uint32_t nparts, nspan; uint64_t *gmap; uint8_t cpu_no_access; } pool_ent;   // gmap: a pool placed by parts, one bit a granule placed (under g_pmu)   // lazy: 1 not (wholly) placed yet, 2 being placed (mtl_pool_need); part: placed by parts (pbytes placed so far, in nparts placements); id: unique (two pools may share a start)
 static pool_ent *g_pool; static int g_npool, g_poolcap;
+static _Atomic int g_cna_pools;
 static pthread_mutex_t g_pmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_lzcv = PTHREAD_COND_INITIALIZER;   // g_lzcv: a placement by mtl_pool_need ended
 static _Atomic int g_nlazy; static uint64_t g_lazy_bytes, g_pool_id;   // pools not (wholly) placed yet and their bytes not placed (g_lazy_bytes, g_pool_id under g_pmu)
 static _Atomic uint64_t g_lzgen = 1;   // bumped when a pool not placed yet comes (mtl_pool_add): mtl_pool_need's per-thread record of ranges with nothing left to place holds while it stands
@@ -1188,6 +1189,28 @@ void vka_m5b_diag_log(const char *tag) {
          (unsigned long long)atomic_load_explicit(&g_m5b_diag.tex_reupload_dirty, memory_order_relaxed),
          (unsigned long long)atomic_load_explicit(&g_m5b_diag.tex_reupload_sparse, memory_order_relaxed),
          (unsigned long long)atomic_load_explicit(&g_m5b_diag.tex_reupload_video, memory_order_relaxed));
+    VLOG("M6C rb_attrib (%s): tex_prep %llu (%.2f MB, no_img %llu / %.2f MB), mtl_wait %llu (%.2f MB), drop_pool %llu (%.2f MB), copy_bt %llu (%.2f MB), kinds copy/fill/upd/opq %.2f/%.2f/%.2f/%.2f MB (tbuf %.2f MB), opt att/acc/rej/fb %llu/%llu/%llu/%llu avoided %.2f MB",
+         tag ? tag : "snap",
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_tex_prep_calls, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.rb_tex_prep_bytes, memory_order_relaxed) / (1024.0 * 1024.0),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_tex_prep_no_img_calls, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.rb_tex_prep_no_img_bytes, memory_order_relaxed) / (1024.0 * 1024.0),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_mtl_wait_calls, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.rb_mtl_wait_bytes, memory_order_relaxed) / (1024.0 * 1024.0),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_drop_pool_calls, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.rb_drop_pool_bytes, memory_order_relaxed) / (1024.0 * 1024.0),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_copy_bt_calls, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.rb_copy_bt_bytes, memory_order_relaxed) / (1024.0 * 1024.0),
+         atomic_load_explicit(&g_m5b_diag.rb_kind_bytes[0], memory_order_relaxed) / (1024.0 * 1024.0),
+         atomic_load_explicit(&g_m5b_diag.rb_kind_bytes[1], memory_order_relaxed) / (1024.0 * 1024.0),
+         atomic_load_explicit(&g_m5b_diag.rb_kind_bytes[2], memory_order_relaxed) / (1024.0 * 1024.0),
+         atomic_load_explicit(&g_m5b_diag.rb_kind_bytes[3], memory_order_relaxed) / (1024.0 * 1024.0),
+         atomic_load_explicit(&g_m5b_diag.rb_tbuf_opaque_bytes, memory_order_relaxed) / (1024.0 * 1024.0),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_opt_attempted, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_opt_accepted, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_opt_rejected, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m5b_diag.rb_opt_fallback, memory_order_relaxed),
+         atomic_load_explicit(&g_m5b_diag.rb_opt_bytes_avoided, memory_order_relaxed) / (1024.0 * 1024.0));
 }
 
 void vka_mali_sync_reset(void) {
@@ -1493,6 +1516,38 @@ void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     mali_sync_dir(addr, size, 0);
 }
 
+void mtl_pool_set_cpu_no_access(const void *mem, uint64_t size, int no_access) {
+    if (!mem || !size) return;
+    pthread_mutex_lock(&g_pmu);
+    for (int i = g_npool - 1; i >= 0; i--) {
+        if (g_pool[i].mem == (uintptr_t)mem && g_pool[i].size == size) {
+            uint8_t want = no_access ? 1 : 0;
+            if (g_pool[i].cpu_no_access != want) {
+                g_pool[i].cpu_no_access = want;
+                if (want) atomic_fetch_add_explicit(&g_cna_pools, 1, memory_order_relaxed);
+                else atomic_fetch_sub_explicit(&g_cna_pools, 1, memory_order_relaxed);
+            }
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_pmu);
+}
+
+int vka_mem_is_cpu_no_access(uint64_t addr, uint64_t size) {
+    if (!size || !atomic_load_explicit(&g_cna_pools, memory_order_relaxed)) return 0;
+    uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
+    int hit = 0;
+    pthread_mutex_lock(&g_pmu);
+    for (int i = 0; i < g_npool; i++) {
+        if (g_pool[i].cpu_no_access && g_pool[i].mem <= addr && end <= g_pool[i].mem + g_pool[i].size) {
+            hit = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_pmu);
+    return hit;
+}
+
 // Place [mem, mem+size) (page aligned out): its segments into *l (which may list some already: they take no second reference). Caller holds g_pl. *lg: the placed total
 // crossed a 256 MiB step since the last line (*tot). *mine: the bytes this call placed
 static int place_pool(uintptr_t mem, uint64_t size, seglist *l, int *lg, uint64_t *tot, uint64_t *mine_out) {
@@ -1525,7 +1580,7 @@ void mtl_pool_add(const void *mem, uint64_t size) {
     else placed = vka_addr((uintptr_t)mem, size, NULL, NULL, NULL);   // the selftest's mapped allocation
     pthread_mutex_lock(&g_pmu);
     if (g_npool == g_poolcap) { g_poolcap = g_poolcap ? g_poolcap * 2 : 64; g_pool = realloc(g_pool, (size_t)g_poolcap * sizeof *g_pool); }
-    g_pool[g_npool++] = (pool_ent){(uintptr_t)mem, size, l, lazy, part, ++g_pool_id, 0, 0, 0, part ? calloc((size_t)(size / part_gran() / 64 + 1), 8) : NULL};
+    g_pool[g_npool++] = (pool_ent){(uintptr_t)mem, size, l, lazy, part, ++g_pool_id, 0, 0, 0, part ? calloc((size_t)(size / part_gran() / 64 + 1), 8) : NULL, 0};
     if (lazy) { atomic_fetch_add(&g_nlazy, 1); g_lazy_bytes += size; atomic_fetch_add(&g_lzgen, 1); }
     static int nlog; int first = nlog++ < 8;
     pthread_mutex_unlock(&g_pmu);
@@ -1697,6 +1752,7 @@ void mtl_pool_del(const void *mem) {
         break;
     }
     pthread_mutex_unlock(&g_pmu);
+    if (e.cpu_no_access) atomic_fetch_sub_explicit(&g_cna_pools, 1, memory_order_relaxed);
     free(e.gmap);
     if (V.mali_staging && e.size) vka_tex_gw_drop_pool_range((uint64_t)(uintptr_t)mem, e.size);
     if (!e.segs.n) { free(e.segs.lo); fb_gone((uintptr_t)mem, (uintptr_t)mem + e.size, 1); return; }

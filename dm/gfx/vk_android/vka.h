@@ -257,6 +257,8 @@ uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan mem
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);    // guest RAM → shadow buffer (before GPU reads it, un-cached)
 void vka_mali_sync_ro(uint64_t addr, uint64_t size);        // cached sync for read-mostly buffers (SSBO, index)
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);  // shadow buffer → guest RAM (after GPU writes it, e.g. compute SSBO)
+int vka_mem_is_cpu_no_access(uint64_t addr, uint64_t size);
+void vka_tex_set_readback_opt_override(int mode);
 void vka_mali_sync_reset(void);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);                             // invalidate Mali shadow sync cache
 
@@ -747,6 +749,24 @@ typedef struct {
     _Atomic uint64_t tex_reupload_dirty;
     _Atomic uint64_t tex_reupload_sparse;
     _Atomic uint64_t tex_reupload_video;
+    // M6C readback attribution & optimization counters
+    _Atomic uint64_t rb_tex_prep_calls;
+    _Atomic uint64_t rb_tex_prep_bytes;
+    _Atomic uint64_t rb_tex_prep_no_img_calls;
+    _Atomic uint64_t rb_tex_prep_no_img_bytes;
+    _Atomic uint64_t rb_mtl_wait_calls;
+    _Atomic uint64_t rb_mtl_wait_bytes;
+    _Atomic uint64_t rb_drop_pool_calls;
+    _Atomic uint64_t rb_drop_pool_bytes;
+    _Atomic uint64_t rb_copy_bt_calls;
+    _Atomic uint64_t rb_copy_bt_bytes;
+    _Atomic uint64_t rb_kind_bytes[4];
+    _Atomic uint64_t rb_tbuf_opaque_bytes;
+    _Atomic uint64_t rb_opt_attempted;
+    _Atomic uint64_t rb_opt_accepted;
+    _Atomic uint64_t rb_opt_rejected;
+    _Atomic uint64_t rb_opt_fallback;
+    _Atomic uint64_t rb_opt_bytes_avoided;
 } vka_m5b_diag_t;
 extern vka_m5b_diag_t g_m5b_diag;
 void vka_m5b_diag_log(const char *tag);

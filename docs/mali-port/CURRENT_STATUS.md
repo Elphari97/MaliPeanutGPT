@@ -1,8 +1,13 @@
 # Current Status
 
 - **Branch**: `mali-port-dev`
-- **Checkpoint**: M6B `HOST_CACHED` Experimental Integration & Benchmark (over `mali-m5e-verified` `d9c0417`)
+- **Checkpoint**: M6C Attribution & `DM_VK_MALI_READBACK_OPT=0` Decision Gate (over `mali-m6b-verified` `7624b63`)
 - **Verified M5E Baseline Release**: `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` (SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`, `mali-m5d-verified` `ee86deb`).
+- **Milestone 6C Summary (Targeted GPU->CPU Readback Optimization)**:
+  - **M6C.1 Attribution**: Measured `bytes_from_gpu` in active FC 27 gameplay (`37,766.93 MB` at frame 5400): `mtl_wait` / `mtl_wait_acq` / `mtl_finish` accounts for **89.5%**, `vka_tex_prepare` **10.4%** (`91.4%` with no `GW_TAKES(im)` overlap), `copy_bt` **1.1%** (load-time only), and `GW_OPAQUE` is **95.3%** of all `g_gw` bytes.
+  - **M6C.2 Implementation & Selftests**: Implemented `DM_VK_MALI_READBACK_OPT=0/1` (default `0`) skipping `CPU_NO_ACCESS` pool readbacks when not needed by `GW_TAKES(im)` or `copy_bt`. Passed **8/8** Mali selftests (`graphics selftest returned 0: PASS`).
+  - **M6C.3 Gameplay A/B Decision Gate**: Run B (`DM_VK_MALI_READBACK_OPT=1`) reduced `bytes_from_gpu` to `0.03 MB` at frame 600 but caused black background, missing players, flickering, and stuck match loading (`2` `GROUP_ERROR_FATAL`). Root cause: `vka_mali_sync_reset()` clears the RO sync cache each frame, causing `vka_mali_sync_ro()` to overwrite GPU-written `s.mali_mapped` with stale guest RAM. **Kept `DM_VK_MALI_READBACK_OPT=0` by default; `mali-m6c-verified` not tagged.**
+- **Latest M6C Test APK**: [peanut-mali-gpt-0100C49025D3E000-m6c-test-7624b63-dirty-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m6c-test-7624b63-dirty-debug.apk) (SHA-256: `DFF72B2C7AF52DE6ED28F92A9AC22A18B450FC6CECB25E8D7748835E5F25A939`).
 - **Milestone 6B Summary (`HOST_CACHED` Memory Optimization)**:
   - Implemented `DM_VK_MALI_HOST_CACHED=0/1` (default `0`) in `vka_mem.c` + `vka.h` using `nonCoherentAtomSize=64` aligned `vkFlushMappedMemoryRanges` / `vkInvalidateMappedMemoryRanges` and boundary-atom invalidation before unaligned writes.
   - Verified 7/7 selftests (`5` M5D + `2` M6B non-coherent) **PASS** under both `DM_VK_MALI_HOST_CACHED=0` and `1` on Xiaomi 15T Pro.

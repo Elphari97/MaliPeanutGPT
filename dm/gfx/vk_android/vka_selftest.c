@@ -454,6 +454,71 @@ static int mali_mem_lifetime_selftest(uint8_t *cmd, uint8_t *base) {
     return bad;
 }
 
+static int mali_readback_opt_selftest(uint8_t *cmd) {
+    if (!V.mali_staging) return 0;
+    int bad = 0;
+    vka_tex_set_readback_opt_override(1);
+
+    size_t psz = 65536;
+    uint8_t *pc = mmap(NULL, psz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    int ok_cna = (pc != MAP_FAILED);
+    if (ok_cna) {
+        memset(pc, 0x11, 4096);
+        mtl_pool_add(pc, psz);
+        mtl_pool_set_cpu_no_access(pc, psz, 1);
+        mtl_pool_need(pc, psz, "m6c selftest cpu_no_access");
+
+        uint64_t b0 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
+        uint64_t acc0 = atomic_load_explicit(&g_m5b_diag.rb_opt_accepted, memory_order_relaxed);
+        uint64_t av0 = atomic_load_explicit(&g_m5b_diag.rb_opt_bytes_avoided, memory_order_relaxed);
+
+        p_clear_buf cl = {(uintptr_t)pc, 4096, 0xC0A01122u};
+        uint8_t *p = cmd; p = rec(p, OP_CLEAR_BUF, &cl, sizeof cl); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); uint64_t f = mtl_sub_commit();
+        if (!mtl_wait(f, 2000000000ull)) { VLOG("selftest: m6c wait1 failed"); ok_cna = 0; }
+
+        uint64_t b1 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
+        uint64_t acc1 = atomic_load_explicit(&g_m5b_diag.rb_opt_accepted, memory_order_relaxed);
+        uint64_t av1 = atomic_load_explicit(&g_m5b_diag.rb_opt_bytes_avoided, memory_order_relaxed);
+        if (b1 != b0 || acc1 <= acc0 || av1 < av0 + 4096) {
+            VLOG("selftest: m6c skip check failed b=%llu->%llu acc=%llu->%llu av=%llu->%llu",
+                 (unsigned long long)b0, (unsigned long long)b1,
+                 (unsigned long long)acc0, (unsigned long long)acc1,
+                 (unsigned long long)av0, (unsigned long long)av1);
+            ok_cna = 0;
+        }
+
+        /* Explicit copy_bt-style readback must still fetch the GPU-written pattern */
+        vka_mali_sync_from_gpu((uintptr_t)pc, 4096);
+        for (size_t i = 0; i < 1024 && ok_cna; i++) {
+            if (((uint32_t *)pc)[i] != 0xC0A01122u) { VLOG("selftest: m6c explicit sync mismatch at %zu: %#x", i, ((uint32_t *)pc)[i]); ok_cna = 0; }
+        }
+        mtl_pool_del(pc);
+
+        /* Re-add same address range as CPU-accessible pool: must NOT skip readback */
+        memset(pc, 0x22, 4096);
+        mtl_pool_add(pc, psz);
+        mtl_pool_need(pc, psz, "m6c selftest cpu_accessible_reuse");
+        if (vka_mem_is_cpu_no_access((uintptr_t)pc, 4096)) { VLOG("selftest: m6c reuse still cna"); ok_cna = 0; }
+        uint64_t rej0 = atomic_load_explicit(&g_m5b_diag.rb_opt_rejected, memory_order_relaxed);
+        p_clear_buf cl2 = {(uintptr_t)pc, 4096, 0xC0B03344u};
+        p = cmd; p = rec(p, OP_CLEAR_BUF, &cl2, sizeof cl2); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); f = mtl_sub_commit();
+        if (!mtl_wait(f, 2000000000ull)) { VLOG("selftest: m6c wait2 failed"); ok_cna = 0; }
+        uint64_t rej1 = atomic_load_explicit(&g_m5b_diag.rb_opt_rejected, memory_order_relaxed);
+        if (rej1 <= rej0) { VLOG("selftest: m6c reject check failed %llu->%llu", (unsigned long long)rej0, (unsigned long long)rej1); ok_cna = 0; }
+        for (size_t i = 0; i < 1024 && ok_cna; i++) {
+            if (((uint32_t *)pc)[i] != 0xC0B03344u) { VLOG("selftest: m6c cpu-accessible sync mismatch at %zu: %#x", i, ((uint32_t *)pc)[i]); ok_cna = 0; }
+        }
+        mtl_pool_del(pc);
+        munmap(pc, psz);
+    }
+    vka_tex_set_readback_opt_override(-1);
+    if (!ok_cna) bad++;
+    VLOG("selftest: m6c readback-opt: %s", ok_cna ? "PASS" : "FAIL");
+    return bad;
+}
+
 int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     if (w) nxhost_set_window(w);
     if (!vka_init()) { VRED("selftest: no Vulkan device"); return 1; }
@@ -583,6 +648,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     bad += integer_rt_test(cmd, base);       // PEANUTS(mali-port M4B)
     bad += mali_mem_lifetime_selftest(cmd, base);   // PEANUTS(mali-port M5D)
     bad += mali_noncoherent_selftest(cmd, base);    // PEANUTS(mali-port M6B)
+    bad += mali_readback_opt_selftest(cmd);         // PEANUTS(mali-port M6C)
     if (VKA_ENV("DM_VK_MALI_BENCH", 0)) bad += mali_host_cached_bench();   // PEANUTS(mali-port M6B)
     // DM_VK_SHLIB=<a game's dmsh_vk.lib>: every shader of it through this device's compiler (any game's library: the chain must match, the game is not checked)
     const char *gl = getenv("DM_VK_SHLIB");

@@ -1,15 +1,16 @@
 # MaliPeanutGPT
- An experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Vulkan drivers.
 
-**Currently FC 27 is the only supported and tested game in this fork.**
+🇻🇳 An experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Vulkan drivers.
+
+**v0.4 Preview restores the complete 87-game upstream Switch 1 catalog. Three games have been tested so far on Mali-G925; the remaining 84 games are untested.**
 
 ## About
 
-[Peanuts Native](https://github.com/igawa6/peanuts-native) is a fork of [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) built on [nxnative](https://github.com/seedds/nxnative), with graphics translation to Vulkan and on-device / ahead-of-time shader translation.
+[Peanuts Native](https://github.com/igawa6/peanuts-native) is a fork of [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) built on [nxnative](https://github.com/seedds/nxnative), enabling native ARM64 execution of supported Nintendo Switch games on Android, with graphics translation to Vulkan and on-device / ahead-of-time shader translation.
 
 MaliPeanutGPT is an experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Android Vulkan drivers, without requiring root or custom GPU drivers.
 
-The main purpose of this fork is to address Mali-specific graphics and memory synchronization issues and reduce unnecessary CPU/GPU overhead.
+The main purpose of this fork is to address Mali-specific graphics and memory synchronization issues and reduce unnecessary CPU/GPU overhead while preserving upstream game-specific settings and compatibility.
 
 ## About the development
 
@@ -17,7 +18,7 @@ This is a personal experimental project from Vietnam.
 
 I am not a professional programmer and have no formal programming background. Development of this fork is 100% vibe coding, with assistance from ChatGPT and Google Antigravity.
 
-The project started as a personal attempt to make FC 27 playable on my Mali-powered phone and gradually evolved into an effort to improve its performance and stability.
+The project started as a personal attempt to make EA SPORTS FC 27 playable on my Mali-powered phone and gradually expanded to restore the full Peanuts Native game catalog for testing on Mali GPUs.
 
 All major changes are based on testing, profiling, debugging and actual gameplay on my own device.
 
@@ -33,41 +34,33 @@ This project would not have been possible without the work of the original Peanu
 | GPU | ARM Immortalis-G925 MC12 |
 | Vulkan driver | Stock MediaTek/ARM driver |
 | Root | Not required |
+| Frame Generation | Disabled |
 
-Other Mali GPUs and devices have not been fully tested. Compatibility is not guaranteed.
+Other Mali GPUs (such as Mali-G720, Mali-G715, Mali-G615 and Mali-G610) and devices are **unverified**. Community compatibility reports from other Mali devices are very welcome!
 
-## Supported game
+## Compatibility & Tested Games
 
-| Game | Version | Status |
-|---|---|---|
-| FC 27 | v589824 / 1.8e.50bc | Playable, native 60 FPS unlock verified |
-| Other games | — | Unsupported |
+Tested on Xiaomi 15T Pro (Dimensity 9400+, Mali-G925, stock Vulkan driver, without Frame Generation). FPS figures below are user-reported gameplay observations rather than formal synthetic benchmarks:
 
-Supported FC 27 information:
+| Game | Title ID | Supported Profile Version(s) | Native FPS (User-Reported) | Status |
+|---|---|---|---|---|
+| EA SPORTS FC 27 | `0100C49025D3E000` | `v458752` (1.8d.6523), `v524288` (1.8d.f570) | 55–60 | Playable |
+| Stray | `010075101EF84000` | `v0` (1.0.0) | 30 | Playable |
+| Mario Kart 8 Deluxe | `0100152000022000` | `v1441792` (4.0.0), `v1507328` (4.0.1) | 50–60 | Playable |
+| Other games (84 titles) | See [COMPATIBILITY.md](COMPATIBILITY.md) | Upstream profiles | — | Untested |
 
-- Title ID: `0100C49025D3E000`
-- Build ID prefix: `E7DD1E26CA35D3BD`
-- Native FPS target: `60`
-- Frame Generation: Disabled
-
-The FPS unlock is game-version dependent.
-
-Native gameplay can reach 60 FPS on the tested device, although actual performance depends on the scene, settings, temperature and device conditions.
+See **[COMPATIBILITY.md](COMPATIBILITY.md)** for the full 87-game catalog, exact Title IDs, and supported game versions.
 
 ## Changes in this fork
 
-- Mali-specific Vulkan compatibility fixes.
-- Fixes for GPU memory synchronization issues.
-- Persistent GPU memory authority tracking.
-- Reduced redundant GPU readback.
-- Reduced unnecessary memory uploads.
-- Mali-specific render-pass optimization.
-- Improved gameplay stability.
-- Native 60 FPS unlock for the supported FC 27 version.
-
-These changes are primarily developed and tested for FC 27.
-
-They are not guaranteed to work with other games.
+- Complete upstream 87-game Switch 1 catalog restored (`dm/games/`, shader split readers, launcher profile list).
+- Mali-specific Vulkan compatibility fixes (`DM_VK_MALI_STAGING`, `DM_VK_MALI_ROBUST_ACCESS`).
+- Fixes for GPU memory synchronization issues and persistent GPU memory authority tracking.
+- Reduced redundant GPU readback (`DM_VK_MALI_READBACK_OPT`) and unnecessary memory uploads (`DM_VK_MALI_UPLOAD_OPT`).
+- Mali-specific TBDR render-pass optimization (`DM_VK_MALI_ARCH_OPT`).
+- Selectable per-game Mali backend profiles in Game Settings (`Basic Mali`, `FlowState`, `M6G`).
+- Game-specific FPS targets and timing preserved (no global 60 FPS force; FC 27 FPS patches remain restricted to FC 27 Title ID / Build IDs).
+- Build Shader, NUP build/import, and compatible prebuilt shader support preserved.
 
 ### Shader & NUP
 
@@ -81,25 +74,20 @@ No game files, NUP packages or game-derived shaders are included in this reposit
 
 ## Recommended settings
 
-- Native FPS target: `60`.
-- Frame Generation: `OFF`.
 - Stock Vulkan driver.
-- Handheld mode and `0.75x` resolution scaling can be used to reduce graphical workload.
-- Use the `30` FPS fallback if the device cannot maintain acceptable performance.
+- Frame Generation (LSFG): `OFF` (disabled by default).
+- Game-specific default FPS target (or `30` FPS fallback if a device cannot maintain acceptable performance).
+- Handheld mode and `0.75x` resolution scaling can be used to reduce graphical workload and thermals.
 
-Actual performance and temperature may vary.
+Actual performance and temperature may vary by device, scene and ambient conditions.
 
 ## Known issues
 
-- Occasional lighting and exposure flickering.
-- Some cutscenes may display incorrect lighting.
-- Missing visual elements in some Manager Mode news scenes.
-- Possible startup or loading issues on other devices.
-- Occasional gameplay stuttering.
-- Increased temperature and power consumption at 60 FPS.
-- Other Mali GPUs and FC 27 game versions remain unverified.
+- 84 of the 87 catalog titles and all non-G925 Mali GPUs remain untested/unverified.
+- EA SPORTS FC 27: occasional lighting/exposure flickering, cutscene lighting inaccuracies, missing visual elements in some Manager Mode news scenes, and increased temperature/power draw at 60 FPS.
+- General: occasional shader/gameplay stuttering on uncached scenes; unsupported game updates may fail to start.
 
-This is an experimental release and is not completely bug-free.
+This is an experimental preview release and is not completely bug-free.
 
 ## Download
 
@@ -109,36 +97,23 @@ https://github.com/Elphari97/peanuts-native-mali/releases
 
 ## Installation
 
-1. Install `MaliPeanutGPT-v0.3-Preview.apk` on Android 13 or newer (no root or custom GPU drivers required).
-2. Prepare legally obtained FC 27 (`0100C49025D3E000`, `v589824` / `1.8e.50bc`) game files.
-3. Open the app, grant storage access, and add your game folder in **Settings › Library** (or **+ Add game**).
-4. Open the FC 27 entry and select the `v589824` (`1.8e.50bc`) version.
-5. Import compatible prebuilt shaders/pack (**Import pack…**) and/or compatible prebuilt files, **or** tap **Build** (or **Prepare** / **Prepare shaders**) to rewrite the game and build shaders on your device.
+1. Install `MaliPeanutGPT-v0.4-Preview.apk` on Android 13 or newer (no root or custom GPU drivers required).
+2. Prepare legally obtained game files (`.nsp`/`.xci`/`.nsz`/`.xcz` with your own `prod.keys` and firmware, a `.nup` file, or a console dump) matching a supported game profile version in [COMPATIBILITY.md](COMPATIBILITY.md).
+3. Open the app, grant storage access, and add your **Keys**, **Firmware**, and **Game folder** in **Settings › Library** (or **+ Add game**).
+4. Open a game entry and select a supported version.
+5. Import compatible prebuilt shaders/pack (**Import pack…**) and/or compatible `.nup` files, **or** tap **Build** (or **Prepare** / **Prepare shaders**) to rewrite the game and build shaders on your device.
 6. Wait until the status shows **Ready**, then tap **Play** to launch the game.
-7. If needed, open the in-game panel or **Game settings** and switch the **Frame rate cap** to **30 fps** (30 FPS fallback) or reduce resolution scaling.
+7. If needed, open the in-game panel or **Game settings** to adjust **Frame rate cap**, **Resolution scale**, or **Mali backend profile**.
 
-## Building from source
+## Building from source & Developer documentation
 
-See [`docs/mali-port/BUILD_GUIDE.md`](docs/mali-port/BUILD_GUIDE.md) and [`android/README.md`](android/README.md) for reproducible build instructions.
+See [`docs/mali-port/BUILD_GUIDE.md`](docs/mali-port/BUILD_GUIDE.md), [`docs/mali-port/README.md`](docs/mali-port/README.md), [`android/README.md`](android/README.md), and [`docs/development.md`](docs/development.md) for reproducible build instructions, profiling tools, and technical reports.
 
-To build the full standalone APK with the on-device packer (`Build Shader`) and importer (`libnximport.so`), build the native packer stage with `peanuts/scripts/ondevice-stage.sh <work-dir>` and run Gradle with:
+To build the full standalone APK with the on-device packer (`Build Shader`) and importer (`libnximport.so`), prepare the native packer stage (`peanuts/scripts/ondevice-stage.sh <work-dir>`) and run Gradle with:
 
 ```sh
-./gradlew -PnxGames=0100C49025D3E000 -PnxApp=peanuts -PnxGenericHost=false -PnxPackEngine=native -PnxPackStage=<work-dir>/stage -PnxVersion=0.3-preview assembleDebug
+./gradlew -PnxApp=peanuts -PnxPackEngine=native -PnxPackStage=<work-dir>/stage -PnxVersion=0.4-preview assembleDebug
 ```
-
-## Current development
-
-Current development is focused on:
-
-- FC 27 stability.
-- Native 60 FPS gameplay.
-- Reducing micro-stutter.
-- Reducing CPU and GPU overhead.
-- Improving power efficiency.
-- Reducing operating temperature.
-
-Other games are not currently a development priority.
 
 ## Credits
 
@@ -159,4 +134,6 @@ This project retains the original upstream license (`GPL-3.0-or-later` for the A
 
 All third-party components remain subject to their respective licenses; see [`LICENSE`](LICENSE), [`android/NOTICE.md`](android/NOTICE.md), and [`dm/third_party/README.md`](dm/third_party/README.md).
 
-No copyrighted game files, console keys or proprietary firmware are included in this release.
+## Disclaimer
+
+> MaliPeanutGPT is an unofficial and independent experimental project. Game names and trademarks are used solely for identification and compatibility reporting. This project is not affiliated with or endorsed by any game developer, publisher or hardware manufacturer. No proprietary game files, console keys, firmware, or game-derived shader and NUP packages are distributed.

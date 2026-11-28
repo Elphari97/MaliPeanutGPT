@@ -1,0 +1,88 @@
+name: "Mali Compatibility & Bug Report"
+description: "Report game compatibility, performance, crashes, or rendering issues on an ARM Mali device"
+labels: ["mali-compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please fill in the fields below to report compatibility or issues on ARM Mali GPUs (especially Mali-G925, G720, G715, G615, and G610).
+        **Do NOT attach game files, NSP/XCI/NCA/NUP files, game-derived shaders, console keys (`prod.keys`), or proprietary firmware.**
+  - type: input
+    id: game_info
+    attributes:
+      label: "Game name, Title ID, version, and Build ID"
+      placeholder: "e.g. Stray (010075101EF84000), v0 (1.0.0)"
+    validations:
+      required: true
+  - type: input
+    id: device_model
+    attributes:
+      label: "Device model"
+      placeholder: "e.g. Xiaomi 15T Pro"
+    validations:
+      required: true
+  - type: input
+    id: soc_gpu
+    attributes:
+      label: "SoC and Mali GPU"
+      placeholder: "e.g. MediaTek Dimensity 9400+ / ARM Immortalis-G925 (or Mali-G720 / G715 / G615 / G610)"
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: "Android version"
+      placeholder: "e.g. Android 15 / SDK 35"
+    validations:
+      required: true
+  - type: input
+    id: vulkan_driver
+    attributes:
+      label: "Vulkan driver version"
+      placeholder: "e.g. Stock MediaTek/ARM v1.r49p1 (from readiness log)"
+    validations:
+      required: true
+  - type: dropdown
+    id: mali_backend
+    attributes:
+      label: "Mali backend profile & Frame Generation"
+      options:
+        - "M6G (default), Frame Gen OFF"
+        - "FlowState, Frame Gen OFF"
+        - "Basic Mali, Frame Gen OFF"
+        - "Other (specify below)"
+    validations:
+      required: true
+  - type: input
+    id: apk_version
+    attributes:
+      label: "APK version"
+      placeholder: "e.g. MaliPeanutGPT v0.4 Preview"
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: "Observed status"
+      options:
+        - "Playable"
+        - "Ingame (with issues)"
+        - "Menu / Intro only"
+        - "Crashes / Fails to boot"
+        - "Build Shader / Prepare failed"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: "Observed FPS, behavior, and issues"
+      description: "Describe native FPS, visual/audio issues, or where a crash occurred."
+    validations:
+      required: true
+  - type: textarea
+    id: log_file
+    attributes:
+      label: "Sanitized log file"
+      description: "Paste or attach a sanitized log file (remove any personal paths, device serial numbers, or sensitive information)."
+    validations:
+      required: false

@@ -5,7 +5,7 @@
 
 ## About
 
-[Peanuts Native](https://github.com/igawa6/peanuts-native) is a fork of [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) built on [nxnative](https://github.com/seedds/nxnative), enabling native ARM64 execution of supported Nintendo Switch games on Android, with graphics translation to Vulkan and on-device / ahead-of-time shader translation.
+[Peanuts Native](https://github.com/igawa6/peanuts-native) is a fork of [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) built on [nxnative](https://github.com/seedds/nxnative), with graphics translation to Vulkan and on-device / ahead-of-time shader translation.
 
 MaliPeanutGPT is an experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Android Vulkan drivers, without requiring root or custom GPU drivers.
 
@@ -17,7 +17,7 @@ This is a personal experimental project from Vietnam.
 
 I am not a professional programmer and have no formal programming background. Development of this fork is 100% vibe coding, with assistance from ChatGPT and Google Antigravity.
 
-The project started as a personal attempt to make EA SPORTS FC 27 playable on my Mali-powered phone and gradually evolved into an effort to improve its performance and stability.
+The project started as a personal attempt to make FC 27 playable on my Mali-powered phone and gradually evolved into an effort to improve its performance and stability.
 
 All major changes are based on testing, profiling, debugging and actual gameplay on my own device.
 
@@ -40,7 +40,7 @@ Other Mali GPUs and devices have not been fully tested. Compatibility is not gua
 
 | Game | Version | Status |
 |---|---|---|
-| EA SPORTS FC 27 | v589824 / 1.8e.50bc | Playable, native 60 FPS unlock verified |
+| FC 27 | v589824 / 1.8e.50bc | Playable, native 60 FPS unlock verified |
 | Other games | — | Unsupported |
 
 Supported FC 27 information:
@@ -110,9 +110,9 @@ https://github.com/Elphari97/peanuts-native-mali/releases
 ## Installation
 
 1. Install `MaliPeanutGPT-v0.3-Preview.apk` on Android 13 or newer (no root or custom GPU drivers required).
-2. Prepare legally obtained EA SPORTS FC 27 (`0100C49025D3E000`, `v589824` / `1.8e.50bc`) game files (`.nsp`/`.xci`/`.nsz`/`.xcz` with your own `prod.keys`, a `.nup` file, or a console dump).
+2. Prepare legally obtained FC 27 (`0100C49025D3E000`, `v589824` / `1.8e.50bc`) game files (`.nsp`/`.xci`/`.nsz`/`.xcz` with your own `prod.keys`, a `.nup` file, or a console dump).
 3. Open the app, grant storage access, and add your game folder in **Settings › Library** (or **+ Add game**).
-4. Open the EA SPORTS FC 27 entry and select the `v589824` (`1.8e.50bc`) version.
+4. Open the FC 27 entry and select the `v589824` (`1.8e.50bc`) version.
 5. Import compatible prebuilt shaders/pack (**Import pack…**) and/or compatible prebuilt `.nup` files, **or** tap **Build** (or **Prepare** / **Prepare shaders**) to rewrite the game and build shaders on your device.
 6. Wait until the status shows **Ready**, then tap **Play** to launch the game.
 7. If needed, open the in-game panel or **Game settings** and switch the **Frame rate cap** to **30 fps** (30 FPS fallback) or reduce resolution scaling.

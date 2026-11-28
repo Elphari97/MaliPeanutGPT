@@ -110,10 +110,10 @@ https://github.com/Elphari97/peanuts-native-mali/releases
 ## Installation
 
 1. Install `MaliPeanutGPT-v0.3-Preview.apk` on Android 13 or newer (no root or custom GPU drivers required).
-2. Prepare legally obtained FC 27 (`0100C49025D3E000`, `v589824` / `1.8e.50bc`) game files (`.nsp`/`.xci`/`.nsz`/`.xcz` with your own `prod.keys`, a `.nup` file, or a console dump).
+2. Prepare legally obtained FC 27 (`0100C49025D3E000`, `v589824` / `1.8e.50bc`) game files.
 3. Open the app, grant storage access, and add your game folder in **Settings › Library** (or **+ Add game**).
 4. Open the FC 27 entry and select the `v589824` (`1.8e.50bc`) version.
-5. Import compatible prebuilt shaders/pack (**Import pack…**) and/or compatible prebuilt `.nup` files, **or** tap **Build** (or **Prepare** / **Prepare shaders**) to rewrite the game and build shaders on your device.
+5. Import compatible prebuilt shaders/pack (**Import pack…**) and/or compatible prebuilt files, **or** tap **Build** (or **Prepare** / **Prepare shaders**) to rewrite the game and build shaders on your device.
 6. Wait until the status shows **Ready**, then tap **Play** to launch the game.
 7. If needed, open the in-game panel or **Game settings** and switch the **Frame rate cap** to **30 fps** (30 FPS fallback) or reduce resolution scaling.
 

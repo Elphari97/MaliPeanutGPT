@@ -1,7 +1,7 @@
 # Host-side ADB watcher for GROUP_ERROR_FATAL, queue recovery, and bounded snapshots
 param(
-    [string]$OutDir = "D:\malipeanutgpt\.mali-dev\logs\m6dv",
-    [string]$Adb = "C:\Users\lydan\AppData\Local\Android\Sdk\platform-tools\adb.exe"
+    [string]$OutDir = ".mali-dev\logs\m6dv",
+    [string]$Adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 )
 $ErrorActionPreference = "Continue"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null

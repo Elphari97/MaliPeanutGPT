@@ -17,7 +17,7 @@ param(
     [string]$Variant = 'debug',
     [switch]$Online,
     [string]$Tag = 'baseline',
-    [string]$JavaHome = 'C:\Users\lydan\.jdks\ms-17.0.21.0.2'
+    [string]$JavaHome = "$env:USERPROFILE\.jdks\ms-17.0.21.0.2"
 )
 
 $ErrorActionPreference = 'Stop'

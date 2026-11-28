@@ -594,6 +594,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             }
             if (Prefs.chosenFpsCap(this, id)) { int pace = Prefs.paceCap(this, id); env.add("DM_FPS_LIMIT=" + (pace > 0 ? pace : 60)); }
         } else if (cap >= 0) env.add("DM_FPS_TARGET=" + cap);
+        else if ("0100C49025D3E000".equals(id)) {
+            String mainBuild = BuildCheck.builds(pack).get("main");
+            Map<String, String> facts = rFacts != null ? rFacts : Prefs.facts(this, Recommend.SYSTEM);
+            if (mainBuild != null && mainBuild.toLowerCase(Locale.ROOT).startsWith("e7dd1e26ca35d3bd")
+                    && GpuDriver.selected(this, id) == null && "9".equals(facts.get("driver.id"))) {
+                env.add("DM_FPS_TARGET=60");
+            }
+        }
         if (Prefs.steps(id) && Prefs.hold60(this, id)) env.add("DM_FPS_HOLD60=1");   // Hold 60 fps: one step a frame at the cap of 60 (the in-game panel changes it live)
         String gpuNote = GpuDriver.env(this, id, env);   // the game's GPU driver, else the main screen's (DM_VK_DRIVER)
         dev.peanuts.overlay.Hud.driver(GpuDriver.selected(this, id) != null ? GpuDriver.selected(this, id).label() : Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)));   // PEANUTS: the overlay's DRV row

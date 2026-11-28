@@ -1168,15 +1168,16 @@ typedef struct {
 static _Atomic int g_m6e_opt_override = -1;
 void vka_mali_set_upload_opt_override(int mode) { atomic_store_explicit(&g_m6e_opt_override, mode, memory_order_relaxed); }
 int vka_mali_upload_opt_on(void) {
+    if (!V.mali_staging) return 0;
     int ov = atomic_load_explicit(&g_m6e_opt_override, memory_order_relaxed);
-    return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_UPLOAD_OPT", 0) != 0);
+    return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_UPLOAD_OPT", 1) != 0);
 }
 static _Atomic int g_m6f_arch_override = -1;
 void vka_mali_set_arch_opt_override(int mode) { atomic_store_explicit(&g_m6f_arch_override, mode, memory_order_relaxed); }
 int vka_mali_arch_opt_on(void) {
     if (!V.mali_staging) return 0;
     int ov = atomic_load_explicit(&g_m6f_arch_override, memory_order_relaxed);
-    return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_ARCH_OPT", 0) != 0);
+    return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_ARCH_OPT", 1) != 0);
 }
 
 static mali_sync_entry g_mali_sync_cache[MALI_SYNC_CACHE_SIZE];

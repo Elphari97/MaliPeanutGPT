@@ -6,14 +6,14 @@ Verified on `2026-11-26` on Windows (`D:\malipeanutgpt`).
 
 | Component | Verified Version / Path |
 |---|---|
-| Java (JDK) | OpenJDK `17.0.21.0.2` (`C:\Users\lydan\.jdks\ms-17.0.21.0.2`) |
+| Java (JDK) | OpenJDK `17.0.21.0.2` (`<USER_HOME>\.jdks\ms-17.0.21.0.2`) |
 | Gradle Wrapper | `8.14.3` ([gradle-wrapper.properties](../../android/app/gradle/wrapper/gradle-wrapper.properties)) |
 | Android Gradle Plugin | `8.13.2` ([build.gradle](../../android/app/build.gradle#L4)) |
 | Android SDK | `compileSdk 36`, `targetSdk 35`, `minSdk 33` (`platforms\android-35`, `android-36`, `android-37.0`) |
 | Build-Tools | `34.0.0`, `35.0.0`, `36.0.0` |
 | Android NDK | `28.2.13676358` ([build.gradle](../../android/app/build.gradle#L310)) |
-| CMake / Ninja | `3.22.1` (`C:\Users\lydan\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe`, `ninja.exe`) |
-| Python | `3.14.6` (`C:\Users\lydan\AppData\Local\Programs\Python\Python314\python3.exe`) |
+| CMake / Ninja | `3.22.1` (`<USER_HOME>\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe`, `ninja.exe`) |
+| Python | `3.14.6` (`<USER_HOME>\AppData\Local\Programs\Python\Python314\python3.exe`) |
 | Local SDK Config | [local.properties](../../android/app/local.properties) (`sdk.dir`, `ndk.dir`, `cmake.dir`, gitignored) |
 
 ### Toolchain Notes
@@ -21,7 +21,7 @@ Verified on `2026-11-26` on Windows (`D:\malipeanutgpt`).
 - **No stale paths in active build scripts**: Audited all non-binary/non-`.pyc` files across `android/`, `dm/`, and `scripts/`. Zero runtime or Gradle/CMake files reference `peanuts-native-mali`. Only legacy docs ([PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md), [MALI_PLAN.md](../../MALI_PLAN.md)) and copied `__pycache__/*.pyc` bytecode carried old workspace paths.
 - **Submodules & C++ dependencies**: Zero `.gitmodules` submodules. All vendored C/C++ dependencies (`bc_decoder`, `vulkan-headers`, `libvpx`, `dav1d`, `zstd`, `libadrenotools`, `peanuts/rt`) are in-tree. Optional `dm/third_party/pokopia-coop` is absent (`NX_COOP_VENDOR=0`, non-fatal).
 - **Button icon font warning**: Python `fontTools` is not installed, so `:nxExtFont` logs a non-fatal warning (`nintendo_ext.ttf not made`); Switch button glyphs render as `'?'` in game text without failing the build.
-- **Gradle cache & sandbox**: `gradlew.bat` reads/locks `C:\Users\lydan\.gradle` (`wrapper/dists` and `caches/8.14.3`). Outside-workspace cache access is required for `--offline` builds.
+- **Gradle cache & sandbox**: `gradlew.bat` reads/locks `<USER_HOME>\.gradle` (`wrapper/dists` and `caches/8.14.3`). Outside-workspace cache access is required for `--offline` builds.
 
 ## 2. Reproducible Build Commands
 
@@ -38,7 +38,7 @@ Defaults: `-Games 0100C49025D3E000 -PackEngine fake -Variant debug` (offline). T
 ### Option B — Direct Gradle Command
 
 ```powershell
-$env:JAVA_HOME = "C:\Users\lydan\.jdks\ms-17.0.21.0.2"
+$env:JAVA_HOME = "<USER_HOME>\.jdks\ms-17.0.21.0.2"
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 Set-Location D:\malipeanutgpt\android\app
 .\gradlew.bat -PnxGames=0100C49025D3E000 -PnxPackEngine=fake assembleDebug --offline --console=plain
@@ -51,15 +51,15 @@ Note on `-PnxGames`: EA SPORTS FC 27 (`0100C49025D3E000`) lacks `readiness.tsv`,
 For quick C/C++ compile verification outside Gradle:
 
 ```powershell
-& "C:\Users\lydan\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" `
+& "<USER_HOME>\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" `
   -S D:\malipeanutgpt\android\host `
   -B D:\malipeanutgpt\.mali-dev\build-host `
   -G Ninja `
-  -DCMAKE_TOOLCHAIN_FILE="C:\Users\lydan\AppData\Local\Android\Sdk\ndk\28.2.13676358\build\cmake\android.toolchain.cmake" `
+  -DCMAKE_TOOLCHAIN_FILE="<USER_HOME>\AppData\Local\Android\Sdk\ndk\28.2.13676358\build\cmake\android.toolchain.cmake" `
   -DANDROID_ABI=arm64-v8a `
   -DANDROID_PLATFORM=33 `
   -DGAME=0100C49025D3E000
-& "C:\Users\lydan\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" --build D:\malipeanutgpt\.mali-dev\build-host
+& "<USER_HOME>\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" --build D:\malipeanutgpt\.mali-dev\build-host
 ```
 
 ## 3. Baseline Build Output & Signing Details (Phase 02)

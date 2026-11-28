@@ -166,15 +166,15 @@ GPU Mali trên Android không hỗ trợ trực tiếp việc chia sẻ vùng nh
 
 ### 5.1. Biên dịch Native Kiểm tra (CMake)
 ```powershell
-& "C:\Users\lydan\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" --build C:\Users\lydan\peanuts-native-mali\build_test
+& "<USER_HOME>\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" --build <REPO>\build_test
 ```
 - File output: `build_test/libnxhost.so`
 
 ### 5.2. Build APK Hoàn Chỉnh (Gradle)
 ```powershell
-$env:JAVA_HOME = "C:\Users\lydan\.jdks\ms-17.0.21.0.2"
+$env:JAVA_HOME = "<USER_HOME>\.jdks\ms-17.0.21.0.2"
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-cd c:\Users\lydan\peanuts-native-mali\android\app
+cd <REPO>\android\app
 .\gradlew.bat -PnxGames=0100C49025D3E000 -PnxPackEngine=fake assembleDebug --offline
 ```
 - File APK output: `android/app/build/outputs/apk/debug/nxnative-debug.apk`

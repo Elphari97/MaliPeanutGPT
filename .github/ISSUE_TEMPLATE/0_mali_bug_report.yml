@@ -1,0 +1,65 @@
+name: "Mali Bug Report"
+description: "Report a bug, crash, or rendering issue on an ARM Mali device"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please fill in the fields below so issues can be reproduced and investigated.
+        **Do NOT attach game files, NSP/XCI/NCA/NUP files, console keys (`prod.keys`), or proprietary firmware.**
+  - type: input
+    id: device_model
+    attributes:
+      label: "Device model"
+      placeholder: "e.g. Xiaomi 15T Pro"
+    validations:
+      required: true
+  - type: input
+    id: soc_gpu
+    attributes:
+      label: "SoC and GPU"
+      placeholder: "e.g. MediaTek Dimensity 9400+ / ARM Immortalis-G925 MC12"
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: "Android version"
+      placeholder: "e.g. Android 15 / SDK 35"
+    validations:
+      required: true
+  - type: input
+    id: vulkan_driver
+    attributes:
+      label: "Vulkan driver version"
+      placeholder: "e.g. Stock MediaTek/ARM v1.r49p1 (from readiness log)"
+    validations:
+      required: true
+  - type: input
+    id: game_version
+    attributes:
+      label: "FC 27 version and Build ID"
+      placeholder: "e.g. v589824 (1.8e.50bc), Build ID E7DD1E26CA35D3BD..."
+    validations:
+      required: true
+  - type: input
+    id: apk_version
+    attributes:
+      label: "APK version"
+      placeholder: "e.g. MaliPeanutGPT v0.3 Preview"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: "Description of the issue"
+      description: "Describe what happened, where in the game it occurred, and whether it is reproducible."
+    validations:
+      required: true
+  - type: textarea
+    id: log_file
+    attributes:
+      label: "Sanitized log file"
+      description: "Paste or attach a sanitized log file (remove any personal paths, device serial numbers, or sensitive information)."
+    validations:
+      required: false

@@ -21,7 +21,7 @@ Last verified: `2026-11-26` (Milestone 5C — Full 3D Kick Off match, menus, pit
 - **Status**: **NOT VERIFIED IDENTICAL — DO NOT ASSUME MATCH.**
 - **Observed facts**:
   1. No `.apk` file and no CMake `build_test/` directory exist inside `D:\malipeanutgpt`.
-  2. [PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md) (lines 169, 187) references an external directory (`C:\Users\lydan\peanuts-native-mali\build_test`) and states the last tested APK was built at commit `1e401fa` (`vka: optimize shadow buffer sync, fix depth plane compatibility and eliminate video green flash`).
+  2. [PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md) (lines 169, 187) references an external directory (`<REPO>\build_test`) and states the last tested APK was built at commit `1e401fa` (`vka: optimize shadow buffer sync, fix depth plane compatibility and eliminate video green flash`).
   3. Current `HEAD` (`aad5e71`) contains **three later commits** not in `1e401fa`: `d44b76a` (partial row/band texture upload staging sync in `vka_tex.c`), `52f0934` (doc update), and `aad5e71` (`applicationId` changed to `dev.nxnative.peanutmali.gpt`, `app_name` changed to `Peanut Mali GPT`).
   4. `PROJECT_CONTEXT.md` misidentifies `0100C49025D3E000` as "EA SPORTS FC 24 / FC 25". Actual profile files [game.tsv](../../dm/games/0100C49025D3E000/game.tsv) and [README.md](../../dm/games/0100C49025D3E000/README.md) confirm `0100C49025D3E000` is **EA SPORTS FC 27** (Frostbite 2025.1.2, SDK 22.2.0, renderer NRO `Engine.Render.Core2.PlatformNvn.nro`, builds `1.8d.6523` / `1.8d.f570`).
   5. `0100C49025D3E000` has no `readiness.tsv`, so it is NOT in `android/app/gradle.properties`'s `nxGames`; Gradle builds targeting it must pass `-PnxGames=0100C49025D3E000`.
@@ -95,13 +95,13 @@ Last verified: `2026-11-26` (Milestone 5C — Full 3D Kick Off match, menus, pit
 ## 2. Verified Toolchain & Test Environment (Windows)
 
 - **Python**: `Python 3.14.6`
-- **JDK**: `openjdk 17.0.21.0.2` (`C:\Users\lydan\.jdks\ms-17.0.21.0.2`); `jbr-21.0.11` also present.
-- **Android SDK**: `C:\Users\lydan\AppData\Local\Android\Sdk`
+- **JDK**: `openjdk 17.0.21.0.2` (`<USER_HOME>\.jdks\ms-17.0.21.0.2`); `jbr-21.0.11` also present.
+- **Android SDK**: `<USER_HOME>\AppData\Local\Android\Sdk`
   - NDK: `28.2.13676358`
   - CMake / Ninja: `cmake 3.22.1`
   - Build-tools: `34.0.0`, `35.0.0`, `36.0.0`
   - `adb.exe`: `platform-tools\adb.exe`
-- **Sandbox constraint**: Default sandbox blocks writes to `C:\Users\lydan\.gradle` and `C:\Users\lydan\.android`, so `gradlew.bat` and `adb.exe` require workspace-local env dirs (e.g. `GRADLE_USER_HOME` / `ANDROID_USER_HOME` if offline) or user-approved unsandboxed execution when building/deploying.
+- **Sandbox constraint**: Default sandbox blocks writes to `<USER_HOME>\.gradle` and `<USER_HOME>\.android`, so `gradlew.bat` and `adb.exe` require workspace-local env dirs (e.g. `GRADLE_USER_HOME` / `ANDROID_USER_HOME` if offline) or user-approved unsandboxed execution when building/deploying.
 - **Baseline Python tests run on `2026-11-26`**:
   - `test_android_games.py`: 3/3 passed.
   - `test_vk_android_abi.py`: 6 passed, 6 skipped (`no C compiler`, `SPIRV-Tools not installed`).

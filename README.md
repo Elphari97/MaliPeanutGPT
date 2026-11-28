@@ -1,7 +1,7 @@
 # MaliPeanutGPT
  An experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Vulkan drivers.
 
-**Currently, EA SPORTS FC 27 is the only supported and tested game in this fork.**
+**Currently FC 27 is the only supported and tested game in this fork.**
 
 ## About
 

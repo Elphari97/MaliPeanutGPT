@@ -51,6 +51,14 @@ Tested on Xiaomi 15T Pro (Dimensity 9400+, Mali-G925, stock Vulkan driver, witho
 
 See **[COMPATIBILITY.md](COMPATIBILITY.md)** for the full 87-game catalog, exact Title IDs, and supported game versions.
 
+## Older and Low-End Mali GPUs
+
+MaliPeanutGPT operates at the Vulkan API level without directly modifying GPU drivers or relying on CSF-specific mechanisms. Therefore, older and lower-end Mali GPUs, including the Mali-G57, G68, G78, G610 and G615, may also be compatible.
+
+However, compatibility and performance depend on available Vulkan features, driver versions, shader compiler behavior, memory capacity and hardware capabilities.
+
+These GPUs remain unverified, and community testing is highly appreciated.
+
 ## Changes in this fork
 
 - Complete upstream 87-game Switch 1 catalog restored (`dm/games/`, shader split readers, launcher profile list).

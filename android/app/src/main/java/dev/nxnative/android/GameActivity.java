@@ -599,6 +599,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         dev.peanuts.overlay.Hud.driver(GpuDriver.selected(this, id) != null ? GpuDriver.selected(this, id).label() : Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)));   // PEANUTS: the overlay's DRV row
         String ts = Prefs.gpuTs(this, id);   // Game settings › GPU timing; unset: the profile's gpu_timestamps (a DM_NVN_GPU_TS line of env.txt or the game's own lines comes later and wins)
         if (ts != null) env.add("DM_NVN_GPU_TS=" + ts);
+        env.addAll(Prefs.maliBackendEnv(Prefs.maliBackend(this, id)));   // Compatibility Lab: Basic Mali / FlowState / M6G (env.txt / game env comes later and wins)
         int xb = Prefs.xboxButtons(this, id);   // Xbox button label swap (Game settings, Settings)
         if (xb > 0) env.add("DM_XBOX_LABELS=1");
         if (xb == 2) env.add("DM_PAD_LABELLED=2");

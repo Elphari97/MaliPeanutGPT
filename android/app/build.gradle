@@ -310,15 +310,15 @@ android {
     ndkVersion '28.2.13676358'
 
     defaultConfig {
-        applicationId 'dev.nxnative.peanutmali.gpt'
-        resValue 'string', 'app_name', 'Peanut Mali GPT'
+        applicationId 'dev.nxnative.peanutmali.lab'
+        resValue 'string', 'app_name', 'Peanut Mali Lab'
         minSdk 33
         targetSdk 35
         versionCode nxVersionCode
         versionName nxVersion
         ndk { abiFilters 'arm64-v8a' }
         // The games this APK runs, with what the launcher needs of their profiles (Profile.java)
-        buildConfigField 'String', 'NX_PROFILES', "\"$nxProfiles\""
+        buildConfigField 'String', 'NX_PROFILES', 'String.join("\\n", new String[] {' + nxProfiles.split(java.util.regex.Pattern.quote('\\n')).collect { "\"$it\"" }.join(', ') + '})'
         buildConfigField 'String', 'NX_COMMIT', "\"${commit ?: 'unknown'}\""
         buildConfigField 'String', 'NX_BRANCH', "\"${branch ?: 'unknown'}\""
         buildConfigField 'String', 'NX_DIRTY', "\"${commit ? dirty : ''}\""

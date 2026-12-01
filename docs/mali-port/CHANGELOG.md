@@ -1,5 +1,15 @@
 # Changelog (Mali-G925 Port)
 
+## `v0.5-preview-rc1` — M7C Release Stabilization & M8A Deep Scan (`m7c-v0.5-preview-rc1`)
+- **Smart Mali Backend Selection (`Prefs.java`)**: Defaults FC27 (`0100C49025D3E000`) on verified Mali-G925 stock to **M6G** (`MALI_BACKEND_M6G`), other Mali GPUs/titles to **FlowState** (`MALI_BACKEND_FLOWSTATE`), keeps **Basic Mali** as compatibility fallback, and preserves explicit user preferences.
+- **Startup Effective Config Logging (`GameActivity.java`, `vka_dev.c`)**: Logs `mali-config` and `[vk] mali-effective` (`staging`, `robust`, `readback_opt`, `upload_opt`, `arch_opt`, `b2t_mirror`, `enc`, `worker`) at startup.
+- **Dynamic Upstream Profile Safeguard (`android/app/build.gradle`)**: Validates `nxGames` dynamically against `peanuts/release-titles.txt` (`87` titles) and requires `nxGenericHost=true` for `peanuts` / release builds unless `-PnxDevSingleGame=true` is explicitly passed.
+- **M8A Operation Deep Scan (`M8A_DEEP_SCAN_REPORT.md`)**: Classified steady-gameplay long frames (`25–33.33 ms`: `57.2%` in M7B, `60.5%` in M6G; `0` shader-compile stutters in M7B), segmented CPU/GPU workloads, and ranked Top-3 M8B optimization targets (`texture prepare 5.5 ms`, `draw path sets/VB 11.67 us`, `GPU p95 16.83 ms` / `39 passes` / `71 barriers`).
+
+## `de2fa073` — M7B Performance Recovery & 87-Game Integration (`m7b-019-recovered-build`)
+- Integrated all `87/87` Peanuts Native `0.1.9` game profiles with genuine on-device `nxpack` (`7,883/7,883` FC27 shaders `v-c1eff1d2d8c1`, `Job.read` FUSE `EIO` retry, `vka_tex_b2t_mirror` guarded for `V.mali_staging`).
+- Recovered FC27 Kick Off 60 FPS performance (`56.07 FPS avg`, `25.08 FPS 1% low`, `GPU p50 12.58 ms`, `0` crashes, no `env.txt`).
+
 ## Milestone 5D Verified (`mali-m5d-verified`)
 - **Resource Lifetime (`vka_tbuf.c`)**: Fixed premature destruction in `retire_view()` and `retire_img()` (`vka_fence_last()` -> `vka_fence_last() + 1`) so evicted buffer-texture views/images are never destroyed mid-submission.
 - **Shadow Memory Correctness (`vka_tex.c`, `vka_mem.c`, `vka_draw.c`, `vka_exec.c`, `vka_tbuf.c`)**:

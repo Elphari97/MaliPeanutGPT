@@ -601,15 +601,26 @@ final class Prefs {
     static String gpuTs(Context c, String titleId) { return of(c).getString(gameKey("gpu_ts", titleId), null); }
     static void gpuTs(Context c, String titleId, String mode) { put(c, gameKey("gpu_ts", titleId), mode); }
 
-    /** Mali backend profile (Compatibility Lab): 0 = Basic Mali, 1 = FlowState, 2 = M6G (default). Keeps HOST_CACHED=0 and leaves STAGING auto-gated to ARM Mali. */
+    /** Mali backend profile (Compatibility Lab): 0 = Basic Mali (fallback), 1 = FlowState (safe default for other Mali), 2 = M6G (FC27 default on Mali-G925). */
     static final int MALI_BACKEND_BASIC = 0, MALI_BACKEND_FLOWSTATE = 1, MALI_BACKEND_M6G = 2;
     static final String[] MALI_BACKENDS = {"Basic Mali", "FlowState", "M6G"};
+    static int defaultMaliBackend(Context c, String titleId) {
+        if ("0100C49025D3E000".equals(titleId)) {
+            java.util.Map<String, String> f = facts(c, Recommend.SYSTEM);
+            if (f.isEmpty()) return MALI_BACKEND_M6G;
+            String dev = f.get("device.name"), drv = f.get("driver.name");
+            if ((dev != null && dev.contains("Mali-G925")) || (drv != null && drv.contains("Mali-G925"))) return MALI_BACKEND_M6G;
+        }
+        return MALI_BACKEND_FLOWSTATE;
+    }
     static int maliBackend(Context c, String titleId) {
-        int v = of(c).getInt(gameKey("mali_backend", titleId), MALI_BACKEND_M6G);
-        return v >= 0 && v < MALI_BACKENDS.length ? v : MALI_BACKEND_M6G;
+        int def = defaultMaliBackend(c, titleId);
+        int v = of(c).getInt(gameKey("mali_backend", titleId), def);
+        return v >= 0 && v < MALI_BACKENDS.length ? v : def;
     }
     static void maliBackend(Context c, String titleId, int mode) {
-        int v = mode >= 0 && mode < MALI_BACKENDS.length ? mode : MALI_BACKEND_M6G;
+        int def = defaultMaliBackend(c, titleId);
+        int v = mode >= 0 && mode < MALI_BACKENDS.length ? mode : def;
         of(c).edit().putInt(gameKey("mali_backend", titleId), v).commit();
     }
     static java.util.List<String> maliBackendEnv(int mode) {

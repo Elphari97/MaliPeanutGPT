@@ -744,7 +744,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         dev.peanuts.overlay.Hud.driver(GpuDriver.selected(this, id) != null ? GpuDriver.selected(this, id).label() : Readiness.driverWord(Prefs.facts(this, Recommend.SYSTEM)));   // PEANUTS: the overlay's DRV row
         String ts = Prefs.gpuTs(this, id);   // Game settings › GPU timing; unset: the profile's gpu_timestamps (a DM_NVN_GPU_TS line of env.txt or the game's own lines comes later and wins)
         if (ts != null) env.add("DM_NVN_GPU_TS=" + ts);
-        env.addAll(Prefs.maliBackendEnv(Prefs.maliBackend(this, id)));   // Compatibility Lab: Basic Mali / FlowState / M6G (env.txt / game env comes later and wins)
+        int mb = Prefs.maliBackend(this, id);
+        env.addAll(Prefs.maliBackendEnv(mb));   // Compatibility Lab: Basic Mali / FlowState / M6G (env.txt / game env comes later and wins)
+        android.util.Log.i("nxnative", "mali-config: title=" + id + " backend=" + Prefs.MALI_BACKENDS[mb] + " requestedFpsCap=" + cap);
         // PEANUTS: the Xbox button label swap (DM_XBOX_LABELS, DM_PAD_LABELLED=2) is removed (owner 2026-11-26); both stay as Advanced switches
         if (Prefs.instancedDraws(this, id)) env.add("DM_VK_INSTANCE=1");   // Game settings › Instanced draws
         if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");   // Game settings › Classic render passes

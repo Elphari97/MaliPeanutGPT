@@ -511,6 +511,12 @@ static int init_once(void) {
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
     vka_rs_init();   // PEANUTS: DM_RES_SCALE, and the device's depth blits said in the log (vka_tex.c vka_resscale.inc)
     vka_present_init();
+    VLOG("mali-effective: staging=%d robust=%d readback_opt=%d upload_opt=%d arch_opt=%d b2t_mirror=%d enc=%d worker=%d",
+         V.mali_staging, f2.features.robustBufferAccess ? 1 : 0,
+         VKA_ENV("DM_VK_MALI_READBACK_OPT", 1) ? 1 : 0,
+         vka_mali_upload_opt_on(), vka_mali_arch_opt_on(),
+         (!V.mali_staging && VKA_ENV("DM_VK_B2T_MIRROR", 1)) ? 1 : 0,
+         VKA_ENV("DM_VK_ENC", 1) ? 1 : 0, VKA_ENV("DM_VK_WORKER", 1) ? 1 : 0);
     return 1;
 }
 int vka_init(void) {

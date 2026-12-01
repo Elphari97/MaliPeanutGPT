@@ -67,6 +67,17 @@ if (!(nxPackEngine in ['fake', 'native'])) throw new GradleException("nxPackEngi
 // shader chain versions (a job translated with other versions starts its translation over, ONDEVICE.md "Versions")
 def repo = file('../..')
 nxGames.each { g -> if (!new File(repo, "dm/games/$g/game.tsv").isFile()) throw new GradleException("nxGames: $g has no profile (dm/games/$g/game.tsv)") }
+// M7C-2: Prevent release/full-stack Peanuts builds from accidentally dropping upstream profiles.
+def nxDevSingleGame = providers.gradleProperty('nxDevSingleGame').getOrElse('false') == 'true'
+if ((nxRelease || nxApp == 'peanuts') && !nxDevSingleGame) {
+    def rtFile = new File(repo, 'peanuts/release-titles.txt')
+    if (rtFile.isFile()) {
+        def expectedTitles = rtFile.readLines('UTF-8').collect { it.trim() }.findAll { it && !it.startsWith('#') }
+        def missingTitles = expectedTitles.findAll { !(it in nxGames) }
+        if (!missingTitles.isEmpty()) throw new GradleException("M7C-2 safeguard: nxGames is missing ${missingTitles.size()} upstream release-titles (${missingTitles.take(5).join(', ')}...); pass -PnxDevSingleGame=true for single-game dev builds")
+        if (!nxGenericHost) throw new GradleException("M7C-2 safeguard: generic host (-PnxGenericHost=true) is required for full upstream Peanuts builds; pass -PnxDevSingleGame=true for single-game dev builds")
+    }
+}
 def tsvRows = { String game, String key -> def t = new File(repo, "dm/games/$game/game.tsv"); t.isFile() ? t.readLines().findAll { it.startsWith(key + '\t') }.collect { it.split('\t') } : [] }
 // PEANUTS begin: game.tsv android_builds <version> ...: the builds of the profile this app builds and plays, when not all of them (Super Mario Bros. Wonder: 1.2.1 only).
 // The launcher then reads the others as any build the profile does not name ("Not one of this build's versions", Build anyway asks first). Without the key: every build row

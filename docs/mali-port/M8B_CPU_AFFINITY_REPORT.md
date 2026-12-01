@@ -28,8 +28,12 @@
 
 | Mode | Samples (`>=45 FPS`) | Avg FPS | 1% Low FPS | GPU p50 / p95 (ms) | Gameplay Power | Energy / Frame | Battery Temp | Crashes |
 |---|---|---|---|---|---|---|---|---|
-| **`Auto`** | `232 / 270` | `59.10` | `47.3` | `12.44 / 14.10` | `6.57 W` | `111.2 mJ` | `34.1 -> 38.4°C` | `0` |
-| **`Balanced`** (`cpu0..6`) | `226 / 260` | **`59.33`** | **`48.5`** | `12.54 / 14.29` | **`6.08 W`** (`-0.49 W`) | **`102.4 mJ`** (`-7.9%`) | `35.0 -> 38.7°C` | `0` |
+| **`Auto`** (`0x00`, 8 cores) | `232 / 270` | `59.10` | `47.3` | `12.44 / 14.10` | `6.57 W` | `111.2 mJ` | `34.1 -> 38.4°C` | `0` |
+| **`Balanced`** (`0x7F`, `cpu0..6`) | `226 / 260` | **`59.33`** | **`48.5`** | `12.54 / 14.29` | **`6.08 W`** (`-0.49 W`) | **`102.4 mJ`** (`-7.9%`) | `35.0 -> 38.7°C` | `0` |
+| **`Custom cpu0..5`** (`0x3F`, 6 cores) | `163 / 195` | `58.70` | `45.7` | `12.44 / 14.54` | `6.38 W` (`+0.30 W`) | `108.7 mJ` | `32.4 -> 36.1°C` | `0` |
 
-- **Finding**: Excluding the 3.73 GHz prime core (`Balanced`, `cpu0..6`) reduced native `1.0x` gameplay power by **`0.49 W`** (`-7.5%`) and energy per frame by **`7.9%`** while improving both average FPS (`+0.23`) and 1% low (`+1.2`).
-- **`Efficiency` / `Performance` / `Custom` A/B**: Pending optional user capture.
+- **Findings**:
+  - `Balanced` (`0x7F`, `cpu0..6`, excluding the 3.73 GHz prime core) reduced native `1.0x` gameplay power by **`0.49 W`** (`-7.5%`) and energy per frame by **`7.9%`** while improving both average FPS (`+0.23`) and 1% low (`+1.2`).
+  - `Custom cpu0..5` (`0x3F`, 6 cores) **regressed** in both performance (`58.70` avg, `45.7` 1% low, longer stalls) and power (`6.38 W` / `108.7 mJ/frame`, higher than `Balanced` despite starting cooler at `32.4°C`) due to thread contention on only 2 performance cores (`cpu4..5`). Per the P4 stopping rule, further core reduction (`cpu0..4`) was **stopped**.
+  - **Preset Audit Note**: In `CpuAffinity.java:132`, `MODE_EFFICIENCY` (`k.maxKhz < maxFreq`) currently resolves to `0x7F` (`cpu0..6`), identical to `Balanced` on 3-cluster SoCs.
+- **Selected Preferred Configuration**: **`Balanced` (`cpu0..6`)**, pending full-match sustained validation.

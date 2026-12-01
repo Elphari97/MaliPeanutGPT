@@ -74,9 +74,15 @@
 - **Driver/Telemetry Observed in Logs**:
   - `[vk] pace`: `thermal 0`, `headroom 0.31 – 0.34` (M7B) / `0.48 – 0.50` (M6G); `ADPF span against 16.7 ms`; CPU cluster frequencies active (`1000–1400 / 1700–1900 / 1900–2400 MHz`).
   - `GPU MHz not readable` on stock non-root Mali driver (`[vk] pace`).
-- **ADB Battery Sensor Probe (Idle Baseline on `IJKJ6PBY55PZRWWW`)**:
-  - `dumpsys battery`: `temperature: 367` (`36.7°C`), `voltage: 3801 mV`, `status: 2` (USB charging), `level: 37%`.
-- **Non-Root Measurement Limits**: Per-rail SoC wattage (`GPU W` vs `CPU W`) and GPU clock (`GPU MHz`) are not exposed to unprivileged user-space on stock Xiaomi 15T Pro. Sustained match power/thermal testing must rely on `dumpsys battery` temperature/voltage/current deltas and ADPF `headroom` (Gate H).
+- **ADB Battery Sensor Probe (`IJKJ6PBY55PZRWWW`)**:
+  - Idle baseline: `dumpsys battery` -> `temperature: 367` (`36.7°C`), `voltage: 3801 mV`, `level: 37%` (USB charging).
+  - Post-~10 min RC1 FC27 session (`0100C49025D3E000-20261201-163657.log`, `30,900+` frames): `temperature: 436` (**`43.6°C`**), `voltage: 3757 mV`, `level: 33%`.
+  - **Observed Thermal Drift (RC1 `f15675` -> `f30766`)**:
+    - `GPU busy p50/p90`: `12.7 / 14.8 ms` -> **`14.6 / 15.9 ms`** (`+1.9 ms` on GPU p50 as temperature climbed to `43.6°C`).
+    - `CPU MHz`: `1300 / 1300 / 1900` -> `1300 / 1300 / 1500 MHz` (big core throttled `-400 MHz`).
+    - `ADPF headroom`: `0.28` (menu) -> `0.46` (mid-match) -> **`0.55`** (43.6°C).
+    - Steady gameplay FPS: `56.0 fps` -> **`53.3–54.0 fps`** (`5,336` steady longframes: `GPU 3,339`, `Replay 1,294`, `GuestWait 696`).
+- **Non-Root Measurement Limits**: Per-rail SoC wattage (`GPU W` vs `CPU W`) and GPU clock (`GPU MHz`) are not exposed to unprivileged user-space on stock Xiaomi 15T Pro.
 
 ---
 

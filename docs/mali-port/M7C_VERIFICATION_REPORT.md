@@ -28,9 +28,9 @@
 | Gate | Description | Status | Notes |
 |---|---|---|---|
 | Baseline M7B Kick Off 60 FPS (`de2fa073`) | FC27 Kick Off, M6G default, no `env.txt` | **PASSED (M7B)** | `56.07 FPS avg`, `25.08 FPS 1% low`, `GPU p50/p95 12.58/16.83 ms`, `CPU recording 14.2 ms`, `7,883/7,883` shaders, `0` crashes (`0100C49025D3E000-20261201-161354.log`). |
-| **Gate F** | Two consecutive FC27 Kick Off matches at native 60 FPS without crash (RC1 APK) | **PENDING** | Needs on-device user test on `v0.5-preview-rc1`. |
+| **Gate F** | Two consecutive FC27 Kick Off matches at native 60 FPS without crash (RC1 APK) | **PARTIAL (1 match / 30,900+ frames, thermal stop)** | Ran `0100C49025D3E000-20261201-163657.log` (~10 min, `30,900+` frames, `0` crashes, `0` `GROUP_ERROR_FATAL`, `[vk] mali-effective: staging=1 robust=1 readback_opt=1 upload_opt=1 arch_opt=1 b2t_mirror=0 enc=1 worker=1`). Stopped after 1 match because battery reached `43.6°C`. |
 | **Gate G** | Manager Mode gameplay, menus, and transitions | **PENDING** | Needs on-device user test on `v0.5-preview-rc1`. |
-| **Gate H** | Sustained thermal and power consumption measurements | **PENDING** | ADB battery probe baseline at idle (`36.7°C`, `3801 mV`); sustained match measurement needed. |
+| **Gate H** | Sustained thermal and power consumption measurements | **OBSERVED (Thermal Limit Reached)** | Idle `36.7°C` (`3801 mV`, `37%`) -> after ~10 min (`f30900`): `43.6°C` (`3757 mV`, `33%`, USB-connected). Observed thermal drift in `[vk] pace`: `GPU p50` rose `12.7 -> 14.6 ms`, big CPU `1900 -> 1500 MHz`, `headroom 0.28 -> 0.55`, steady FPS `56.0 -> 53.3 FPS`. |
 | **Gate K** | Prepare pause/resume and interruption recovery | **PENDING** | Needs on-device user test on `v0.5-preview-rc1`. |
 | Launch/Lifecycle | Cold/warm launch, repeated exit/relaunch, background/foreground, upgrade install | **PENDING** | Upgrade install succeeded via ADB; full lifecycle run pending user test. |
 

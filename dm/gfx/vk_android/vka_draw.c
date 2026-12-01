@@ -1965,6 +1965,26 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
     for (int st = 0; st < VKA_NSTAGE; st++) {
         const vka_shader *s = sh[st]; if (!s || !s->rs_fetch || (st == 1 && d->rast_discard)) continue;
         const vka_res *r = g_wk.r[st]; int n = g_wk.n[st], ns = 0, nu = 0, same = 1, mixed = 0; uint32_t w = 0, h = 0;
+        if (VKA_ENV("DM_VK_MALI_RS_RECOVER", 1)) {
+            int has_s = 0, can_u = 0;
+            for (int i = 0; i < n; i++) {
+                if (r[i].what != VKA_R_TEX || !r[i].tid || (r[i].dim & (DMSH_VK_DIM_MASK | DMSH_VK_DIM_ARRAY | DMSH_VK_DIM_MS)) != 1) continue;
+                if ((i && r[i - 1].binding == r[i].binding) || (i + 1 < n && r[i + 1].binding == r[i].binding)) continue;
+                if (!vkrs_fb_has(&s->rs_fb, r[i].binding)) continue;
+                vka_img *im = vka_tex_id_img(r[i].tid, g_cb); if (!im) continue;
+                if (im->rsc) has_s = 1; else if (vka_tex_rs_can(im)) can_u = 1;
+            }
+            if (has_s && can_u) {
+                vka_rp_end();
+                for (int i = 0; i < n; i++) {
+                    if (r[i].what != VKA_R_TEX || !r[i].tid || (r[i].dim & (DMSH_VK_DIM_MASK | DMSH_VK_DIM_ARRAY | DMSH_VK_DIM_MS)) != 1) continue;
+                    if ((i && r[i - 1].binding == r[i].binding) || (i + 1 < n && r[i + 1].binding == r[i].binding)) continue;
+                    if (!vkrs_fb_has(&s->rs_fb, r[i].binding)) continue;
+                    vka_img *im = vka_tex_id_img(r[i].tid, g_cb);
+                    if (im && !im->rsc && vka_tex_rs_can(im)) vka_tex_rs_up(im, g_cb);
+                }
+            }
+        }
         for (int pass = 0; pass < 2; pass++) {
             ns = nu = 0; same = 1; w = h = 0;
             for (int i = 0; i < n; i++) {
@@ -1973,7 +1993,16 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
                 if (!vkrs_fb_has(&s->rs_fb, r[i].binding)) continue;                                                                                // only sampled by normalized coordinates: right at any scale (#703)
                 vka_img *im = vka_tex_id_img(r[i].tid, g_cb); if (!im) continue;
                 if (pass && im->rsc) { vka_rs_st.ctx_key = s->key; if (!vka_tex_rs_down(im, g_cb, RS_WHY_FETCH_MIX)) vka_rs_st.skip++; vka_rs_st.ctx_key = 0; }
-                if (im->rsc) { ns++; if (w && (w != im->w || h != im->h)) same = 0; w = im->w; h = im->h; } else nu++;
+                if (im->rsc) { ns++; if (w && (w != im->w || h != im->h)) same = 0; w = im->w; h = im->h; }
+                else {
+                    nu++;
+                    if (!pass && ns > 0) {
+                        static _Atomic int n_fmn;
+                        if (atomic_fetch_add(&n_fmn, 1) < 12)
+                            VLOG("res-fetch-mix-nu: shader %016llx unscaled serial %llu %ux%u fmt=%#x(vk%d) flags=%#x lvl=%u mode=%d",
+                                 (unsigned long long)s->key, (unsigned long long)im->serial, im->d.width, im->d.height, im->d.format, im->f.vk, im->d.flags, im->levels, im->mode);
+                    }
+                }
             }
             if (pass || !ns || !nu) break;
             mixed = 1; vka_rs_st.fd_mixed++; vka_rp_end();   // a mix: the second round scales the scaled ones down (no pass open)

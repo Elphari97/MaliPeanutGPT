@@ -163,8 +163,24 @@ static void ds_forget(void);   // PEANUTS(upstream-candidate) (below)
 static void drv_memo_reset(void);
 static void rp_miss_reset(void);   // g_miss_n, below: a submission's draws start the render-area miss count again
 static void tbc_reset(void);   // PEANUTS: (below)
+// M8B-2b: Submission-scoped buffer descriptor cache for Mali staging (DM_VK_MALI_SW_CACHE=1).
+// Eliminates redundant segment lookups, g_tmu scans, and g_mali_ivs checks for unchanged (addr, size, storage)
+// bindings within the same submission when no g_gw, shadow-invalidation, segment-unplace, or UB.seq change occurred.
+#define SW_BUF_CACHE_N 256
+typedef struct {
+    uint64_t addr, size, sub, gw_ep;
+    uint32_t iv_gen, seg_gen, ub_seq;
+    uint8_t storage, valid;
+    VkDescriptorBufferInfo bi;
+} sw_buf_ent_t;
+static sw_buf_ent_t g_sw_buf[SW_BUF_CACHE_N];
+static uint64_t g_sw_sub = 1, g_sw_hit, g_sw_miss;
+static int g_sw_cache_on = 1;
+
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
+    g_sw_sub++;
+    g_sw_cache_on = V.mali_staging && VKA_ENV("DM_VK_MALI_SW_CACHE", 1);
     rp_miss_reset();
     vka_mali_sync_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
@@ -1072,7 +1088,22 @@ int vka_mesh_on(void) { return V.mesh && !V.memu; }
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
-    vka_tex_gw_sync_cpu_to_gpu_src(addr, size, vka_mali_upload_opt_on() ? 1 : 0, M6E_SRC_UBO);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
+    int ro_opt = vka_mali_upload_opt_on() ? 1 : 0;
+    uint64_t gw_ep = 0; uint32_t iv_gen = 0, seg_gen = 0; sw_buf_ent_t *ce = NULL;
+    if (g_sw_cache_on && ro_opt) {
+        gw_ep = vka_tex_gw_epoch();
+        iv_gen = vka_mali_iv_gen();
+        seg_gen = atomic_load_explicit(&vka_seg_gen, memory_order_relaxed);
+        ce = &g_sw_buf[((addr * 0x9e3779b97f4a7c15ull) ^ size) & (SW_BUF_CACHE_N - 1)];
+        if (ce->valid && ce->sub == g_sw_sub && ce->gw_ep == gw_ep && ce->iv_gen == iv_gen &&
+            ce->seg_gen == seg_gen && ce->ub_seq == UB.seq && !ce->storage && ce->addr == addr && ce->size == size) {
+            g_sw_hit++;
+            *bi = ce->bi;
+            return 1;
+        }
+        g_sw_miss++;
+    }
+    vka_tex_gw_sync_cpu_to_gpu_src(addr, size, ro_opt, M6E_SRC_UBO);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     VkBuffer b; VkDeviceSize o;
     uint64_t run = vka_gpu_addr_run(addr, size, &b, &o);
     if (UB.n && ub_overlaps(addr, run ? run : size)) {
@@ -1083,7 +1114,11 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         UB.m_valid = 1; UB.m_seq = UB.seq; UB.m_addr = addr; UB.m_size = sz; UB.m_span = s;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
-    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
+    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) {
+        *bi = (VkDescriptorBufferInfo){b, o, run};
+        if (ce) *ce = (sw_buf_ent_t){addr, size, g_sw_sub, gw_ep, iv_gen, seg_gen, UB.seq, 0, 1, *bi};
+        return 1;
+    }
     vka_span s; if (!vka_scratch(size, V.ub_align, &s)) return 0;
     if (!cpu_read(addr, s.ptr, size)) { memset(s.ptr, 0, size); VRED_ONCE("uniform buffer at %#llx is not readable: it reads zeros", (unsigned long long)addr); }
     else if (run) VRED_ONCE("uniform buffer at %#llx is not %llu-byte aligned: bound as a copy of the CPU's bytes", (unsigned long long)addr, (unsigned long long)V.ub_align);
@@ -1339,6 +1374,20 @@ static void rt_peek(const char *what, int i, const tex_t *t, const vka_img *im, 
          im ? (unsigned long long)im->serial : 0ULL, im ? (const void *)im->mem : NULL, im ? im->w : 0, im ? im->h : 0, im ? im->layers : 0, im ? im->levels : 0);
 }
 static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
+    uint64_t gw_ep = 0; uint32_t iv_gen = 0, seg_gen = 0; sw_buf_ent_t *ce = NULL;
+    if (g_sw_cache_on) {
+        gw_ep = vka_tex_gw_epoch();
+        iv_gen = vka_mali_iv_gen();
+        seg_gen = atomic_load_explicit(&vka_seg_gen, memory_order_relaxed);
+        ce = &g_sw_buf[((addr * 0x9e3779b97f4a7c15ull) ^ size ^ 1ull) & (SW_BUF_CACHE_N - 1)];
+        if (ce->valid && ce->sub == g_sw_sub && ce->gw_ep == gw_ep && ce->iv_gen == iv_gen &&
+            ce->seg_gen == seg_gen && ce->ub_seq == UB.seq && ce->storage == 1 && ce->addr == addr && ce->size == size) {
+            g_sw_hit++;
+            *bi = ce->bi;
+            return 1;
+        }
+        g_sw_miss++;
+    }
     VkBuffer b; VkDeviceSize o;
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
@@ -1347,7 +1396,9 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     vka_tex_gw_sync_cpu_to_gpu_src(addr, sync_sz, 1, M6E_SRC_SSBO);   // Mali staging: sync guest RAM into shadow buffer before the GPU reads it
     uint64_t desc_range = size ? (size <= run ? size : run) : (V.mali_staging ? sync_sz : run);
     if (V.mali_staging && desc_range > sync_sz) desc_range = sync_sz;
-    *bi = (VkDescriptorBufferInfo){b, o, desc_range}; return 1;
+    *bi = (VkDescriptorBufferInfo){b, o, desc_range};
+    if (ce) *ce = (sw_buf_ent_t){addr, size, g_sw_sub, gw_ep, iv_gen, seg_gen, UB.seq, 1, 1, *bi};
+    return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
 // bytes binds the same scratch span (DM_VK_DRV_MEMO, live, default 1). Each draw used to fill a fresh 2.5 KB span per segment it reads (memset and fill into scratch, under
@@ -1851,13 +1902,15 @@ static struct { uint64_t *w; size_t n, cap; } g_pd[2];
 static uint64_t g_pd_skip, g_pd_push, g_pd_skip_all, g_pd_push_all, g_pd_delta_w, g_pd_delta_all;
 // The replay statistics' line: driver segments bound again (DM_VK_DRV_MEMO) and pushes skipped (DM_VK_PUSH_DEDUP) since the last line
 void vka_drv_memo_stats(char *b, size_t n) {
-    static uint64_t h0, m0, s0, p0;
+    static uint64_t h0, m0, s0, p0, sh0, sm0;
     uint64_t h = g_dm_hit - h0, m = g_dm_miss - m0, sk = g_pd_skip_all - s0, pu = g_pd_push_all - p0;
-    h0 = g_dm_hit; m0 = g_dm_miss; s0 = g_pd_skip_all; p0 = g_pd_push_all;
-    if (!h && !m && !sk && !pu) { if (n) b[0] = 0; return; }
+    uint64_t sh = g_sw_hit - sh0, sm = g_sw_miss - sm0;
+    h0 = g_dm_hit; m0 = g_dm_miss; s0 = g_pd_skip_all; p0 = g_pd_push_all; sh0 = g_sw_hit; sm0 = g_sw_miss;
+    if (!h && !m && !sk && !pu && !sh && !sm) { if (n) b[0] = 0; return; }
     snprintf(b, n, "descriptors: driver segments %.0f %% the same bytes as the draw before (bound again: DM_VK_DRV_MEMO); push descriptor sets %.0f %% skipped as the same (DM_VK_PUSH_DEDUP); "
-             "partial pushes (DM_VK_PUSH_DELTA) wrote %.0f %% of their descriptors", h + m ? 100.0 * h / (double)(h + m) : 0.0, sk + pu ? 100.0 * sk / (double)(sk + pu) : 0.0,
-             g_pd_delta_all ? 100.0 * g_pd_delta_w / (double)g_pd_delta_all : 0.0);
+             "partial pushes (DM_VK_PUSH_DELTA) wrote %.0f %% of their descriptors; sw_cache %.0f %% hit (%llu/%llu)", h + m ? 100.0 * h / (double)(h + m) : 0.0, sk + pu ? 100.0 * sk / (double)(sk + pu) : 0.0,
+             g_pd_delta_all ? 100.0 * g_pd_delta_w / (double)g_pd_delta_all : 0.0,
+             sh + sm ? 100.0 * sh / (double)(sh + sm) : 0.0, (unsigned long long)sh, (unsigned long long)(sh + sm));
     g_pd_delta_w = g_pd_delta_all = 0;
 }
 static VkWriteDescriptorSet g_dw[VKA_DESC_MAX] /* PEANUTS */; static uint32_t g_dwn;   // the writes that changed (push_same returns 2)

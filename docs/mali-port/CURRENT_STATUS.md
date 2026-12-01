@@ -1,6 +1,9 @@
 # Current Status
 
-- **Branch**: `m7a-upstream-019-fullstack` (`0.6-m8b-0b3r`)
+- **Branch**: `m7a-upstream-019-fullstack` (`0.6-m8b-2b`)
+- **M8B-2b Stage Writes Optimization**: **Completed & Verified (`-23.3%` `stage_writes`)**
+  - `DM_VK_MALI_SW_CACHE=1` (`vka_draw.c`, `vka_tex.c`, `vka_mem.c`) caches UBO/SSBO descriptors per submission (`65%` hit rate, `806,218 / 1,246,188`), reducing matched Kick Off `stage_writes` from `6.05 us` to **`4.64 us/draw`** (`-23.3%`) and `draw path` from `14.78 us` to **`12.26 us/draw`** (`-17.1%`) at native `1.0x` (`59.10 FPS` avg, `47.3` 1% low, `6.57 W`, `0` crashes).
+  - Archived & installed `MaliPeanutGPT-0.6-m8b-2b-debug.apk` (`94,793,842` B, SHA-256 `735BF1D6...`, `87/87` profiles, `libnxhost.so`).
 - **M8B-0B3R Full Profile Restoration**: **Completed & Verified (`87/87` profiles)**
   - Fixed `android/app/build.gradle` and `scripts/mali_build.ps1` so full-profile generic-host builds (`libnxhost.so`, `87/87` `.profile.bin` + `.seed`, native packer) are mandatory by default unless `-PnxDevSingleGame=true` is explicitly passed; added `dm/tools/verify_apk.py` post-build APK verification and `BuildConfig.NX_PROFILE_COUNT` / `NX_MILESTONE` startup identity logging.
   - Archived & installed `MaliPeanutGPT-0.6-m8b-0b3r-debug.apk` (`94,793,798` B, SHA-256 `26851A1D...`) on Xiaomi 15T Pro (`dev.nxnative.peanutmali.m7a.fullstack`, `versionName=0.6-m8b-0b3r`).

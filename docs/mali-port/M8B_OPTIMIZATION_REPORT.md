@@ -26,6 +26,20 @@
 
 ---
 
+## M8B-2b: Stage Writes Optimization (`DM_VK_MALI_SW_CACHE=1`)
+
+- **Measured Bottleneck (`0.6-m8b-0b3` at `1.0x`, Kick Off `f2270..f4324`)**:
+  - `stage_writes` (`writes`): **`5.81–7.03 us/draw`** (median **`6.05 us/draw`**), of which `15.3 images` = `1.73–2.19 us` and `driver segments` = `0.40–0.45 us`. The remaining **`~3.8 us/draw`** came from repeating `vka_tex_gw_sync_cpu_to_gpu()`, `g_tmu` mutex + `g_ngw` scan, `vka_gpu_addr_run()`, and `g_mali_ivs` search for unchanged UBO/SSBO bindings within the same submission.
+- **Change (`vka_draw.c`, `vka_tex.c`, `vka_mem.c`, `vka.h`, `vka_ctl.c`, `docs/env_switches.tsv`)**:
+  - Added `DM_VK_MALI_SW_CACHE=1` (default `1` when `V.mali_staging` is active, independently reversible via `DM_VK_MALI_SW_CACHE=0`): a 256-entry submission-scoped direct-mapped buffer descriptor cache (`g_sw_buf`) for `ubo_desc()` and `ssbo_desc()`, keyed by `(addr, size, storage, sub, gw_epoch, iv_gen, seg_gen, ub_seq)`.
+  - Preserves `vka_tex_gw_opaque()` on `DMSH_VK_BF_RW` SSBOs, `UB.seq` inline updates, `vka_seg_gen` segment unplace invalidation, and `g_mali_iv_gen` shadow invalidation.
+- **Measured Result (`0.6-m8b-2b` at `1.0x`, `m8b-2b-1x.log` + `m8b-2b-1x-power.csv`, `232` gameplay samples)**:
+  - `sw_cache`: **`65%` hit rate** (`806,218 / 1,246,188` buffer descriptor lookups).
+  - Matched Kick Off steady frames (`f2662..f4457` vs `0b3` `f2270..f4324`): `stage_writes` (`writes`) dropped from `5.81–7.03 us` (median **`6.05 us`**) to **`4.31–5.18 us`** (median **`4.64 us`**, **`-23.3%`**), and total `draw path` dropped from `14.04–16.45 us` (median `14.78 us`) to **`11.61–13.32 us`** (median **`12.26 us`**, **`-17.1%`**).
+  - Gameplay (`>=45 FPS`, `232` samples): **`59.10 FPS` avg**, `47.3 FPS` 1% low, **`6.57 W`** avg (`111.2 mJ/frame`, temp `34.1 -> 38.4°C`), `0` crashes, `0` `SIGSEGV`, `0` `GROUP_ERROR_FATAL`.
+
+---
+
 ## M8B-3 / M8B-4 / M8B-5 / M8B-6 Source Audits (Upstream 0.1.9 Baseline)
 
 - **M8B-3 Barrier Deduplication**: `DM_VK_BAR_KEEP=1` is already active (`13.0 / 16.0` in-pass barriers kept inside the render pass; only `3.0` end the pass due to genuine feedback/memory hazards). Blindly removing remaining barriers risks Mali TBDR alias/RAW corruption; kept intact.

@@ -268,6 +268,7 @@ int vka_mali_upload_opt_on(void);
 void vka_mali_set_arch_opt_override(int mode);
 int vka_mali_arch_opt_on(void);
 void vka_mali_sync_reset(void);
+uint32_t vka_mali_iv_gen(void);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);                             // invalidate Mali shadow sync cache
 
 // ---------- Textures (vka_tex.c) ----------
@@ -708,6 +709,7 @@ void vka_tex_gw_update(uint64_t dst, uint64_t n, const void *data);
 void vka_tex_gw_opaque(uint64_t dst, uint64_t n);   // bytes the host does not know at recording (shader stores, texture → buffer copies)
 void vka_tex_gw_tbuf(uint64_t dst, uint64_t n);   // PEANUTS: an opaque write made by stores through a storage texel buffer (vka_tbuf.h)
 uint64_t vka_tex_gw_seq(void);   // PEANUTS: the newest GPU write's sequence number
+uint64_t vka_tex_gw_epoch(void); // M8B-2b: lock-free monotonic epoch bumped on g_gw mutations
 int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq);   // PEANUTS: a GPU write recorded after seq overlaps the range
 int vka_tex_gw_pending_fence(uint64_t addr, uint64_t n, uint64_t since_seq, int *need_flush, uint64_t *wait_fence);
 int vka_tex_gw_tbuf_pending(uint64_t addr, uint64_t n);   // PEANUTS: 1 = such a write over [addr, addr + n) is not done yet: the CPU does not have its bytes

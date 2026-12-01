@@ -1597,6 +1597,8 @@ static void mali_sync_ro_subtract_gpu_auth(uint64_t addr, uint64_t size) {
     for (int i = 0; i < nup; i++) mali_sync_dir(up[i].lo, up[i].hi - up[i].lo, 1);
 }
 
+uint32_t vka_mali_iv_gen(void) { return atomic_load_explicit(&g_mali_iv_gen, memory_order_relaxed); }
+
 void vka_mali_sync_reset(void) {
     vka_mali_ft_rec(M6DF_FT_RESET, (uint16_t)atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed), 0, 0);
     if (atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed) > 0)

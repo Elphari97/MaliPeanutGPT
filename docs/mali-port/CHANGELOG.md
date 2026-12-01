@@ -1,5 +1,9 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-2b` — M8B-2b Stage Writes Optimization (`DM_VK_MALI_SW_CACHE=1`)
+- **Submission-Scoped Buffer Descriptor Cache (`vka_draw.c`, `vka_tex.c`, `vka_mem.c`, `vka.h`, `vka_ctl.c`, `docs/env_switches.tsv`)**: Added `DM_VK_MALI_SW_CACHE=1` (default `1` on `V.mali_staging`) caching `ubo_desc()` and `ssbo_desc()` results per submission keyed by `(addr, size, storage, sub, gw_epoch, iv_gen, seg_gen, ub_seq)` while preserving `vka_tex_gw_opaque()` on `DMSH_VK_BF_RW` SSBOs.
+- **Verified on Xiaomi 15T Pro (`1.0x`, `87/87` profiles)**: `sw_cache 65%` hit (`806,218/1,246,188`), `stage_writes` reduced `6.05 -> 4.64 us/draw` (`-23.3%`), `draw path` reduced `14.78 -> 12.26 us/draw` (`-17.1%`), `59.10 FPS` avg (`47.3` 1% low), `6.57 W`, `0` crashes.
+
 ## `0.6-m8b-0b3r` — M8B-0B3R Full Game Profile Restoration & Build Safeguards
 - **Full-Profile Safeguards (`android/app/build.gradle`, `scripts/mali_build.ps1`, `dm/tools/verify_apk.py`, `GameActivity.java`)**: Closed the loophole where builds without `-PnxApp=peanuts` defaulted `nxGenericHost` to `false` and skipped the `peanuts/release-titles.txt` inventory check. Full-profile generic-host builds (`87/87` `.profile.bin` + `.seed`, `libnxhost.so`, native packer) are now enforced by default; single-game dev builds require explicit `-PnxDevSingleGame=true` / `-SingleGameDev` and archive separately. Added `dm/tools/verify_apk.py` and `BuildConfig.NX_PROFILE_COUNT` / `NX_MILESTONE` startup logging.
 - **Verified APK**: `MaliPeanutGPT-0.6-m8b-0b3r-debug.apk` (`94,793,798` B, SHA-256 `26851A1D...`, `87/87` profiles, `libnxhost.so`, native packer) installed on Xiaomi 15T Pro (`dev.nxnative.peanutmali.m7a.fullstack`).

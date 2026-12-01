@@ -887,10 +887,13 @@ static int m5c_gw_span_cmp(const void *a, const void *b) {
     return x->lo < y->lo ? -1 : x->lo > y->lo ? 1 : 0;
 }
 static gw_t *g_gw; static int g_ngw, g_gwcap; static uint64_t g_gwseq = 1, g_gw_over, g_gw_late;
+static _Atomic uint64_t g_gw_epoch = 1;
+uint64_t vka_tex_gw_epoch(void) { return atomic_load_explicit(&g_gw_epoch, memory_order_relaxed); }
 static uint64_t g_gw_done;   // PEANUTS: (under g_tmu) vka_done() as the last vka_tex_prepare read it for the done writes it dropped (vka_tex_gw_tbuf_pending)
 static _Atomic int g_gw_tb;   // PEANUTS: the entries of g_gw that are a storage texel buffer's stores (GW_OPAQUE with value 1: vka_tex_gw_tbuf), so vka_tex_gw_tbuf_pending need not look when there is none. Changed under g_tmu
 uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
 static void gw_add_locked(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t value, const void *data) {
+    atomic_fetch_add_explicit(&g_gw_epoch, 1, memory_order_relaxed);
     if (g_ngw == g_gwcap) { g_gwcap = g_gwcap ? 2 * g_gwcap : 256; g_gw = realloc(g_gw, (size_t)g_gwcap * sizeof *g_gw); }
     if (kind == GW_OPAQUE)   // the same range again in this submission (a storage buffer bound by draw after draw): one entry, at the newest place
         for (int i = g_ngw - 1; i >= 0 && i >= g_ngw - 16 && !g_gw[i].fence; i--) if (g_gw[i].kind == GW_OPAQUE && g_gw[i].lo == dst && g_gw[i].hi == dst + n) {
@@ -1076,6 +1079,7 @@ void vka_tex_gw_reconcile_done(uint64_t addr, uint64_t size) {
 }
 void vka_tex_gw_drop_pool_range(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || !g_ngw) return;
+    atomic_fetch_add_explicit(&g_gw_epoch, 1, memory_order_relaxed);
     uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
     uint64_t done = vka_done();
     pthread_mutex_lock(&g_tmu);
@@ -1226,10 +1230,12 @@ static void gml_entry(void *arg, int k) {   // the bitmap: table entry k (1 + th
     uint64_t a = c->lo[k - 1], b = c->hi[k - 1];
     for (int j = g_ngw - 1; j >= 0 && j >= g_ngw - 32; j--) if (g_gw[j].kind == GW_OPAQUE && g_gw[j].lo <= a && g_gw[j].hi >= b) return;
     gw_grow(); g_gw[g_ngw++] = (gw_t){a, b, 0, g_gwseq++, c->fence, GW_OPAQUE, 0, NULL}; g_gml_pages += (b - a) >> 12;
+    atomic_fetch_add_explicit(&g_gw_epoch, 1, memory_order_relaxed);
 }
 static void gml_page(void *arg, uint64_t a) {   // the page-hash set of an older ABI: the 4 KiB page at a was written
     gml_ctx *c = arg;
     gw_grow(); g_gw[g_ngw++] = (gw_t){a, a + 4096, 0, g_gwseq++, c->fence, GW_OPAQUE, 0, NULL}; g_gml_pages++;
+    atomic_fetch_add_explicit(&g_gw_epoch, 1, memory_order_relaxed);
 }
 static void gml_poll(void) {   // caller holds g_tmu
     uint64_t done = vka_done();

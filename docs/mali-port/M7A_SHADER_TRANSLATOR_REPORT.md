@@ -7,24 +7,24 @@
 
 ## 1. Version & Chain Synchronization
 
-| Identifier | 0.1.7 Baseline (`719d4f7b`) | 0.1.9 Integrated (`21d82420`) |
-|---|---|---|
-| `DMSH_CHAIN` (`dmsh_chain.h`) | `cdcf140b1558` | `f36b2a1bcf19` |
-| `DMSH_VK_CHAIN` (`dmsh_chain_vk.h`) | `c679ddfbc5db` | `c1eff1d2d8c1` |
-| `DMSH_VK_ABI` (`dmsh_chain_vk.h`) | `3d4e8bb1e1e8` | `288a138fa7d1` |
-| `Ryujinx.Graphics.Shader.dll` | 852,480 bytes | 854,016 bytes (adds `BindlessElimination.cs`) |
-| `dmsh_chain.py --check` | Passed | **Passed** |
+| Identifier | 0.1.7 Baseline (`719d4f7b`) | 0.1.9 Integrated (`21d82420`) | Verified In |
+|---|---|---|---|
+| `DMSH_CHAIN` | `cdcf140b1558` | `f36b2a1bcf19` | `dm/gfx/nvn/dmsh_chain.h` & `BuildConfig.java` |
+| `DMSH_VK_CHAIN` | `c679ddfbc5db` | `c1eff1d2d8c1` | `dm/gfx/nvn/dmsh_chain_vk.h` & `BuildConfig.java` |
+| `DMSH_VK_ABI` | `3d4e8bb1e1e8` | `288a138fa7d1` | `dm/gfx/nvn/dmsh_chain_vk.h` & `BuildConfig.java` |
+| `xlate_source` | — | `d8620367e2650772` | `dmsh_chain.lock`, `dmsh_xlate.dll --source-sha`, `BuildConfig.java` |
+| `Ryujinx.Graphics.Shader.dll` | 852,480 bytes | 854,016 bytes (`8a904d81756f9958`) | `dm/gfx/tools/dmsh_xlate_bin/` |
 
 ---
 
-## 2. Desktop & On-Device Translator Status
+## 2. Desktop & On-Device Translator Verification
 
-- **Source & Lock Files**: `dm/gfx/tools/dmsh_chain.lock`, `dm/gfx/tools/dmsh_xlate_bin/`, `dm/gfx/tools/dmsh_xlate/`, `dm/gfx/tools/dmsh_xlate_android/`, and `dm/third_party/ryujinx/` are 100% synchronized with `v0.1.9-1` (`21d82420`).
-- **Desktop Execution Check (`prepare_pc_translator.py`)**:
-  - `dmsh_xlate_bin/dmsh_xlate.dll` failed to execute on this Windows host with exit code `2147516566` (`0x80008096` = `FrameworkMissingFailure`) because only `.NET 8.0.15` and `.NET 9.0.16` are installed (no `.NET 10.0` runtime or `.NET 10.0.114 SDK`).
+- **Desktop Translator (`prepare_pc_translator.py`)**:
+  - `.NET SDK 10.0.114` installed in `C:\Users\lydan\.dotnet10` (resolving previous `FrameworkMissingFailure`).
+  - `prepare_pc_translator.py` verified all 3 locked DLL fingerprints (`dmsh_xlate.dll`, `Ryujinx.Graphics.Shader.dll`, `Ryujinx.Common.dll`) and `xlate_source = d8620367e2650772`.
 - **On-Device Translator (`libdmsh_xlate.so`)**:
-  - `dm/gfx/tools/dmsh_xlate_android/build.sh` requires `.NET 10 SDK` (NativeAOT `linux-bionic-arm64`) + Android NDK. Not built on this host due to missing `.NET 10 SDK`.
-- **Shader Update (`vk_android_upgrade.py`)**:
-  - Integrated and verified via `peanuts/tests/test_shader_upgrade.py` and `test_shader_reuse.py`.
+  - Built in WSL `Ubuntu-24.04` using `.NET SDK 10.0.114` NativeAOT (`linux-bionic-arm64`) + Android NDK `r28b`.
+  - Verified ELF64 AArch64 (`libc.so`, `libdl.so`, `libm.so` only) and `xlate_tree.py --check-lib` (`tree b7dd533fc98c15bc`) both standalone and during Gradle `:nxPackXlateCheck`.
+  - `libSPIRV-Tools-shared.so` (`vulkan-sdk-1.4.363.0`) built and packaged for on-device SPIR-V validation.
 - **Mali Shader Workarounds**:
-  - Runtime SPIR-V patching (`vka_spvpatch.c`, `vka_shader.c`, narrow integer RT format list `vka_fmtlist.h`, subgroup 1-lane handling) is preserved unchanged.
+  - Runtime SPIR-V patching (`vka_spvpatch.c`, `vka_shader.c`, `vka_fmtlist.h`, subgroup 1-lane handling) preserved unchanged.

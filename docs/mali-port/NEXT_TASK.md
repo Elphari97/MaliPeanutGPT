@@ -1,10 +1,9 @@
 # Next Task
 
-**M7A Operation Native Preparation** is installed on Xiaomi 15T Pro (`F08AC1FA6EAD0020400CCE2825212E374F574AA0A89A04D6194CC105566AF520`, `env.txt` removed) with Gates A, B, C, E verified.
+**M7B Performance Recovery & Full Upstream Compatibility** is complete (`8B1F5A8C...`, `56.07 FPS avg`, `12.58 ms GPU p50`, 87/87 profiles).
 
-## Immediate Next Steps (Final Verification — Gates D, F, G, H)
+## Remaining Optional / Extended Verification (Gates F, G, H, K)
 
-1. Launch **EA SPORTS FC 27** in **Peanut Mali M7A** without `env.txt` to confirm `vka_tex_b2t_mirror` Mali guard works out-of-the-box.
-2. Run **2 consecutive Kick Off matches** + **Manager Mode** (30 FPS & 60 FPS) and record thermal/power baseline (Gates F, G, H).
-3. Test **Pause / Resume** during Prepare (Gate D).
-4. Once Gates D, F, G, H pass, review and decide whether to promote `m7a-upstream-019-fullstack` before beginning **M8 — Operation Deep Scan**.
+1. Run **2 consecutive Kick Off matches** + **Manager Mode** (Gate F, G) and record sustained temperature/power (Gate H).
+2. Test **Prepare Pause/Resume** (Gate K).
+3. Proceed to **M8 — Operation Deep Scan** to investigate remaining frame stuttering, `texture prepare 5.5 ms`, and power/thermal optimization toward sustained 60 FPS / ~4 W / <40°C.

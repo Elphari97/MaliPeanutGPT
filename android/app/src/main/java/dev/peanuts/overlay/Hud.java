@@ -46,6 +46,16 @@ public final class Hud {
     private static final float GIB = 1024f * 1024f * 1024f;
 
     private static volatile String driver;
+    private static volatile dev.nxnative.android.PowerMonitor.Snapshot powerSnap;
+    private static volatile float resScale = 1.0f;
+    private static volatile String cpuAffinity = "auto", maliBackend = "M6G";
+
+    public static void powerInfo(dev.nxnative.android.PowerMonitor.Snapshot s, float scale, String affinity, String backend) {
+        powerSnap = s;
+        if (scale > 0f) resScale = scale;
+        if (affinity != null && !affinity.isEmpty()) cpuAffinity = affinity;
+        if (backend != null && !backend.isEmpty()) maliBackend = backend;
+    }
     private static final float[] frames = new float[WINDOW];
 
     @SuppressWarnings("deprecation")
@@ -152,6 +162,26 @@ public final class Hud {
         }
         String drv = driver;
         if (item(c, "driver") && drv != null) rows.add(new Row("DRV", drv));
+        dev.nxnative.android.PowerMonitor.Snapshot pwr = powerSnap;
+        if (item(c, "power") && pwr != null) {
+            if (pwr.charging) {
+                rows.add(new Row("PWR", "CHG (USB)"));
+            } else if (pwr.valid) {
+                String p5 = Double.isNaN(pwr.avg5sW) ? "--" : String.format(Locale.ROOT, "%.1f", pwr.avg5sW);
+                rows.add(new Row("PWR", String.format(Locale.ROOT, "%.2fW (5s %s)", pwr.instantW, p5)));
+                if (!Double.isNaN(pwr.sessionAvgW)) {
+                    String pk = Double.isNaN(pwr.peakW) ? "" : String.format(Locale.ROOT, " pk%.1f", pwr.peakW);
+                    rows.add(new Row("AVG", String.format(Locale.ROOT, "%.2fW%s", pwr.sessionAvgW, pk)));
+                }
+                if (pwr.energyWh > 0 || !Double.isNaN(pwr.mjPerFrame)) {
+                    String mj = Double.isNaN(pwr.mjPerFrame) ? "--" : String.format(Locale.ROOT, "%.0fmJ", pwr.mjPerFrame);
+                    rows.add(new Row("ENG", String.format(Locale.ROOT, "%.2fWh %s", pwr.energyWh, mj)));
+                }
+            } else {
+                rows.add(new Row("PWR", "N/A"));
+            }
+            rows.add(new Row("MALI", String.format(Locale.ROOT, "%s %.2fx %s", maliBackend, resScale, cpuAffinity)));
+        }
         boolean hasGraph = false;
         for (Row r : rows) hasGraph |= r.hist != null;
         if (!hasGraph) graphOff();   // no bars in this block: the host paints none

@@ -63,6 +63,7 @@ final class Overlay {
             {"soc", "SoC temperature (hottest CPU / GPU zone)"},   // PEANUTS: SoC temperature (dev.peanuts.overlay.SocTemp)
             {"graph", "Frame time graph and 1% low"},   // PEANUTS: frame time table (dev.peanuts.overlay.Hud)
             {"driver", "GPU driver"},   // PEANUTS: frame time table (Hud)
+            {"power", "Battery Power (W / Wh / mJ)"},   // M8B-0A: real-time discharge power & energy
             {"tag", "Build tag"},
             {"memory", "Memory: the game's and the phone's"},
     };
@@ -99,6 +100,15 @@ final class Overlay {
     private boolean charging;
     private long notedAt;
     private final float[] rate = new float[6];
+    final PowerMonitor powerMon = new PowerMonitor();
+    private volatile float resScale = 1.0f;
+    private volatile String cpuAffinity = "auto", maliBackend = "M6G";
+
+    void setRuntimeContext(float scale, String affinity, String backend) {
+        if (scale > 0f) resScale = scale;
+        if (affinity != null && !affinity.isEmpty()) cpuAffinity = affinity;
+        if (backend != null && !backend.isEmpty()) maliBackend = backend;
+    }
 
     // The memory, read every 2 s on a thread of its own (ActivityManager.getMemoryInfo is a call into the system server; the UI thread only formats what it last read)
     private static ExecutorService memThread;
@@ -204,14 +214,25 @@ final class Overlay {
     CharSequence tick() {
         ticks++;
         boolean fps = Prefs.overlayItem(ctx, "fps"), dot = Prefs.overlayItem(ctx, "throttle"), gpu = Prefs.overlayItem(ctx, "gpu"),
-                cpu = Prefs.overlayItem(ctx, "cpu"), bat = Prefs.overlayItem(ctx, "battery"), mem = Prefs.overlayItem(ctx, "memory");
+                cpu = Prefs.overlayItem(ctx, "cpu"), bat = Prefs.overlayItem(ctx, "battery"), mem = Prefs.overlayItem(ctx, "memory"),
+                pwrOn = Prefs.overlayItem(ctx, "power");
         boolean soc = Prefs.overlayItem(ctx, "soc");   // PEANUTS: SoC temperature (SocTemp)
-        if (!fps && !dot && !gpu && !cpu && !bat && !mem && !soc && !dev.peanuts.overlay.Hud.extra(ctx)) return null;   // PEANUTS: && !soc (SocTemp), graph / driver items (Hud)
+        if (!fps && !dot && !gpu && !cpu && !bat && !mem && !soc && !pwrOn && !dev.peanuts.overlay.Hud.extra(ctx)) return null;   // PEANUTS: && !soc (SocTemp), graph / driver items (Hud)
         if (mem) askMemory();
         if (dot || cpu) readCpu();
         if (dot) { readThermal(); level = level(); note(); }
         if (bat) readBattery();
         boolean fresh = (fps || gpu) && Native.fps(rate);
+        PowerMonitor.Snapshot pwr = pwrOn ? powerMon.sampleIfDue(
+                ctx,
+                fresh ? rate[0] : Float.NaN,
+                fresh ? rate[2] : Float.NaN,
+                fresh ? rate[5] : -1f,
+                -1f,
+                thermal,
+                resScale,
+                cpuAffinity) : null;
+        dev.peanuts.overlay.Hud.powerInfo(pwr, resScale, cpuAffinity, maliBackend);
 
         // One short item a line, so that the block fits in the black bar right of the game's 16:9 picture on a wide phone and stays off the game's own HUD
         SpannableStringBuilder s = new SpannableStringBuilder();
@@ -234,6 +255,11 @@ final class Overlay {
         if (soc) dev.peanuts.overlay.SocTemp.append(s);   // PEANUTS: SoC temperature line (SocTemp)
         if (bat && batLevel >= 0)
             line(s, (Float.isNaN(batTemp) ? "" : String.format(Locale.ROOT, "%.0f°C ", batTemp)) + batLevel + (charging ? "% ⚡\uFE0E" : "%"));
+        if (pwr != null) {
+            if (pwr.charging) line(s, "PWR CHG");
+            else if (pwr.valid) line(s, String.format(Locale.ROOT, "PWR %.1fW (avg %.1fW)", pwr.instantW, Double.isNaN(pwr.sessionAvgW) ? pwr.instantW : pwr.sessionAvgW));
+            else line(s, "PWR N/A");
+        }
         if (mem && memTotal > 0) {   // two short lines, as the others: the game process's resident set, then the phone's RAM in use / total, "low" in red when Android says so
             line(s, MemText.app(rss));
             line(s, MemText.system(memTotal, memAvail));

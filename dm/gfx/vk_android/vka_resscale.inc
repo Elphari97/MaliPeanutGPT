@@ -173,6 +173,12 @@ void vka_rs_stats(char *b, size_t n, double frames) {
                         "shaders made %u: %u with the fetch helper, %u with a fetch or size query and no helper",
                         (unsigned long long)s->skip, nd, (s->conv - p.conv) / frames, (s->fd_all - p.fd_all) / frames, (s->fd_none - p.fd_none) / frames, (s->fd_mixed - p.fd_mixed) / frames,
                         (unsigned)atomic_load(&vka_rs_sh[0]), (unsigned)atomic_load(&vka_rs_sh[1]), (unsigned)atomic_load(&vka_rs_sh[2]));
+    int top_why = -1; uint64_t top_cnt = 0;
+    for (int i = 0; i < RS_WHY_N; i++) if (s->down[i] > top_cnt) { top_cnt = s->down[i]; top_why = i; }
+    const char *reason = (ni == 0 && top_why >= 0) ? g_rs_short[top_why] : (ni == 0 && nd > 0 ? "shape_denied" : (ni > 0 ? "none" : "no_eligible_rt"));
+    double eff_scale = ni > 0 ? (vka_rs_q / 4.0) : 1.0;
+    VLOG("res-diag: requested_scale=%.2f effective_scale=%.2f native_render_extent=1920x1080 scaled_render_extent=%ux%u scaled_render_target_count=%d excluded_render_target_count=%u reason_for_scale_override=%s",
+         vka_rs_q / 4.0, eff_scale, vkrs_dim(1920, vka_rs_q), vkrs_dim(1080, vka_rs_q), ni, nd, reason);
     p = *s;
 }
 // A 1x scratch image for a texel read of a scaled image (rt_gpu): transfer use only, kept and grown; under g_rtmu, whose holder waits for its copy before returning

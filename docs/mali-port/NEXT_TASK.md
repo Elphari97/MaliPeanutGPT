@@ -1,17 +1,11 @@
 # Next Task
 
-**M7C Release Stabilization (`v0.5-preview-rc1`)** and **M8A Operation Deep Scan** are complete on branch `m7a-upstream-019-fullstack`.
-
-## 1. Pending On-Device Extended Verification (Gates F, G, H, K) on `v0.5-preview-rc1`
-
-1. **Gate F**: Launch FC27 on `Peanut Mali v0.5 RC` (without `env.txt`, verify `mali-config` = `M6G`) and play **2 consecutive Kick Off matches** at 60 FPS.
-2. **Gate G**: Test **Manager Mode** gameplay, menus, and transitions.
-3. **Gate H**: Measure sustained device temperature and battery drain (`dumpsys battery` delta + ADPF `headroom`).
-4. **Gate K**: Test **Prepare Pause/Resume** / interruption recovery on a game pack.
-
-## 2. M8B — Targeted Stutter & Power Optimization
-
-Proceed to **M8B** using `docs/mali-port/M8A_DEEP_SCAN_REPORT.md`:
-1. Reduce `vka_tex_prepare()` per-frame CPU cost (`5.5–6.8 ms/frame`).
-2. Optimize `draw path` descriptor set writes & VB/driver-segment state tracking (`11.67 us/draw`).
-3. Investigate Mali TBDR render-pass/barrier coalescing (`39 passes`, `71 barriers`, `GPU p95 16.83 ms`).
+1. **Device Diagnostic Baseline (`0.6-m8b-diag1`)** (once Xiaomi 15T Pro cools `< 38°C`, off-charger / wireless ADB for power):
+   - Verify `PowerMonitor` Watt overlay (`Compact` & `Detailed`) and CSV log accuracy while discharging.
+   - Run FC27 at `1.0x`, `0.75x`, `0.5x` and inspect `[vk] res-diag:` to confirm whether `g_rs_deny` / `RS_WHY_STORAGE` / `RS_WHY_FETCH_MIX` blocks scaling.
+   - Benchmark `Auto` vs `Performance` / `Balanced` / `Efficiency` CPU affinity (`M8B-0C`).
+   - Capture a pitch-edge lighting flicker test with `DM_VK_NANSCAN=1` (`M8B-0D`).
+2. **Proceed to `M8B-1` .. `M8B-6`** (one commit per optimization):
+   - `M8B-1`: `vka_tex_prepare()` fast path (`5.4 ms/frame`).
+   - `M8B-2`: Descriptor & draw path optimization (`16.51 us/draw`).
+   - `M8B-3..6`: Barrier deduplication, Mali TBDR pass consolidation, submission batching, frame pacing.

@@ -482,7 +482,10 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (started && resumedNow && !stopped && !paused) runningDisplayMode.update(this, Native.fpsCapStatus(), Native.frameGenEnabled());
         else runningDisplayMode.clear(this);
         if (stopped || paused) { ui.postDelayed(this::fpsTick, 2000); return; }   // nothing to show: no readings (thermal, battery, the host's counters) while suspended
-        if (started && resumedNow) presentationDeadlineUpdate();   // PEANUTS: reuse the active 500 ms tick, after the mode request
+        if (started && resumedNow) {
+            presentationDeadlineUpdate();   // PEANUTS: reuse the active 500 ms tick, after the mode request
+            CpuAffinity.applyAtRuntime(this, titleId(), "tick");
+        }
         boolean on = overlayOn() && !dev.peanuts.ui.GameScreen.hidesOverlay(this);   // PEANUTS: && !GameScreen.hidesOverlay (the second screen's stats page is up)
         CharSequence t = on ? stats.tick() : null, g = on && dev.peanuts.overlay.Hud.tagOn(this) ? tag.getText() : null;   // PEANUTS: Hud.tagOn (off by default under the pill)
         dev.peanuts.ui.GameScreen.buildTag(tag.getText());   // PEANUTS: the stats page always names the build (whatever the overlay's own tag switch says)
@@ -746,7 +749,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         if (ts != null) env.add("DM_NVN_GPU_TS=" + ts);
         int mb = Prefs.maliBackend(this, id);
         env.addAll(Prefs.maliBackendEnv(mb));   // Compatibility Lab: Basic Mali / FlowState / M6G (env.txt / game env comes later and wins)
-        android.util.Log.i("nxnative", "mali-config: title=" + id + " backend=" + Prefs.MALI_BACKENDS[mb] + " requestedFpsCap=" + cap);
+        float reqScale = ResScale.hidden(id) ? 1.0f : (ResScale.quarters(this, id) / 4.0f);
+        String affTag = CpuAffinity.shortTag(this, id);
+        android.util.Log.i("nxnative", "mali-config: title=" + id + " backend=" + Prefs.MALI_BACKENDS[mb] + " requestedFpsCap=" + cap + " requestedScale=" + reqScale + " affinity=" + affTag);
+        if (stats != null) {
+            stats.setRuntimeContext(reqScale, affTag, Prefs.MALI_BACKENDS[mb]);
+            if (overlayOn() && Prefs.overlayItem(this, "power")) stats.powerMon.startCsv(this, id);
+        }
         // PEANUTS: the Xbox button label swap (DM_XBOX_LABELS, DM_PAD_LABELLED=2) is removed (owner 2026-11-26); both stay as Advanced switches
         if (Prefs.instancedDraws(this, id)) env.add("DM_VK_INSTANCE=1");   // Game settings › Instanced draws
         if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");   // Game settings › Classic render passes
@@ -1299,6 +1308,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      * The game itself is left as it is: onStop has suspended it
      */
     @Override protected void onDestroy() {
+        if (stats != null) stats.powerMon.closeCsv();
         dev.peanuts.ui.GameControls.clear(controlsHost);   // PEANUTS: no game, no controls on the stats page (unless a newer screen of the game set its own)
         dev.peanuts.ctl.GameLink.unregister(this, peanutsCtl);   // PEANUTS
         peanutsCtl = null;

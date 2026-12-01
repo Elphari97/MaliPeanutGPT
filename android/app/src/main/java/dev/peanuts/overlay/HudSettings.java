@@ -32,6 +32,7 @@ public final class HudSettings {
             {"soc", "SoC temperature (hottest CPU / GPU zone)"},
             {"graph", "Frame time graph and 1% low"},
             {"driver", "GPU driver"},
+            {"power", "Battery Power (W / Wh / mJ)"},
             {"tag", "Build tag"},
             {"memory", "Memory: the game's and the phone's"},
     };
@@ -40,7 +41,8 @@ public final class HudSettings {
     /** The preset the row names before the player picked one: every item is on until then (Prefs.overlayItem and Hud.item default to true), which is Full */
     static final String DEFAULT_PRESET = "full";
     static final String[] MINIMAL = {"fps", "graph"};
-    static final String[] NORMAL = {"fps", "graph", "throttle", "soc", "battery", "driver", "tag"};
+    static final String[] COMPACT = {"fps", "power", "battery"};
+    static final String[] NORMAL = {"fps", "graph", "throttle", "soc", "battery", "power", "driver", "tag"};
 
     /**
      * The pill's items for each preset: one line, so GPU, CPU, the driver and the game's memory stay in the table (Hud.pill). Normal is what players ask about
@@ -54,6 +56,7 @@ public final class HudSettings {
     static Set<String> pillItems(String preset) {
         switch (preset) {
             case "minimal": return new HashSet<>(Arrays.asList(PILL_MINIMAL));
+            case "compact": return new HashSet<>(Arrays.asList(COMPACT));
             case "normal": return new HashSet<>(Arrays.asList(PILL_NORMAL));
             case "full": return new HashSet<>(Arrays.asList(PILL_FULL));
             default: return null;
@@ -64,6 +67,7 @@ public final class HudSettings {
     static Set<String> items(String preset) {
         switch (preset) {
             case "minimal": return new HashSet<>(Arrays.asList(MINIMAL));
+            case "compact": return new HashSet<>(Arrays.asList(COMPACT));
             case "normal": return new HashSet<>(Arrays.asList(NORMAL));
             case "full": { Set<String> all = new HashSet<>(); for (String[] l : LABELS) all.add(l[0]); return all; }
             default: return null;
@@ -76,7 +80,7 @@ public final class HudSettings {
     public static void rows(Context c, LinearLayout box) {
         SharedPreferences p = prefs(c);
         final Runnable[] sync = new Runnable[1];
-        choice(c, box, "Preset", new String[] {"Minimal", "Normal", "Full", "Custom"}, new String[] {"minimal", "normal", "full", "custom"}, () -> Hud.preset(p),
+        choice(c, box, "Preset", new String[] {"Minimal", "Compact (Watt)", "Normal", "Full (Detailed)", "Custom"}, new String[] {"minimal", "compact", "normal", "full", "custom"}, () -> Hud.preset(p),
                 v -> { p.edit().putString(Hud.PRESET, v).apply(); apply(p, box, v, "pill".equals(Hud.style(p))); sync[0].run(); });
         choice(c, box, "Style", new String[] {"Pill", "Table", "Classic"}, new String[] {"pill", "table", "classic"}, () -> Hud.style(p),
                 v -> { p.edit().putString(Hud.STYLE, v).apply(); syncTag(c, p, box); });

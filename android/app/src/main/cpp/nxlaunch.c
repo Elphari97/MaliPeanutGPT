@@ -625,6 +625,63 @@ JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_unpinThreads(JNIEnv *env
     closedir(d);
     return freed;
 }
+// M8B-0C: Runtime CPU topology discovery (allowed mask + per-CPU max kHz) and optional affinity mask
+JNIEXPORT jlongArray JNICALL Java_dev_nxnative_android_Native_cpuTopology(JNIEnv *env, jclass cls) {
+    (void)cls;
+    int n = (int)sysconf(_SC_NPROCESSORS_CONF);
+    if (n <= 0) n = 1;
+    if (n > 64) n = 64;
+    cpu_set_t allowed; CPU_ZERO(&allowed);
+    uint64_t allow_mask = 0;
+    if (!sched_getaffinity(0, sizeof allowed, &allowed)) {
+        for (int c = 0; c < n; c++) if (CPU_ISSET(c, &allowed)) allow_mask |= (1ULL << c);
+    } else {
+        allow_mask = (n == 64) ? ~0ULL : ((1ULL << n) - 1ULL);
+    }
+    jlongArray arr = (*env)->NewLongArray(env, n + 1);
+    if (!arr) return NULL;
+    jlong buf[65];
+    buf[0] = (jlong)allow_mask;
+    for (int c = 0; c < n; c++) buf[c + 1] = (jlong)cpu_max_khz(c);
+    (*env)->SetLongArrayRegion(env, arr, 0, n + 1, buf);
+    return arr;
+}
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_applyAffinityMask(JNIEnv *env, jclass cls, jlong mask) {
+    (void)env; (void)cls;
+    int n = (int)sysconf(_SC_NPROCESSORS_CONF);
+    if (n <= 0) n = 1;
+    if (n > 64) n = 64;
+    cpu_set_t allowed; CPU_ZERO(&allowed);
+    uint64_t allow_mask = 0;
+    if (!sched_getaffinity(0, sizeof allowed, &allowed)) {
+        for (int c = 0; c < n; c++) if (CPU_ISSET(c, &allowed)) allow_mask |= (1ULL << c);
+    } else {
+        allow_mask = (n == 64) ? ~0ULL : ((1ULL << n) - 1ULL);
+    }
+    uint64_t eff = (mask <= 0) ? allow_mask : (((uint64_t)mask) & allow_mask);
+    if (!eff) eff = allow_mask;
+    cpu_set_t target; CPU_ZERO(&target);
+    for (int c = 0; c < n; c++) if ((eff >> c) & 1ULL) CPU_SET(c, &target);
+    DIR *d = opendir("/proc/self/task");
+    if (!d) return -errno;
+    int placed = 0, first_err = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        int tid = atoi(e->d_name); if (tid <= 0) continue;
+        char path[64], name[32] = ""; snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        FILE *f = fopen(path, "r"); if (!f) continue;
+        if (!fgets(name, sizeof name, f)) name[0] = 0; fclose(f);
+        name[strcspn(name, "\n")] = 0;
+        if (strcmp(name, "vk-replay") && strcmp(name, "vk-enc") && strncmp(name, "0x", 2)) continue;
+        cpu_set_t cur;
+        if (!sched_getaffinity(tid, sizeof cur, &cur) && CPU_EQUAL(&cur, &target)) continue;
+        if (sched_setaffinity(tid, sizeof target, &target) == 0) placed++;
+        else if (!first_err) first_err = errno;
+    }
+    closedir(d);
+    if (placed == 0 && first_err != 0) return -first_err;
+    return placed;
+}
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_fpsLimitSet(JNIEnv *env, jclass cls, jint fps) { (void)env; (void)cls; if (nxhost_fps_limit_set) nxhost_fps_limit_set(fps); }
 // Full game speed at low frame rates, live from the in-game panel (Native.decoupleSet)
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_decoupleSet(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; if (nxhost_fps_decouple_set) nxhost_fps_decouple_set(on ? 1 : 0); }

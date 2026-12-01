@@ -1,5 +1,11 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-diag1` — M8B-0A..0D Diagnostic Baseline (`m8b-diag1`)
+- **M8B-0A Power Monitoring & Watt Overlay (`PowerMonitor.java`, `Overlay.java`, `Hud.java`, `HudSettings.java`)**: Added 1 Hz non-root `BatteryManager` discharge power telemetry (OEM validation, charging vs discharging separation, rolling 5s/30s/session/peak W, timestamp-integrated `Wh` and `mJ/frame`, CSV session log) and in-app `Compact (Watt)` / `Full (Detailed)` overlay modes.
+- **M8B-0B Resolution Scale Diagnostics (`vka_resscale.inc`, `GameActivity.java`)**: Added `res-diag:` logging (`requested_scale`, `effective_scale`, extents, scaled/excluded RT counts, `reason_for_scale_override`) and traced why Frostbite storage/fetch-mix passes can lock `g_rs_deny` shapes at `1x`.
+- **M8B-0C CPU Affinity Controls (`nxlaunch.c`, `Native.java`, `CpuAffinity.java`, `GameSettings.java`)**: Added runtime `/sys/devices/system/cpu/` + `sched_getaffinity` topology discovery (no hardcoded IDs), per-game `Auto` / `Performance` / `Balanced` / `Efficiency` / `Custom cores...` UI, and safe fallback to `Auto`.
+- **M8B-0D Lighting Flicker Audit (`M8B_LIGHTING_FLICKER_REPORT.md`)**: Documented pitch-edge lighting flicker hypotheses and `DM_VK_NANSCAN` / `DM_VK_TILED_WB` diagnostic plan.
+
 ## `v0.5-preview-rc1` — M7C Release Stabilization & M8A Deep Scan (`m7c-v0.5-preview-rc1`)
 - **Smart Mali Backend Selection (`Prefs.java`)**: Defaults FC27 (`0100C49025D3E000`) on verified Mali-G925 stock to **M6G** (`MALI_BACKEND_M6G`), other Mali GPUs/titles to **FlowState** (`MALI_BACKEND_FLOWSTATE`), keeps **Basic Mali** as compatibility fallback, and preserves explicit user preferences.
 - **Startup Effective Config Logging (`GameActivity.java`, `vka_dev.c`)**: Logs `mali-config` and `[vk] mali-effective` (`staging`, `robust`, `readback_opt`, `upload_opt`, `arch_opt`, `b2t_mirror`, `enc`, `worker`) at startup.

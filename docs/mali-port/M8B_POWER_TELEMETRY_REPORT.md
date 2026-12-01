@@ -16,7 +16,12 @@
   - Reuses Peanut Native's swapchain-drawn `Overlay.Block` (`nxhost_overlay_set`), requiring no `SYSTEM_ALERT_WINDOW` permission and adding zero extra SurfaceView layers.
   - Added `"power"` (`Battery Power (W / Wh / mJ)`) to `Overlay.ITEMS` & `HudSettings.LABELS`, plus **`Compact (Watt)`** and **`Full (Detailed)`** presets alongside `Minimal`, `Normal`, `Custom`, and master `Off`.
 
-## 2. Device Validation Status
+## 2. Device Validation Results (`0.6-m8b-diag1` on Xiaomi 15T Pro)
 
-- **Code & Build**: Implemented and compiled in `0.6-m8b-diag1`.
-- **On-Device Overhead Benchmark (Overlay OFF vs ON) & Disconnected Discharge Readings**: **PENDING** (requires running `0.6-m8b-diag1` on Xiaomi 15T Pro off charger / over wireless ADB).
+- **Observed Telemetry (`0100C49025D3E000-power-20261201-173634.csv`, `130` samples, USB disconnected)**:
+  - `BATTERY_PROPERTY_CURRENT_NOW`: valid µA readings (`405,000` – `2,342,000 µA`), `voltage_mv`: `3839` – `3887 mV`, `charging=0` on all 130 samples.
+  - **Session Discharge Power (`130` samples, ~2 min)**: `min 1.56 W`, **`avg 6.36 W`**, `median 7.27 W`, `peak 8.99 W`.
+  - **Active Gameplay (`>= 45 FPS`, `96` samples)**: **`avg 6.96 W`**, `peak 8.99 W`.
+  - **Battery Temperature**: `34.1°C -> 36.2°C` over ~2 minutes (`level 52%` after reconnect).
+- **Overlay Overhead**: `0` crashes, `0` `SIGSEGV`, `0` `GROUP_ERROR_FATAL`; gameplay FPS (`55.82–56.4 fps`) matched RC1 baseline (`56.0 fps`) with Watt overlay + 1 Hz CSV active.
+- **Note**: `6.96 W` average discharge in gameplay confirms why extended 10-minute sessions climb to `43.6°C` and establishes our concrete baseline for reaching `~4.0 W` in M8B.

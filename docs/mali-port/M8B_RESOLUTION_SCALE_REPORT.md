@@ -15,6 +15,13 @@
    - `GameActivity.java`: logs `requestedScale=...` in `mali-config` and passes it to `Overlay` / `PowerMonitor` CSV.
    - `vka_resscale.inc`: `vka_rs_stats()` now emits `[vk] res-diag: requested_scale=... effective_scale=... native_render_extent=... scaled_render_extent=... scaled_render_target_count=... excluded_render_target_count=... reason_for_scale_override=...` every 300 frames.
 
-## 2. Next Verification Step (On-Device `0.6-m8b-diag1`)
+## 2. Measured Device Evidence (`0.6-m8b-diag1` at `0.5x`, `0100C49025D3E000-20261201-173634.log`)
 
-- Run FC27 at `1.0x`, `0.75x`, and `0.5x` and inspect `[vk] res-diag:` in the log to verify exact `scaled_render_target_count`, `excluded_render_target_count`, and `reason_for_scale_override` before deciding whether a scoped Frostbite-safe override (e.g. allowing storage/fetch-mix exclusions per-image instead of shape-wide `g_rs_deny`) is needed.
+- **Confirmed Root Cause of User Observation**:
+  - `res-diag: requested_scale=0.50 effective_scale=0.50 ... scaled_render_target_count=13 excluded_render_target_count=5`
+  - `[dm] [vk] res scale: x0.50, 13 images scaled 4.4 MiB (17.7 MiB at 1x); passes per frame 2.0 scaled / 17.2 at 1x / 0.0 forced to 1x by a mix; scale-ups 21; scale-downs 5 [pass mix 3, ..., fetch mix 2, ...]`
+  - **Why `0.5x` looked and performed almost identically to `1.0x`**:
+    - Out of `19.2` render passes per frame, **only `2.0` passes/frame** (half-res `640x360` -> `320x180` post/auxiliary targets) were actually scaled, while **`17.2` passes/frame remained at `1x`**!
+    - The primary `1280x720` depth/render targets (`serial 182`, `692`, `724`) were initially scaled to `640x360`, then immediately hit **`down (pass mix): its pass has a target that cannot be scaled`** and were permanently locked into `g_rs_deny` at `1x` because their pass paired them with an unscalable primary color target (e.g., `VK_IMAGE_USAGE_STORAGE_BIT` / `NVN_TEXTURE_FLAGS_IMAGE` / `from_mem` / `vpool` in Frostbite).
+    - Consequently, `GPU busy p50/p90` at `0.50x` (`12.3–13.0 / 14.9–15.1 ms`) and gameplay FPS (`52.5–56.4 fps`) stayed nearly identical to `1.0x` (`12.7 / 14.8 ms`).
+  - **Scope Note**: Scaling Frostbite's `IMAGE`/compute-shared primary targets safely requires compute-shader / storage-image scale support beyond simple render-target scaling; therefore, general `DM_RES_SCALE` currently only scales non-storage/non-mixed `640x360` sub-passes on FC27 (~10% of passes), explaining the negligible visual/GPU delta.

@@ -1526,7 +1526,7 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
     if (st < pitch) return 0;
     uint32_t r0 = (uint32_t)(lo / st), r1 = (uint32_t)((hi + st - 1) / st); if (r1 > by) r1 = by;
     if (r0 >= r1) r0 = 0, r1 = by;
-    im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);   // stamp, protect, then read (upload_tracked)
+    if (im->track) { im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); }   // stamp, protect, then read (upload_tracked)
     img_edges_take(im);
     if (V.mali_staging && t->mem && t->L.size) {
         size_t sync_off = (size_t)r0 * st, sync_len = (size_t)(r1 - r0) * st;
@@ -1562,7 +1562,7 @@ static int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb,
     if (c) { free(c); return 0; }
     if ((c = unmapped_content(t))) { free(c); return 0; }
     im->gw_seen = seen;
-    im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);   // stamp, protect, then read (upload_tracked)
+    if (im->track) { im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); }   // stamp, protect, then read (upload_tracked)
     img_edges_take(im);
     if (V.mali_staging && t->mem && t->L.size && lo < hi && lo < t->L.size) {
         size_t sync_len = hi > t->L.size ? t->L.size - lo : hi - lo;
@@ -4566,6 +4566,7 @@ enum { M5C_TSTAT_N = 64 };
 static m5c_tex_stat_t g_m5c_tstat[M5C_TSTAT_N];
 static int g_m5c_ntstat;
 static uint64_t g_m5c_prep_n, g_m5c_gw_sync_ns, g_m5c_gw_up_ns, g_m5c_dirty_scan_ns, g_m5c_dirty_up_ns, g_m5c_desc_ns;
+static uint64_t g_m8b_gw_row_hits, g_m8b_gw_row_misses, g_m8b_gw_row_saved;
 
 static void m5c_tstat_note(const vka_img *im, uint64_t bytes, int is_gw) {
     if (!V.mali_staging || !im) return;
@@ -4725,8 +4726,32 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                 if (w->lo >= a + im->L.size || im->gw_seen >= w->seq || im->gpu_owned) continue;
                 if (keep && !GW_TAKES(im)) continue;
                 tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
-                if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
-                m5c_tstat_note(im, im->L.size, 1);
+                int row_done = 0;
+                if (V.mali_staging && VKA_ENV("DM_VK_MALI_GW_ROW_OPT", 1) && !im->mali_bc_dec && !im->vpool
+                    && (im->d.target == NVN_TEXTURE_TARGET_BUFFER || (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)))
+                    && im->levels <= 1 && im->layers <= 1 && im->depth <= 1 && im->f.kind < 3) {
+                    uint64_t b = a + im->L.size; int has_pend = 0;
+                    for (int p = 0; p < g_ngw; p++) {
+                        const gw_t *x = &g_gw[p];
+                        if ((!x->fence || x->fence > done) && x->hi > a && x->lo < b) { has_pend = 1; break; }
+                    }
+                    if (!has_pend) {
+                        size_t rlo = w->lo > a ? (size_t)(w->lo - a) : 0;
+                        size_t rhi = w->hi < b ? (size_t)(w->hi - a) : (size_t)im->L.size;
+                        if (rhi > rlo && (rhi - rlo) < im->L.size && upload_rows_tracked(im, &t, cb, rlo, rhi)) {
+                            im->gw_seen = w->seq;
+                            m5c_tstat_note(im, rhi - rlo, 1);
+                            g_m8b_gw_row_hits++;
+                            g_m8b_gw_row_saved += im->L.size - (rhi - rlo);
+                            row_done = 1;
+                        }
+                    }
+                }
+                if (!row_done) {
+                    if (V.mali_staging) g_m8b_gw_row_misses++;
+                    if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
+                    m5c_tstat_note(im, im->L.size, 1);
+                }
                 if (VKA_ENV("DM_VK_MALI_UPLOAD_ATTRIB", 0) && im->d.target == NVN_TEXTURE_TARGET_BUFFER) {
                     atomic_fetch_add_explicit(&g_m5b_diag.tex_gw_tbuf_calls, 1, memory_order_relaxed);
                     atomic_fetch_add_explicit(&g_m5b_diag.tex_gw_tbuf_bytes, im->L.size, memory_order_relaxed);
@@ -4854,9 +4879,10 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);
     g_m5c_desc_ns += now_ns() - m5c_desc0;
     if (V.mali_staging && (++g_m5c_prep_n % 300) == 0) {
-        VLOG("M5C texprof (%llu prepares): gw_sync %.1f ms, gw_up %.1f ms, dirty_scan %.1f ms (dirty_up %.1f ms), desc %.1f ms",
+        VLOG("M5C texprof (%llu prepares): gw_sync %.1f ms, gw_up %.1f ms, dirty_scan %.1f ms (dirty_up %.1f ms), desc %.1f ms; M8B gw_row_opt hits %llu misses %llu saved %.1f MB",
              (unsigned long long)g_m5c_prep_n, g_m5c_gw_sync_ns / 1e6, g_m5c_gw_up_ns / 1e6,
-             g_m5c_dirty_scan_ns / 1e6, g_m5c_dirty_up_ns / 1e6, g_m5c_desc_ns / 1e6);
+             g_m5c_dirty_scan_ns / 1e6, g_m5c_dirty_up_ns / 1e6, g_m5c_desc_ns / 1e6,
+             (unsigned long long)g_m8b_gw_row_hits, (unsigned long long)g_m8b_gw_row_misses, g_m8b_gw_row_saved / (1024.0 * 1024.0));
         int top[4] = {-1, -1, -1, -1};
         for (int i = 0; i < g_m5c_ntstat; i++) {
             for (int r = 0; r < 4; r++) {

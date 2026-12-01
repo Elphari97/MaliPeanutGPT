@@ -13,7 +13,18 @@
   - `Native.applyAffinityMask(mask)` applies `sched_setaffinity()` to `vk-replay`, `vk-enc`, and guest (`0x...`) threads in `/proc/self/task`.
   - If `sched_setaffinity` fails (`rc < 0`), `CpuAffinity.applyAtRuntime()` logs `requested`, `allowed`, `result=err(...)`, `fallback=Auto` and restores `allowedMask` (`applyAffinityMask(0L)`).
 
-## 2. Device Benchmark Status
+## 2. Observed Device Topology (Xiaomi 15T Pro, Dimensity 9400+)
+
+- Probed via `/sys/devices/system/cpu/cpu[0-7]/cpufreq/cpuinfo_max_freq`:
+  - `cpu0..3`: `2,400,000 kHz` (`2.40 GHz`, 4 efficiency cores)
+  - `cpu4..6`: `3,300,000 kHz` (`3.30 GHz`, 3 performance cores)
+  - `cpu7`: `3,730,000 kHz` (`3.73 GHz`, 1 prime core)
+- **Resolved Dynamic Presets on Xiaomi 15T Pro**:
+  - `Performance`: `cpu4..7` (`0xF0`, 4 cores)
+  - `Balanced` / `Efficiency`: `cpu0..6` (`0x7F`, 7 cores, excluding `3.73 GHz` prime)
+  - `Custom`: any non-empty subset of allowed logical CPUs.
+
+## 3. Device Benchmark Status
 
 - **Code & Build**: Implemented and compiled in `0.6-m8b-diag1`.
-- **A/B Benchmark (`Auto` vs `Performance` vs `Balanced` vs `Efficiency` vs thread-aware `pinThreads`)**: **PENDING** on Xiaomi 15T Pro after device cools.
+- **A/B Benchmark (`Auto` vs `Performance` vs `Balanced` vs `Efficiency` vs thread-aware `pinThreads`)**: **PENDING** on Xiaomi 15T Pro.

@@ -1,5 +1,9 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-0b3` — M8B-0B3 Compute/Fragment-Aware Resolution Scaling
+- **Fragment-Aware Scaled `STORAGE_IMAGE` (`vka_draw.c`, `vka_tex.c`, `vka.h`, `DM_VK_MALI_RS_COMPUTE=1`)**: Identified Fragment Shader `b21cec9dae1e20f8` (`OpImageWrite` at `gl_FragCoord.xy`) as the root cause of `serial 525` (`f1163`) and `serial 7437` (`f3455`) `RS_WHY_STORAGE` downgrades. Added `rs_fs_storage_ok()` and `vka_tex_rs_storage_keep()` so compatible Fragment Shader storage bindings upgrade in place at the scaled framebuffer dimensions (`960x540` at `0.75x`, `640x360` at `0.5x`) while preserving `RS_WHY_STORAGE` fallback for compute/unscaled passes.
+- **Verified `1.0x / 0.75x / 0.5x` on FC27**: `14.0–14.2 / 19` passes scaled (`0.0` forced 1x, `0` pass-mix drops), `67.7%` (`0.75x`) / `44.7%` (`0.5x`) pixel area, GPU p95 reduced from `18.35 ms` to `15.79 ms` (`0.75x`) / `14.22 ms` (`0.5x`), GPU p50 `9.81–10.74 ms` (cold `0.5x`) / `11.41 ms` (warm `39.2°C`), `6.24 W` (`0.5x`), `0` crashes, `M8B-1b` and `M8B-2` preserved.
+
 ## `0.6-m8b-0b2c` — M8B-0B2 Resolution Scale Recovery (`m8b-0b2c`)
 - **Deferred Heuristic `rt_storage` (`vka_tex.c:604`, `DM_VK_MALI_RS_RECOVER=1`)**: Stopped pre-attaching `VK_IMAGE_USAGE_STORAGE_BIT` to `>=960x540` render targets lacking `NVN_TEXTURE_FLAGS_IMAGE` when `DM_RES_SCALE` is active, letting `img_storage_upgrade()` handle real storage binds lazily.
 - **Tentative `NVN_TEXTURE_FLAGS_IMAGE` Scaling (`vka_tex.c:682`, `vka_resscale.inc:67`)**: Strips `STORAGE_BIT` on scaled images (`g_rswant`) and relies on `RS_WHY_STORAGE` fallback only for genuine compute storage targets.

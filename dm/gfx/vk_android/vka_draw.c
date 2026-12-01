@@ -1676,6 +1676,9 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
 // fetch from the stage's i-th plain 2D texture (and unscales its size query): the library does not say which binding i is, so every entry gets the factor when all the
 // stage's plain 2D textures it fetches from or sizes are scaled images (the entries of textures it only samples are not read) and stays 1 when none is (rs_fetch_fix makes it one or the other); negative in a pixel shader whose pass and textures are
 // one size, which makes the helper fetch the pixel's own texel instead of every other one. Only shaders that read those entries are looked at (vka_shader.rs_fetch)
+static const p_set_rt *g_rs_cur_rt;
+static int g_rs_cur_has_rt;
+static int rs_fs_storage_ok(const vka_dstate *d, int st, const vka_shader *sh, const vka_res *r);
 static struct { uint8_t tx; uint32_t w, h; } g_rsx[VKA_NSTAGE];   // per stage, from rs_fetch_fix: its fetched 2D textures are scaled images, and their size when they have one size
 static int rs_support(const vka_dstate *d, int st, const vka_shader *sh, VkDescriptorBufferInfo *bi) {   // 1 = *bi is a support buffer with the scale in it
     float f = vka_rs_q / 4.0f, rs0 = st == 1 && R.on && R.rsc ? f : 1.0f, v = 0;
@@ -1749,7 +1752,12 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                     VRED("shader %016llx binding %u: buffer texture ID %d bound as a storage image: its stores go into its image of rows, not into the texture's memory (a read of that memory, or through a texel buffer, does not see them)", (unsigned long long)sh->key, r[i].binding, tid); }
                 if (tid && !storage && vka_tex_id_is_buffer(tid) && tbuf_img_gpu(tid, r[i].dim) && vktb_memo_bind_gpu(&g_tig, tid, r[i].dim) && (v = vka_tbuf_image_view(tid, r[i].dim, &fmt))) tid = 0;   // PEANUTS: sampler chosen by the view format
                 // PEANUTS end
-                else if (tid) v = vka_tex_id_view_samp_rec(tid, storage ? 0 : r[i].sid, g_cb, r[i].dim, wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), &fmt);   // (a shader image only read: not a GPU write)   // PEANUTS(upstream-candidate): with the binding's sampler (vka_tex.c fb_view_levels); PEANUTS: report the final view format
+                else if (tid) {
+                    int keep_rs = storage && rs_fs_storage_ok(d, st, sh, &r[i]);
+                    if (keep_rs) vka_tex_rs_storage_keep(1);
+                    v = vka_tex_id_view_samp_rec(tid, storage ? 0 : r[i].sid, g_cb, r[i].dim, wbf_view_of_binding(storage, r[i].flags, DMSH_VK_BF_RW), &fmt);
+                    if (keep_rs) vka_tex_rs_storage_keep(0);
+                }
                 if (tid && v) class_note(sh, st, &r[i], tid, storage);
                 if (tid) tex_peek(sh->key, st, &r[i], v, storage);
                 if (tid && g_rtl_pass && rtl_room()) {   // PEANUTS: DM_VK_RT_LOG: each draw's textures, in order with its draw lines (the tex peek line is logged once per texture)
@@ -1994,15 +2002,7 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
                 vka_img *im = vka_tex_id_img(r[i].tid, g_cb); if (!im) continue;
                 if (pass && im->rsc) { vka_rs_st.ctx_key = s->key; if (!vka_tex_rs_down(im, g_cb, RS_WHY_FETCH_MIX)) vka_rs_st.skip++; vka_rs_st.ctx_key = 0; }
                 if (im->rsc) { ns++; if (w && (w != im->w || h != im->h)) same = 0; w = im->w; h = im->h; }
-                else {
-                    nu++;
-                    if (!pass && ns > 0) {
-                        static _Atomic int n_fmn;
-                        if (atomic_fetch_add(&n_fmn, 1) < 12)
-                            VLOG("res-fetch-mix-nu: shader %016llx unscaled serial %llu %ux%u fmt=%#x(vk%d) flags=%#x lvl=%u mode=%d",
-                                 (unsigned long long)s->key, (unsigned long long)im->serial, im->d.width, im->d.height, im->d.format, im->f.vk, im->d.flags, im->levels, im->mode);
-                    }
-                }
+                else nu++;
             }
             if (pass || !ns || !nu) break;
             mixed = 1; vka_rs_st.fd_mixed++; vka_rp_end();   // a mix: the second round scales the scaled ones down (no pass open)
@@ -2012,6 +2012,22 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
     }
 }
 // PEANUTS end
+static int rs_fs_storage_ok(const vka_dstate *d, int st, const vka_shader *sh, const vka_res *r) {
+    if (!VKA_ENV("DM_VK_MALI_RS_COMPUTE", 1) || !vka_rs_on() || st != 1 || !sh || (d && d->rast_discard)) return 0;
+    if (!g_rs_cur_has_rt || !g_rs_cur_rt || r->what != VKA_R_IMG || !r->tid) return 0;
+    vka_img *im = vka_tex_id_img(r->tid, g_cb);
+    if (!im || !im->rsc || im->d.width < 64 || im->d.height < 64) return 0;
+    if (R.on && rt_same(g_rs_cur_rt, g_rs_cur_has_rt, &R.rt, R.has_rt) && !R.rsc) return 0;
+    int nc = g_rs_cur_rt->n < 8 ? g_rs_cur_rt->n : 8, match = 0, all_ok = 1;
+    for (int i = 0; i <= nc; i++) {
+        const tex_t *t = i < nc ? g_rs_cur_rt->color[i] : g_rs_cur_rt->depth;
+        if (!t) continue;
+        vka_img *x = vka_tex_get(t, g_cb);
+        if (!x || (!x->rsc && !vka_tex_rs_can(x))) { all_ok = 0; break; }
+        if (x->d.width == im->d.width && x->d.height == im->d.height) match = 1;
+    }
+    return match && all_ok;
+}
 // Images first used by a draw (from the walk, walk_all), or remade with storage use (vka_tex.c img_storage_upgrade): dry = only whether there is one
 static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int dry) {
     int any = 0;   // PEANUTS: (d is read: the tables below)
@@ -2021,8 +2037,11 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
         for (int i = 0; i < g_wk.n[st]; i++) if ((r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid && r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER && r[i].desc != VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER   // PEANUTS: a texel buffer is no image (tbuf_view), read or written
                                                  && !(r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(r[i].tid) && tbuf_img_gpu(r[i].tid, r[i].dim))   // PEANUTS: nor is a buffer texture bind_sets reads through upstream's copy (below)
                                                  && (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid)))) {   // (an image remade with storage use copies its content: outside the pass)
+            int keep_rs = !dry && r[i].what == VKA_R_IMG && rs_fs_storage_ok(d, st, sh[st], &r[i]);
             any = 1; if (dry) return 1;
+            if (keep_rs) vka_tex_rs_storage_keep(1);
             vka_tex_id_view(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);
+            if (keep_rs) vka_tex_rs_storage_keep(0);
         }
         for (int i = 0; i < g_wk.n[st]; i++) if (r[i].what == VKA_R_TEX && r[i].tid && r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && vka_tex_id_is_buffer(r[i].tid) && tbuf_img_gpu(r[i].tid, r[i].dim)   // PEANUTS: only where the choice is upstream's copy (tbuf_img_gpu)
                                                  && tbuf_img_make(r[i].tid, r[i].dim, dry)) {   // a buffer texture read as an image: its copy (vka_tbuf.c), outside the pass   // PEANUTS: tbuf_img_make (upstream: vka_tbuf_pending, then vka_tbuf_refresh)
@@ -2925,6 +2944,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     // Choosing its class after make_images can bind a stale CPU image instead of the compute pass's GPU-written rows.
     tex_masks(sh, k.tex_u, k.tex_s);
     vktb_memo_reset(&g_tig);   // PEANUTS: this draw's answers (tbuf_img_gpu)
+    g_rs_cur_rt = rt; g_rs_cur_has_rt = has_rt;
     if (make_images(d, sh, 1)) { vka_rp_end(); make_images(d, sh, 0); }
     if (vka_rs_on()) rs_fetch_fix(sh, d);   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (R.on && R.bar_pending && bar_hazard(sh, d)) { g_bar_late++; vka_rp_end(); }   // the game barrier taken inside the pass is needed here: the pass ends (its full barrier) first
@@ -3722,6 +3742,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
         if (dp->ind) VRED_ONCE("indirect dispatch of a program with its shared memory in the spill buffer (%016llx): its %llu slices are shared by workgroups that many apart", (unsigned long long)sh[5]->key, (unsigned long long)ns);
     }
     c0_at c0 = {0};
+    g_rs_cur_rt = NULL; g_rs_cur_has_rt = 0;
     walk_all(d, sh);
     if (vka_rs_on()) rs_fetch_fix(sh, d);   // PEANUTS: DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (g_do_nk || g_do_all) dobj_note(sh[5]->key, g_wk.r[5], g_wk.n[5]);   // DM_VK_DISP_OBJ (g_do_nk -1: not read yet)

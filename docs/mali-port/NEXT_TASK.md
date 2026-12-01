@@ -1,6 +1,6 @@
 # Next Task
 
-1. **P4 — CPU Affinity Optimization (`0.6-m8b-2b` at Native `1.0x`)**:
-   - Benchmark `Auto` vs `Balanced` (`cpu0..6`, excluding prime core) vs `Efficiency` vs `Performance` at native `1.0x` while unplugged (measuring FPS, 1% low, frame pacing, Watt, mJ/frame, and temperature).
-2. **P5 — Remaining M8B Roadmap (`M8B-3b..7`, `M8B-0D2`, Gates G & K)**:
-   - Measure barrier deduplication (`M8B-3b`), Mali TBDR pass consolidation (`M8B-4b`), submission/frame pacing (`M8B-5b/6b`), pitch-edge lighting flicker (`DM_VK_NANSCAN=1`), Manager Mode, and Pause/Resume.
+1. **M8B-1c Optional Same-APK A/B**:
+   - Run 2-minute `DM_VK_MALI_GW_ROW_OPT2=0` vs `=1` on `0.6-m8b-1c` (`Balanced`, `1.0x`) if desired.
+2. **Phase 5 — `dirty_scan` (`46.5s`) / `gw_sync` (`28.4s`) & `M8B-3b..6b` + `M8B-0D2`**:
+   - Reduce `dirty_scan` (`46.5s`) and `gw_sync` (`28.4s`) in `vka_tex.c`, reassess GPU bandwidth/barriers/passes (`M8B-3b..6b`), and validate `M8B-0D2` (`DM_VK_NANSCAN=1`), Manager Mode, and Pause/Resume.

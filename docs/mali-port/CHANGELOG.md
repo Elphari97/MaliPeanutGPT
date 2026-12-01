@@ -1,5 +1,9 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-1c` — M8B-1c Row-Slice Pending GPU-Write Upload (`DM_VK_MALI_GW_ROW_OPT2=1`)
+- **Row-Slice `gw_content_slice()` (`vka_tex.c`, `vka_ctl.c`, `docs/env_switches.tsv`)**: Added `DM_VK_MALI_GW_ROW_OPT2=1` (default `1` when `V.mali_staging` and `DM_VK_MALI_GW_ROW_OPT` are active) so partial row uploads proceed even when pending `g_gw` writes exist in the same buffer/row span, plus per-reason miss counters (`op`, `kn`, `seq`, `full`, `oth`) in `M5C texprof`.
+- **Verified Full Match (`595s`, Native `1.0x`, `Balanced`, `87/87` profiles)**: `gw_row_opt` hits `90,545` (`81,425` `opt2`, `573.8 GB` saved), `gw_up` `-75.5%` (`79.0s -> 19.4s`), CPU `recording` p50 `17.40 -> 15.40 ms`, sustained FPS **`54.74 -> 58.18 FPS`** (`46.5` 1% low, `6.36 W`, `0` crashes).
+
 ## `0.6-m8b-2b` — M8B-2b Stage Writes Optimization (`DM_VK_MALI_SW_CACHE=1`)
 - **Submission-Scoped Buffer Descriptor Cache (`vka_draw.c`, `vka_tex.c`, `vka_mem.c`, `vka.h`, `vka_ctl.c`, `docs/env_switches.tsv`)**: Added `DM_VK_MALI_SW_CACHE=1` (default `1` on `V.mali_staging`) caching `ubo_desc()` and `ssbo_desc()` results per submission keyed by `(addr, size, storage, sub, gw_epoch, iv_gen, seg_gen, ub_seq)` while preserving `vka_tex_gw_opaque()` on `DMSH_VK_BF_RW` SSBOs.
 - **Verified on Xiaomi 15T Pro (`1.0x`, `87/87` profiles)**: `sw_cache 65%` hit (`806,218/1,246,188`), `stage_writes` reduced `6.05 -> 4.64 us/draw` (`-23.3%`), `draw path` reduced `14.78 -> 12.26 us/draw` (`-17.1%`), `59.10 FPS` avg (`47.3` 1% low), `6.57 W`, `0` crashes.

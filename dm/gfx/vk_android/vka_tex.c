@@ -1389,6 +1389,48 @@ static uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen) {
     *seen = cap;
     return c;
 }
+// M8B-1c: Row-slice-scoped equivalent of gw_content() for [mem + slice_off, mem + slice_off + slice_len).
+// Allocates and copies only slice_len bytes when known pending writes (GW_COPY/FILL/UPDATE) overlap the slice,
+// and caps *seen at min(w_seq, earliest_unapplied_pending_seq - 1) across [mem, mem + full_n). Caller holds g_tmu.
+static uint8_t *gw_content_slice(const uint8_t *mem, uint64_t full_n, size_t slice_off, size_t slice_len, uint64_t w_seq, uint64_t *seen) {
+    uint64_t a = (uint64_t)(uintptr_t)mem, b = a + full_n;
+    uint64_t sa = a + slice_off, sb = sa + slice_len;
+    uint64_t done = vka_done(), cap = w_seq;
+    uint8_t *c = NULL;
+    for (int i = 0; i < g_ngw; i++) {
+        gw_t *w = &g_gw[i];
+        if (w->fence && w->fence <= done) continue;
+        if (w->hi <= a || w->lo >= b) continue;
+        if (w->hi <= sa || w->lo >= sb) {
+            if (w->seq - 1 < cap) cap = w->seq - 1;
+            continue;
+        }
+        if (w->kind == GW_OPAQUE) { if (w->seq - 1 < cap) cap = w->seq - 1; continue; }
+        if (!c) {
+            if (!(c = malloc(slice_len))) { cap = 0; break; }
+            dm_guest_read_mapped(c, (uintptr_t)sa, slice_len);
+        }
+        uint64_t lo = w->lo > sa ? w->lo : sa, hi = w->hi < sb ? w->hi : sb;
+        if (w->kind == GW_FILL) {
+            for (uint64_t k = lo; k < hi; k++) { uint32_t v = w->value; c[k - sa] = ((const uint8_t *)&v)[(k - w->lo) & 3]; }
+        } else if (w->kind == GW_UPDATE) {
+            memcpy(c + (lo - sa), w->data + (lo - w->lo), (size_t)(hi - lo));
+        } else {
+            const uint8_t *s = (const uint8_t *)(uintptr_t)(w->src + (lo - w->lo));
+            for (int j = 0; j < i; j++) {
+                const gw_t *x = &g_gw[j];
+                if ((!x->fence || x->fence > done) && x->lo < w->src + (hi - w->lo) && x->hi > w->src + (lo - w->lo)) {
+                    if (w->seq - 1 < cap) cap = w->seq - 1;
+                    break;
+                }
+            }
+            if (gw_src_overwritten(i, w->src + (lo - w->lo), hi - lo, done)) { if (w->seq - 1 < cap) cap = w->seq - 1; continue; }
+            memmove(c + (lo - sa), s, (size_t)(hi - lo));
+        }
+    }
+    *seen = cap;
+    return c;
+}
 // Guest range [addr, addr + n) as the GPU sees it after the writes recorded so far (for a uniform buffer shadowed in scratch while inline updates are deferred in an open pass):
 // 1 = known and written to out (or, when out is NULL, known without reading), 0 = an uncompleted opaque write or a copy from a range with a pending write overlaps [addr, addr + n)
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
@@ -1504,7 +1546,8 @@ static void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // 
 // PEANUTS: tbuf (see img_create_ above). A buffer texture's image (img_create_: 2D rows of NVN_TBUF_ROW elements, back to back in the storage as the wrapped fetch assumes): rows [r0, r1) copied from the storage through
 // scratch memory, in pieces of at most 4 MiB; the part of the last row past the storage's end is zeros (the storage holds exactly the elements, nothing past it is read).
 // *nbytes (may be NULL): the bytes copied, added. 0 = no scratch, or no command buffer after a GPU hang (vka_up_point)
-static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint32_t r0, uint32_t r1, uint64_t *nbytes) {
+static int tbuf_rows_copy_ovr(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint32_t r0, uint32_t r1, uint64_t *nbytes,
+                              const uint8_t *ovr, size_t ovr_off, size_t ovr_len) {
     size_t pitch = (size_t)im->w * im->f.bpb, size = t->L.size; uint32_t step = pitch ? (uint32_t)((4u << 20) / pitch) : 0; if (!step) step = 1;
     if (r1 > im->h) r1 = im->h;
     for (uint32_t y0 = r0; y0 < r1; y0 += step) {
@@ -1512,7 +1555,8 @@ static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint3
         vka_span s; if (!vka_scratch(piece, 16, &s)) return 0;
         for (uint32_t y = y0; y < y1; y++) {
             size_t o = (size_t)y * pitch, n = o < size ? (size - o < pitch ? size - o : pitch) : 0;
-            if (n) memcpy(s.ptr + (size_t)(y - y0) * pitch, t->mem + o, n);
+            const uint8_t *src = (ovr && o >= ovr_off && o + n <= ovr_off + ovr_len) ? (ovr + (o - ovr_off)) : (t->mem + o);
+            if (n) memcpy(s.ptr + (size_t)(y - y0) * pitch, src, n);
             if (n < pitch) memset(s.ptr + (size_t)(y - y0) * pitch + n, 0, pitch - n);
         }
         VkBufferImageCopy c = {s.off, im->w, y1 - y0, {im->aspect, 0, 0, 1}, {0, (int32_t)y0, 0}, {im->w, y1 - y0, 1}};
@@ -1522,10 +1566,13 @@ static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint3
     }
     return 1;
 }
-// A linear 2D texture of one level and layer whose pages the CPU wrote between byte lo and hi of its storage: only those rows again (Donkey Kong Bananza's glyph cache,
+static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint32_t r0, uint32_t r1, uint64_t *nbytes) {
+    return tbuf_rows_copy_ovr(im, t, cb, r0, r1, nbytes, NULL, 0, 0);
+}
 // 1024x8192 R8: the whole 8 MB was deswizzled and copied each time a glyph was rasterized into it). 0 = not such a texture (the caller uploads all of it).
 // PEANUTS: a buffer texture's rows (img_create_) the same way: one row of pitch bytes each, through tbuf_rows_copy (its last row ends at the storage's end)
-static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi) {
+static int upload_rows_tracked_ovr(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi,
+                                   const uint8_t *ovr, size_t ovr_off, size_t ovr_len) {
     if (im->mali_bc_dec) return 0;
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f; int tbuf = d->target == NVN_TEXTURE_TARGET_BUFFER;   // PEANUTS: tbuf (see above)
     if (!(im->is_video || tbuf || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) || im->levels > 1 || im->layers > 1 || im->depth > 1 || f->kind >= 3) return 0;
@@ -1550,14 +1597,21 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
             }
         }
     }
-    if (tbuf) { tbuf_rows_copy(im, t, cb, r0, r1, &g_rows_up); return 1; }   // PEANUTS: tbuf (see above)
+    if (tbuf) { tbuf_rows_copy_ovr(im, t, cb, r0, r1, &g_rows_up, ovr, ovr_off, ovr_len); return 1; }   // PEANUTS: tbuf (see above)
     vka_span s; if (!vka_scratch(pitch * (r1 - r0), 16, &s)) return 1;
-    for (uint32_t y = r0; y < r1; y++) memcpy(s.ptr + (size_t)(y - r0) * pitch, t->mem + (size_t)y * st, pitch);
+    for (uint32_t y = r0; y < r1; y++) {
+        size_t o = (size_t)y * st;
+        const uint8_t *src = (ovr && o >= ovr_off && o + pitch <= ovr_off + ovr_len) ? (ovr + (o - ovr_off)) : (t->mem + o);
+        memcpy(s.ptr + (size_t)(y - r0) * pitch, src, pitch);
+    }
     uint32_t y0 = r0 * f->bh, y1 = r1 * f->bh > im->h ? im->h : r1 * f->bh;
     VkBufferImageCopy c = {s.off, bx * f->bw, (r1 - r0) * f->bh, {im->aspect, 0, 0, 1}, {0, (int32_t)y0, 0}, {im->w, y1 - y0, 1}};
     vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     g_rows_up += pitch * (r1 - r0);
     return 1;
+}
+static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi) {
+    return upload_rows_tracked_ovr(im, t, cb, lo, hi, NULL, 0, 0);
 }
 // A dense block-linear 2D texture whose pages the CPU wrote since im->stamp (old): only the bands (one row of GOB blocks, one range of the storage) with a written page
 // (within lo..hi) are deswizzled and copied, runs of them through scratch memory, as upload_sparse_parts does. Splatoon Raiders keeps an 8192x8192 BC5 texture (85.3 MiB with its levels)
@@ -4582,6 +4636,7 @@ static m5c_tex_stat_t g_m5c_tstat[M5C_TSTAT_N];
 static int g_m5c_ntstat;
 static uint64_t g_m5c_prep_n, g_m5c_gw_sync_ns, g_m5c_gw_up_ns, g_m5c_dirty_scan_ns, g_m5c_dirty_up_ns, g_m5c_desc_ns;
 static uint64_t g_m8b_gw_row_hits, g_m8b_gw_row_misses, g_m8b_gw_row_saved;
+static uint64_t g_m8b_gw_row2_hits, g_m8b_gw_miss_pend_op, g_m8b_gw_miss_pend_kn, g_m8b_gw_miss_pend_seq, g_m8b_gw_miss_full, g_m8b_gw_miss_other;
 
 static void m5c_tstat_note(const vka_img *im, uint64_t bytes, int is_gw) {
     if (!V.mali_staging || !im) return;
@@ -4742,6 +4797,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                 if (keep && !GW_TAKES(im)) continue;
                 tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
                 int row_done = 0;
+                int miss_reason = 4; // 0=pend_op, 1=pend_kn, 2=pend_seq, 3=full_span, 4=other
                 if (V.mali_staging && VKA_ENV("DM_VK_MALI_GW_ROW_OPT", 1) && !im->mali_bc_dec && !im->vpool
                     && (im->d.target == NVN_TEXTURE_TARGET_BUFFER || (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)))
                     && im->levels <= 1 && im->layers <= 1 && im->depth <= 1 && im->f.kind < 3) {
@@ -4758,24 +4814,56 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                         row_hi = a + (uint64_t)r1 * st;
                         if (row_hi > b) row_hi = b;
                     }
-                    int has_pend = 0;
+                    int has_pend_op = 0, has_pend_kn = 0, has_pend_seq = 0;
                     for (int p = 0; p < g_ngw; p++) {
                         const gw_t *x = &g_gw[p];
                         if (!x->fence || x->fence > done) {
-                            if (x->hi > row_lo && x->lo < row_hi) { has_pend = 1; break; }
-                            if (x->hi > a && x->lo < b && x->seq <= w->seq) { has_pend = 1; break; }
+                            if (x->hi > row_lo && x->lo < row_hi) {
+                                if (x->kind == GW_OPAQUE) has_pend_op = 1;
+                                else has_pend_kn = 1;
+                            } else if (x->hi > a && x->lo < b && x->seq <= w->seq) {
+                                has_pend_seq = 1;
+                            }
                         }
                     }
-                    if (!has_pend && rhi > rlo && (row_hi - row_lo) < im->L.size && upload_rows_tracked(im, &t, cb, rlo, rhi)) {
-                        im->gw_seen = w->seq;
-                        m5c_tstat_note(im, rhi - rlo, 1);
-                        g_m8b_gw_row_hits++;
-                        g_m8b_gw_row_saved += im->L.size - (rhi - rlo);
-                        row_done = 1;
+                    int has_pend = has_pend_op || has_pend_kn || has_pend_seq;
+                    if (rhi <= rlo || (row_hi - row_lo) >= im->L.size) {
+                        miss_reason = 3;
+                    } else if (!has_pend) {
+                        if (upload_rows_tracked(im, &t, cb, rlo, rhi)) {
+                            im->gw_seen = w->seq;
+                            m5c_tstat_note(im, rhi - rlo, 1);
+                            g_m8b_gw_row_hits++;
+                            g_m8b_gw_row_saved += im->L.size - (rhi - rlo);
+                            row_done = 1;
+                        }
+                    } else if (VKA_ENV("DM_VK_MALI_GW_ROW_OPT2", 1)) {
+                        size_t slice_off = (size_t)(row_lo - a);
+                        size_t slice_len = (size_t)(row_hi - row_lo);
+                        uint64_t new_seen = w->seq;
+                        uint8_t *ovr = gw_content_slice(t.mem, t.L.size, slice_off, slice_len, w->seq, &new_seen);
+                        if (upload_rows_tracked_ovr(im, &t, cb, rlo, rhi, ovr, slice_off, slice_len)) {
+                            if (new_seen > im->gw_seen) im->gw_seen = new_seen;
+                            m5c_tstat_note(im, slice_len, 1);
+                            g_m8b_gw_row_hits++;
+                            g_m8b_gw_row2_hits++;
+                            g_m8b_gw_row_saved += im->L.size - slice_len;
+                            row_done = 1;
+                        }
+                        free(ovr);
+                    } else {
+                        miss_reason = has_pend_kn ? 1 : has_pend_op ? 0 : 2;
                     }
                 }
                 if (!row_done) {
-                    if (V.mali_staging) g_m8b_gw_row_misses++;
+                    if (V.mali_staging) {
+                        g_m8b_gw_row_misses++;
+                        if (miss_reason == 0) g_m8b_gw_miss_pend_op++;
+                        else if (miss_reason == 1) g_m8b_gw_miss_pend_kn++;
+                        else if (miss_reason == 2) g_m8b_gw_miss_pend_seq++;
+                        else if (miss_reason == 3) g_m8b_gw_miss_full++;
+                        else g_m8b_gw_miss_other++;
+                    }
                     if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
                     m5c_tstat_note(im, im->L.size, 1);
                 }
@@ -4906,10 +4994,12 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     if (nw) vk.vkUpdateDescriptorSets(V.dev, (uint32_t)nw, w, 0, NULL);
     g_m5c_desc_ns += now_ns() - m5c_desc0;
     if (V.mali_staging && (++g_m5c_prep_n % 300) == 0) {
-        VLOG("M5C texprof (%llu prepares): gw_sync %.1f ms, gw_up %.1f ms, dirty_scan %.1f ms (dirty_up %.1f ms), desc %.1f ms; M8B gw_row_opt hits %llu misses %llu saved %.1f MB",
+        VLOG("M5C texprof (%llu prepares): gw_sync %.1f ms, gw_up %.1f ms, dirty_scan %.1f ms (dirty_up %.1f ms), desc %.1f ms; M8B gw_row_opt hits %llu (opt2 %llu) misses %llu (op %llu kn %llu seq %llu full %llu oth %llu) saved %.1f MB",
              (unsigned long long)g_m5c_prep_n, g_m5c_gw_sync_ns / 1e6, g_m5c_gw_up_ns / 1e6,
              g_m5c_dirty_scan_ns / 1e6, g_m5c_dirty_up_ns / 1e6, g_m5c_desc_ns / 1e6,
-             (unsigned long long)g_m8b_gw_row_hits, (unsigned long long)g_m8b_gw_row_misses, g_m8b_gw_row_saved / (1024.0 * 1024.0));
+             (unsigned long long)g_m8b_gw_row_hits, (unsigned long long)g_m8b_gw_row2_hits, (unsigned long long)g_m8b_gw_row_misses,
+             (unsigned long long)g_m8b_gw_miss_pend_op, (unsigned long long)g_m8b_gw_miss_pend_kn, (unsigned long long)g_m8b_gw_miss_pend_seq,
+             (unsigned long long)g_m8b_gw_miss_full, (unsigned long long)g_m8b_gw_miss_other, g_m8b_gw_row_saved / (1024.0 * 1024.0));
         int top[4] = {-1, -1, -1, -1};
         for (int i = 0; i < g_m5c_ntstat; i++) {
             for (int r = 0; r < 4; r++) {

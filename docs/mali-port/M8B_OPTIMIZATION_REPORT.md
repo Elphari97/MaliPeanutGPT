@@ -26,6 +26,22 @@
 
 ---
 
+## M8B-1c: Row-Slice Pending GPU-Write Upload (`DM_VK_MALI_GW_ROW_OPT2=1`)
+
+- **Measured Bottleneck (`0.6-m8b-2b` full match, `29,700` prepares)**:
+  - `M8B gw_row_opt` had `2,413` hits vs **`25,692` misses**, causing `gw_up 79,002.4 ms` (`79.0s`), `texture prepare` `5.00 ms` p50 (`9.40 ms` max), CPU `recording` `17.40 ms` p50 / `21.70 ms` p90, and late-match FPS drift to `54.74 FPS`.
+  - Root cause: `M8B-1b` fell back to full-image `upload_tracked()` (`gw_content()` `8.91 MB` / `3.67 MB` copy + upload) whenever any pending `g_gw` overlapped `[row_lo, row_hi)` or had `x->seq <= w->seq` in `[a, b)`.
+- **Change (`vka_tex.c`, `vka_ctl.c`, `docs/env_switches.tsv`)**:
+  - Added `DM_VK_MALI_GW_ROW_OPT2=1` (default `1` when `V.mali_staging` and `DM_VK_MALI_GW_ROW_OPT` are active, reversible via `DM_VK_MALI_GW_ROW_OPT2=0`): `gw_content_slice()` + `upload_rows_tracked_ovr()` / `tbuf_rows_copy_ovr()` copy and upload only the touched `[row_lo, row_hi)` slice even when pending GPU writes exist, capping `im->gw_seen` safely at `min(w->seq, earliest_unapplied_pending_seq - 1)`. Added per-reason miss counters (`op`, `kn`, `seq`, `full`, `oth`).
+- **Measured Result (`0.6-m8b-1c`, `595s` full match at `1.0x`, `Balanced`, `SW_CACHE=1`, `32,400` prepares)**:
+  - `gw_row_opt`: **`90,545` hits (`84.1%`)** (`81,425` `opt2` hits), `17,071` misses (`100%` genuine `full_span`, `0` `op`/`kn`/`seq`/`oth`), saving **`573,785.0 MB`**.
+  - `gw_up`: dropped **`79.0s -> 19.4s`** (**`-75.5%`**); `texture prepare` p50 dropped **`5.00 -> 3.00 ms`** (`9.40 -> 4.40 ms` max).
+  - CPU `recording`: dropped **`17.40 / 21.70 ms` -> `15.40 / 18.20 ms`** (p50 now `< 16.67 ms`).
+  - Sustained Full-Match FPS: **`54.74 -> 58.18 FPS`** (**`+3.44 FPS`**, `46.5` 1% low), `6.36 W` (`109.4 mJ/frame`, temp `34.4 -> 42.1°C`), `0` crashes.
+  - Next bottleneck exposed in `vka_tex_prepare()`: `dirty_scan` (`46.5s`) + `gw_sync` (`28.4s`) = `74.9s` of `94.2s` prepare time.
+
+---
+
 ## M8B-2b: Stage Writes Optimization (`DM_VK_MALI_SW_CACHE=1`)
 
 - **Measured Bottleneck (`0.6-m8b-0b3` at `1.0x`, Kick Off `f2270..f4324`)**:

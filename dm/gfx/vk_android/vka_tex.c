@@ -4730,21 +4730,33 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                 if (V.mali_staging && VKA_ENV("DM_VK_MALI_GW_ROW_OPT", 1) && !im->mali_bc_dec && !im->vpool
                     && (im->d.target == NVN_TEXTURE_TARGET_BUFFER || (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)))
                     && im->levels <= 1 && im->layers <= 1 && im->depth <= 1 && im->f.kind < 3) {
-                    uint64_t b = a + im->L.size; int has_pend = 0;
+                    uint64_t b = a + im->L.size;
+                    size_t rlo = w->lo > a ? (size_t)(w->lo - a) : 0;
+                    size_t rhi = w->hi < b ? (size_t)(w->hi - a) : (size_t)im->L.size;
+                    size_t bx = (im->w + im->f.bw - 1) / im->f.bw;
+                    size_t pitch = bx * im->f.bpb;
+                    size_t st = (im->d.target == NVN_TEXTURE_TARGET_BUFFER) ? pitch : (im->d.stride ? im->d.stride : ((pitch + 127) & ~(size_t)127));
+                    uint64_t row_lo = a, row_hi = b;
+                    if (st >= pitch && pitch > 0) {
+                        uint32_t r0 = (uint32_t)(rlo / st), r1 = (uint32_t)((rhi + st - 1) / st);
+                        row_lo = a + (uint64_t)r0 * st;
+                        row_hi = a + (uint64_t)r1 * st;
+                        if (row_hi > b) row_hi = b;
+                    }
+                    int has_pend = 0;
                     for (int p = 0; p < g_ngw; p++) {
                         const gw_t *x = &g_gw[p];
-                        if ((!x->fence || x->fence > done) && x->hi > a && x->lo < b) { has_pend = 1; break; }
-                    }
-                    if (!has_pend) {
-                        size_t rlo = w->lo > a ? (size_t)(w->lo - a) : 0;
-                        size_t rhi = w->hi < b ? (size_t)(w->hi - a) : (size_t)im->L.size;
-                        if (rhi > rlo && (rhi - rlo) < im->L.size && upload_rows_tracked(im, &t, cb, rlo, rhi)) {
-                            im->gw_seen = w->seq;
-                            m5c_tstat_note(im, rhi - rlo, 1);
-                            g_m8b_gw_row_hits++;
-                            g_m8b_gw_row_saved += im->L.size - (rhi - rlo);
-                            row_done = 1;
+                        if (!x->fence || x->fence > done) {
+                            if (x->hi > row_lo && x->lo < row_hi) { has_pend = 1; break; }
+                            if (x->hi > a && x->lo < b && x->seq <= w->seq) { has_pend = 1; break; }
                         }
+                    }
+                    if (!has_pend && rhi > rlo && (row_hi - row_lo) < im->L.size && upload_rows_tracked(im, &t, cb, rlo, rhi)) {
+                        im->gw_seen = w->seq;
+                        m5c_tstat_note(im, rhi - rlo, 1);
+                        g_m8b_gw_row_hits++;
+                        g_m8b_gw_row_saved += im->L.size - (rhi - rlo);
+                        row_done = 1;
                     }
                 }
                 if (!row_done) {

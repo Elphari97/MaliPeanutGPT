@@ -1,5 +1,11 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-0b2c` — M8B-0B2 Resolution Scale Recovery (`m8b-0b2c`)
+- **Deferred Heuristic `rt_storage` (`vka_tex.c:604`, `DM_VK_MALI_RS_RECOVER=1`)**: Stopped pre-attaching `VK_IMAGE_USAGE_STORAGE_BIT` to `>=960x540` render targets lacking `NVN_TEXTURE_FLAGS_IMAGE` when `DM_RES_SCALE` is active, letting `img_storage_upgrade()` handle real storage binds lazily.
+- **Tentative `NVN_TEXTURE_FLAGS_IMAGE` Scaling (`vka_tex.c:682`, `vka_resscale.inc:67`)**: Strips `STORAGE_BIT` on scaled images (`g_rswant`) and relies on `RS_WHY_STORAGE` fallback only for genuine compute storage targets.
+- **`rs_fetch_fix` Scale-Up (`vka_draw.c:1968`)**: Scales compatible unscaled 2D fetch inputs before triggering `RS_WHY_FETCH_MIX`, eliminating `1280x720` fetch-mix downgrades (`shader 39bdc5e3e01d0de5`).
+- **Extended `res-diag:` (`vka_resscale.inc:179`)**: Reports `scaled_passes`, `unscaled_passes`, `forced_1x_passes`, `scaled_rt`, `deny_entries`, and `pixel_area_pct`.
+
 ## `0.6-m8b-1b` — M8B-1/2 Operation Efficiency (`m8b-integrated-v1`)
 - **M8B-1 / 1b (`DM_VK_MALI_GW_ROW_OPT=1`, `vka_tex.c`)**: Added row-range GPU-write re-upload fast path with row-scoped pending checks (`420` hits saving `3,177.3 MB` in ~2 min at `7,500` prepares).
 - **M8B-2 (`DM_VK_PUSH_DELTA=1`, `vka_draw.c`)**: Enabled incremental push descriptor updates on `V.mali_staging` (`21–25%` descriptors written, reducing gameplay discharge power from `7.01 W` to **`6.48 W`**, peak **`7.86 W`**, `0` crashes).

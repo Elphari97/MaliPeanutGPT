@@ -1,10 +1,11 @@
 # Current Status
 
-- **Branch**: `m7a-upstream-019-fullstack` (`0.6-m8b-diag1`)
-- **M8B Diagnostic Baseline (M8B-0A..0D)**: **Built & Archived** (`MaliPeanutGPT-0.6-m8b-diag1-debug.apk`, pending device run once Xiaomi 15T Pro cools)
-  - **M8B-0A**: `PowerMonitor.java` (~1 Hz `BatteryManager`, charging/discharging separation, W / 5s / 30s / avg / peak / Wh / mJ/frame + CSV) + `Compact (Watt)` / `Full (Detailed)` overlay.
-  - **M8B-0B**: Resolution scale diagnostic logging (`[vk] res-diag:`) + trace of `g_rs_deny` / `RS_WHY_STORAGE` / `RS_WHY_FETCH_MIX` on Frostbite.
-  - **M8B-0C**: Runtime CPU topology discovery (`Native.cpuTopology()` + `CpuAffinity.java`), per-game `Auto` (default) / `Performance` / `Balanced` / `Efficiency` / `Custom cores...` UI.
-  - **M8B-0D**: Pitch-edge lighting flicker investigation plan (`M8B_LIGHTING_FLICKER_REPORT.md`).
-- **RC1 Baseline Preserved**: `03dc1b16` (`m7c-v0.5-preview-rc1`), `0b1f308f` (`m8b-baseline-checkpoint`), `.mali-dev/artifacts/m7c-v0.5-preview-rc1/MaliPeanutGPT-v0.5-preview-rc1-debug.apk` (`E5EE527B...`).
-- **Pending Gates**: Gate F (`PARTIAL`: 1 match / `30,900+` frames, stopped at `43.6°C`), Gate H (`OBSERVED`: `36.7°C -> 43.6°C`), Gates G & K (`PENDING`).
+- **Branch**: `m7a-upstream-019-fullstack` (`0.6-m8b-1b` / tag `m8b-integrated-v1`)
+- **M8B Operation Efficiency (Phase 0–7)**:
+  - **M8B-0A**: `PowerMonitor.java` (~1 Hz `BatteryManager` + CSV) & `Compact (Watt)` / `Full (Detailed)` overlay verified on Xiaomi 15T Pro (USB disconnected).
+  - **M8B-0B**: Diagnosed `0.50x` no-op (`[vk] res scale: 2.0 scaled / 17.2 at 1x` passes due to `RS_WHY_PASS_MIX` on Frostbite `1280x720` targets).
+  - **M8B-0C**: Runtime CPU topology discovery (`cpu0..3` `2.40 GHz`, `cpu4..6` `3.30 GHz`, `cpu7` `3.73 GHz`) & per-game `Auto` / `Perf` / `Bal` / `Eff` / `Custom` affinity UI installed.
+  - **M8B-0D**: Pitch-edge lighting flicker hypotheses documented (`DM_VK_NANSCAN=1` capture pending).
+  - **M8B-1 / 1b + M8B-2**: `DM_VK_MALI_GW_ROW_OPT=1` (`3,177.3 MB` saved in ~2m) + `DM_VK_PUSH_DELTA=1` on Mali (`21–25%` descriptors pushed) reduced gameplay power from `6.96–7.01 W` (`8.99 W` peak) to **`6.48 W` (`7.86 W` peak)**, `6.03 W` session avg, `55–59 FPS`, `0` crashes.
+- **Baselines preserved**: `m7c-v0.5-preview-rc1` (`03dc1b16`), `m8b-baseline-checkpoint` (`0b1f308f`), `m8b-diag1` (`c141e586`).
+- **Pending Device Tests**: CPU Affinity A/B (`Balanced`/`Efficiency` vs `Auto`), `DM_VK_NANSCAN=1` pitch-edge capture, Gate G (Manager Mode), Gate K (Prepare Pause/Resume).

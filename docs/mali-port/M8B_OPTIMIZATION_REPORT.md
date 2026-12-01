@@ -19,7 +19,27 @@
 
 - **Measured Bottleneck (`M8A`)**: `draw path` = `16.51 us/draw` (`sets 7.41 us`, `VB+dyn 4.26 us`). Upstream `vka_draw.c:1876` enabled `DM_VK_PUSH_DELTA` only on Turnip and Qualcomm (`0` on Mali).
 - **Change**: Enabled `DM_VK_PUSH_DELTA` by default when `V.mali_staging` is active (reversible via `DM_VK_PUSH_DELTA=0`).
-- **Measured Result (`0.6-m8b-2`, `10,500+` frames, `0100C49025D3E000-20261201-175721.log` + CSV `210` samples)**:
+- **Measured Result (`0.6-m8b-1b`, `7,500` prepares, `0100C49025D3E000-20261201-181104.log` + CSV `150` samples)**:
+  - `M8B gw_row_opt`: **`420` hits** (`3,177.3 MB` upload traffic saved in ~2 min), `2,434` misses; `gw_sync 1,555.9 ms`, `gw_up 11,182.1 ms`.
+  - Steady gameplay (`f6300`–`f6900`): `55.33 – 59.16 FPS`, `1% low 27.06 – 31.52 FPS`, `0` crashes / `0` `SIGSEGV`.
+  - Discharge power (`150` samples, USB disconnected): overall **`6.03 W`**, gameplay (`>=45 FPS`, `112` samples) **`6.48 W`**, peak **`7.86 W`** (`-1.13 W` peak vs `diag1`), battery temp `36.9°C -> 37.6°C`.
+
+---
+
+## M8B-3 / M8B-4 / M8B-5 / M8B-6 Source Audits (Upstream 0.1.9 Baseline)
+
+- **M8B-3 Barrier Deduplication**: `DM_VK_BAR_KEEP=1` is already active (`13.0 / 16.0` in-pass barriers kept inside the render pass; only `3.0` end the pass due to genuine feedback/memory hazards). Blindly removing remaining barriers risks Mali TBDR alias/RAW corruption; kept intact.
+- **M8B-4 Render Pass Consolidation**: `DM_VK_PASS_KEEP=1` is already active (`39–41` passes/frame). Encoder pass cost is `0.25 ms/frame`. Incompatible pass merging was rejected to preserve rendering correctness.
+- **M8B-5 Submission Batching**: Verified `vka_enc.c:541`: `"part submits"` (`81–88/frame`) counts internal command-encoder chunk switches, **not** Vulkan queue submissions. Actual `vkQueueSubmit` count is `2.0–3.0/frame` (`queue submit 0.0–0.1 ms/frame`). `DM_VK_ENC_BATCH=4096` is already active.
+- **M8B-6 Frame Pacing**: Dominant `25–33.3 ms` stutter remains vsync quantization when `GPU p90` (`14.3–16.3 ms`) + `replay recording` (`14.2–17.1 ms`) approach `16.67 ms`.
+
+---
+
+## Remaining Limitations & Rejected / Deferred Items
+
+- Remaining `2,434` `gw_row_opt` misses occur when a ring `tbuf` has a pending write inside the same touched row span or `seq <= w->seq`.
+- `DM_RES_SCALE=0.5x` on FC27 only scales `2.0 / 19.2` passes because primary `1280x720` targets pair with unscalable storage/mixed targets (`RS_WHY_PASS_MIX`).
+- Gameplay power improved from `7.01 W` to **`6.48 W`** (`~6.03 W` session avg), which reduces peak heat (`36.9 -> 37.6°C` over 2 min) but has not yet reached the `4.0 W` engineering goal at native 60 FPS `1.0x`.
   - `DM_VK_PUSH_DELTA=1` active on Mali-G925: `partial pushes (DM_VK_PUSH_DELTA) wrote 21–25 % of their descriptors` (~75–79% push descriptor traffic eliminated, `0` crashes, `0` rendering regressions).
   - Discharge power (`210` samples, USB disconnected): overall avg dropped **`6.43 W -> 6.11 W`**; active gameplay (`>=45 FPS`, `157` samples) dropped **`7.01 W -> 6.54 W`** (`-0.47 W`).
   - `draw path`: `16.55 – 20.08 us/draw` (`sets 7.15–8.59 us`: `writes 6.17–7.36 us` still dominates before delta comparison).

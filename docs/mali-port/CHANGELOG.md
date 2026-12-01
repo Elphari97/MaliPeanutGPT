@@ -1,5 +1,10 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-1b` — M8B-1/2 Operation Efficiency (`m8b-integrated-v1`)
+- **M8B-1 / 1b (`DM_VK_MALI_GW_ROW_OPT=1`, `vka_tex.c`)**: Added row-range GPU-write re-upload fast path with row-scoped pending checks (`420` hits saving `3,177.3 MB` in ~2 min at `7,500` prepares).
+- **M8B-2 (`DM_VK_PUSH_DELTA=1`, `vka_draw.c`)**: Enabled incremental push descriptor updates on `V.mali_staging` (`21–25%` descriptors written, reducing gameplay discharge power from `7.01 W` to **`6.48 W`**, peak **`7.86 W`**, `0` crashes).
+- **M8B-3..6 Audits (`M8B_OPTIMIZATION_REPORT.md`, `M8B_BENCHMARK_REPORT.md`)**: Verified `DM_VK_BAR_KEEP=1` (`13/16` kept), `DM_VK_PASS_KEEP=1`, `DM_VK_ENC_BATCH=4096` (`2–3` real `vkQueueSubmit`/frame).
+
 ## `0.6-m8b-diag1` — M8B-0A..0D Diagnostic Baseline (`m8b-diag1`)
 - **M8B-0A Power Monitoring & Watt Overlay (`PowerMonitor.java`, `Overlay.java`, `Hud.java`, `HudSettings.java`)**: Added 1 Hz non-root `BatteryManager` discharge power telemetry (OEM validation, charging vs discharging separation, rolling 5s/30s/session/peak W, timestamp-integrated `Wh` and `mJ/frame`, CSV session log) and in-app `Compact (Watt)` / `Full (Detailed)` overlay modes.
 - **M8B-0B Resolution Scale Diagnostics (`vka_resscale.inc`, `GameActivity.java`)**: Added `res-diag:` logging (`requested_scale`, `effective_scale`, extents, scaled/excluded RT counts, `reason_for_scale_override`) and traced why Frostbite storage/fetch-mix passes can lock `g_rs_deny` shapes at `1x`.

@@ -1,13 +1,15 @@
 # Next Task
 
-**M6F — Operation Overdrive: Mali Architecture-Aware Optimization** is complete on branch `m6f-overdrive` with `DM_VK_MALI_ARCH_OPT=0` default (`vka_exec.c`, `vka_mem.c`, `vka.h`, `vka_selftest.c`).
+**M7A Clean Restart** is integrated on `m7a-upstream-019-fullstack`. Gate A (source integration, 177 automated tests, native `libnxhost.so` + debug APK build) has passed with one environment limitation (`.NET 10` missing on host).
 
-## Decision Gate & Next Priorities
+## Immediate Next Steps
 
-1. **Preserve Experimental Defaults**: Keep `DM_VK_MALI_UPLOAD_OPT=0` and `DM_VK_MALI_ARCH_OPT=0` by default until explicitly approved to flip for a future `v0.3-Overdrive` release.
-2. **Future CPU Recording Optimization (Pending Approval)**:
-   - Draw path (`27.38 us/draw`, `11.20 ms/frame`, `71%` of recording) — specifically descriptor set walking/writes (`14.29 us/draw`) and vertex buffer/dynamic state binding (`7.89 us/draw`) — remains the #1 CPU bottleneck.
-3. **Preserve Invariants**:
-   - Never overwrite `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk`, `MaliPeanutGPT-v0.2-FlowState.apk`, `D:\MaliPeanutGPT-Backups\FlowState-c345669\`, or `D:\MaliPeanutGPT-Backups\M6E-28a81d1\`.
-   - Keep `V.mali_staging == 0` (Adreno/Turnip) untouched.
-   - Keep deferred known issues out of scope.
+1. **Install .NET 10.0.114 SDK** (on Windows for desktop `peanuts_build.py` / `dmsh_xlate_bin`, and/or in WSL `Ubuntu-24.04` to run `android/ondevice/build.sh` and produce `nxPackStage` for `-PnxPackEngine=native`).
+2. **Rebuild native-packer APK** (once `nxPackStage` is built):
+   ```powershell
+   .\gradlew.bat "-PnxApp=peanuts" "-PnxGenericHost=false" "-PnxGames=0100C49025D3E000" "-PnxFullPackageId=dev.nxnative.peanutmali.m7a.fullstack" "-PnxLabel=Peanut Mali M7A" "-PnxPackEngine=native" "-PnxPackStage=<stage>" assembleDebug --offline --console=plain
+   ```
+3. **Run Physical Device Verification (Gates B–H)** on Xiaomi 15T Pro (stock Mali-G925 driver):
+   - Freshly prepare FC27 (`0100C49025D3E000`) using the 0.1.9 pipeline.
+   - Verify launch, rendering, 30 FPS & 60 FPS (`v589824` unlock), 2 consecutive Kick Off matches, Manager Mode, and thermal/power baseline.
+4. **Commit & Tag**: Once reviewed, create logical Git commits and a local verification tag on `m7a-upstream-019-fullstack`. Do not merge to `main` until device Gates B–H pass.

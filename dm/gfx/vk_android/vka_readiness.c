@@ -227,6 +227,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
 
     // Driver identity (1.2 core) and the 1.1 / 1.3 properties the requirements may name
+    int drv_id = 0;
     if (v12 && vkGetPhysicalDeviceProperties2) {
         VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
         VkPhysicalDeviceVulkan11Properties p11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES, .pNext = v13 ? &p13 : NULL};
@@ -234,6 +235,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
         VkPhysicalDeviceDriverProperties pdr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES, .pNext = mesh ? (void *)&pms : (void *)&p11};
         VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pdr};
         vkGetPhysicalDeviceProperties2(pd, &p2);
+        drv_id = (int)pdr.driverID;
         put(&o, "driver.id=%d\n", (int)pdr.driverID);
         put_str(&o, "driver.name", pdr.driverName); put_str(&o, "driver.info", pdr.driverInfo);
         put(&o, "driver.conformance=%u.%u.%u.%u\n", pdr.conformanceVersion.major, pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch);
@@ -317,7 +319,8 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
         put(&o, "memory.type.%u=flags=%#x,heap=%u\n", i, mp.memoryTypes[i].propertyFlags, mp.memoryTypes[i].heapIndex);
     { const char *me = getenv("DM_VK_MALI_STAGING");
-      put(&o, "memory.maliStaging=%d\n", (me && (atoi(me) > 0 || !strcmp(me, "true"))) ? 1 : 0); }
+      int ms = (me && *me) ? (atoi(me) > 0 || !strcmp(me, "true")) : (!placed_ok && !fd_alias && drv_id == VK_DRIVER_ID_ARM_PROPRIETARY);
+      put(&o, "memory.maliStaging=%d\n", ms ? 1 : 0); }
     vkDestroyInstance(inst, NULL);
     return 0;
 }

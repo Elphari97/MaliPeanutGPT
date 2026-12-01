@@ -63,8 +63,9 @@ class Logic(unittest.TestCase):
     def test_steps_in_words(self):
         self.assertEqual(self.java('step', 'unpack/Game [0100].nsz', 37, 100), 'Unpacking Game [0100].nsz: 37 %')
         self.assertEqual(self.java('step', 'check/Game.xcz', 1, 8), 'Checking Game.xcz: 12 %')
-        self.assertEqual(self.java('step', 'base/romfs', 50, 200), 'base/romfs: 25 %')   # the writer's steps as they were
-        self.assertEqual(self.java('step', 'probe', 0, 0), 'probe')
+        self.assertEqual(self.java('step', 'base/romfs', 50, 200), 'Importing the game files: 25 %')   # the writer's steps take turns: one sentence for all
+        self.assertEqual(self.java('step', 'update/65536/exefs', 1, 2), 'Importing the game files: 50 %')
+        self.assertEqual(self.java('step', 'probe', 0, 0), 'Reading the game files')
 
     def test_the_bar(self):
         # 6 GB unpacked before a 12 GB .nup: a third of the import's share (44 of 45) for unpacking, the rest for the writer; it never goes back
@@ -84,6 +85,12 @@ class Logic(unittest.TestCase):
             'Game.nsz: abc.ncz was compressed with a zstd window larger than 128 MiB, more than an import can hold': 'Game.nsz was compressed with settings the app cannot read, so Kart was not imported. Nothing was changed. Compress it again with nsz\'s default settings, or build from the uncompressed file.',
             'Game.nsz: abc.ncz uses a newer NCZ layout (NCZSECT2) that cannot be read here': 'Game.nsz was compressed with settings the app cannot read, so Kart was not imported. Nothing was changed. Compress it again with nsz\'s default settings, or build from the uncompressed file.',
         }
+        cut = ' is cut off, so Kart was not imported. Nothing was changed. The file is shorter than its own contents say, so it was not copied or downloaded completely. Copy the file again, then build the game again.'
+        cases.update({   # any game file cut off when it was copied, not only a compressed one (nx_nca.c; issues #488, #674)
+            'Game.nsp: 641047dca2089c06cfe65619af39c180.cnmt.nca lies outside its file (114848 + 4096 > 105632 bytes): the file is cut off': 'Game.nsp' + cut,
+            'Game [DLC].xci: abc.nca lies outside its file (1576726 + 128254464 > 100663296 bytes): the file is cut off': 'Game [DLC].xci' + cut,
+            'abc.nca: lies outside its file (1 + 2 > 2): a cut-off dump?': 'A game file' + cut,   # the message before the file's name was in it
+        })
         for msg, words in cases.items():
             self.assertEqual(self.java('fail', msg, 'Kart', 1), words, msg)
         self.assertEqual(self.java('fail', 'Game.nsz: abc.ncz does not match its checksum', 'Kart', 0),

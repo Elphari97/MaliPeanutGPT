@@ -12,9 +12,12 @@ if (!nxGames) throw new GradleException('nxGames: no game (gradle.properties nam
 nxGames.each { g ->
     if (!(g ==~ /[0-9A-F]{16}/)) throw new GradleException("nxGames: each game must be a title ID (16 upper-case hex digits), not $g")
 }
+def repo = file('../..')
+def rtManifest = new File(repo, 'peanuts/release-titles.txt')
 // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so for nxGames instead of one compiled-in pair per title.
 // Each title still needs its own runtime profile data (dm/peanuts/profile/gen_runtime_profile.py), packed into assets below, not a compiled header.
-def nxGenericHost = providers.gradleProperty('nxGenericHost').getOrElse(providers.gradleProperty('nxApp').getOrElse('') == 'peanuts' ? 'true' : 'false') == 'true'   // PEANUTS: on by default for the Peanuts app; -PnxGenericHost=false gives one host per title
+// MaliPeanutGPT: default to generic host whenever peanuts/release-titles.txt is present unless explicitly overridden for single-game dev builds.
+def nxGenericHost = providers.gradleProperty('nxGenericHost').getOrElse((rtManifest.isFile() || providers.gradleProperty('nxApp').getOrElse('') == 'peanuts') ? 'true' : 'false') == 'true'
 // -PnxPlay=true builds a second app (dev.nxnative.android.play, "Banana Native") that installs beside the test app, so test installs leave it alone
 def nxPlay = providers.gradleProperty('nxPlay').getOrElse('false') == 'true'
 // -PnxApp=<suffix> builds another test app, dev.nxnative.android.<suffix> ("Banana Native <suffix>", or -PnxLabel), beside the test app: one game's bring-up (-PnxApp=mkw) installs
@@ -65,18 +68,25 @@ def nxPackEngine = providers.gradleProperty('nxPackEngine').getOrElse('native')
 if (!(nxPackEngine in ['fake', 'native'])) throw new GradleException("nxPackEngine must be native or fake, not $nxPackEngine")
 // What the on-device job checks a dump against and stamps its outputs with: the profile's builds (game.tsv build rows: version, then module=NSO build ID) and the
 // shader chain versions (a job translated with other versions starts its translation over, ONDEVICE.md "Versions")
-def repo = file('../..')
-nxGames.each { g -> if (!new File(repo, "dm/games/$g/game.tsv").isFile()) throw new GradleException("nxGames: $g has no profile (dm/games/$g/game.tsv)") }
-// M7C-2: Prevent release/full-stack Peanuts builds from accidentally dropping upstream profiles.
+nxGames.each { g ->
+    if (!new File(repo, "dm/games/$g/game.tsv").isFile()) throw new GradleException("nxGames: $g has no profile (dm/games/$g/game.tsv)")
+    if (!new File(repo, "dm/games/$g/shader_map.tsv").isFile()) throw new GradleException("nxGames: $g has no shader_map.tsv (dm/games/$g/shader_map.tsv)")
+}
+// M7C-2 / M8B-0B3R: Permanent full-profile safeguard. Every normal build must include the complete upstream
+// profile inventory (peanuts/release-titles.txt) and generic host unless -PnxDevSingleGame=true is explicitly passed.
 def nxDevSingleGame = providers.gradleProperty('nxDevSingleGame').getOrElse('false') == 'true'
-if ((nxRelease || nxApp == 'peanuts') && !nxDevSingleGame) {
-    def rtFile = new File(repo, 'peanuts/release-titles.txt')
-    if (rtFile.isFile()) {
-        def expectedTitles = rtFile.readLines('UTF-8').collect { it.trim() }.findAll { it && !it.startsWith('#') }
-        def missingTitles = expectedTitles.findAll { !(it in nxGames) }
-        if (!missingTitles.isEmpty()) throw new GradleException("M7C-2 safeguard: nxGames is missing ${missingTitles.size()} upstream release-titles (${missingTitles.take(5).join(', ')}...); pass -PnxDevSingleGame=true for single-game dev builds")
-        if (!nxGenericHost) throw new GradleException("M7C-2 safeguard: generic host (-PnxGenericHost=true) is required for full upstream Peanuts builds; pass -PnxDevSingleGame=true for single-game dev builds")
-    }
+if (nxDevSingleGame && (nxRelease || nxLive)) {
+    throw new GradleException("Full-profile safeguard: -PnxDevSingleGame=true is forbidden for release/live builds")
+}
+if (!nxDevSingleGame) {
+    if (!rtManifest.isFile()) throw new GradleException("Full-profile safeguard: missing peanuts/release-titles.txt")
+    def expectedTitles = rtManifest.readLines('UTF-8').collect { it.trim() }.findAll { it && !it.startsWith('#') }
+    if (expectedTitles.isEmpty()) throw new GradleException("Full-profile safeguard: peanuts/release-titles.txt is empty")
+    def missingTitles = expectedTitles.findAll { !(it in nxGames) }
+    if (!missingTitles.isEmpty()) throw new GradleException("Full-profile safeguard: nxGames (${nxGames.size()}) is missing ${missingTitles.size()} of ${expectedTitles.size()} upstream release-titles (${missingTitles.take(5).join(', ')}...); pass -PnxDevSingleGame=true only for explicit single-game diagnostic builds")
+    if (!nxGenericHost) throw new GradleException("Full-profile safeguard: generic host (-PnxGenericHost=true) is required for full upstream builds; pass -PnxDevSingleGame=true only for explicit single-game diagnostic builds")
+} else {
+    logger.warn("[DIAGNOSTIC SINGLE-GAME BUILD] -PnxDevSingleGame=true active (nxGames=${nxGames.join(',')}, nxGenericHost=${nxGenericHost}). Do NOT use as a full-profile build.")
 }
 def tsvRows = { String game, String key -> def t = new File(repo, "dm/games/$game/game.tsv"); t.isFile() ? t.readLines().findAll { it.startsWith(key + '\t') }.collect { it.split('\t') } : [] }
 // PEANUTS begin: game.tsv android_builds <version> ...: the builds of the profile this app builds and plays, when not all of them (Super Mario Bros. Wonder: 1.2.1 only).
@@ -379,6 +389,8 @@ android {
         // The rewriter's files in pack_android.py's rewrite key (its REWRITER tuple): the launcher computes the key a pack's code must have (PackCheck)
         buildConfigField 'String', 'NX_REWRITER', "\"$nxRewriter\""
         buildConfigField 'boolean', 'NX_GENERIC_HOST', "$nxGenericHost"   // PEANUTS: Native.java/PackService.java branch on this instead of the per-title libnxhost_<id>.so name
+        buildConfigField 'int', 'NX_PROFILE_COUNT', "${nxGames.size()}"
+        buildConfigField 'String', 'NX_MILESTONE', "\"${providers.gradleProperty('nxMilestone').getOrElse('')}\""
         externalNativeBuild {
             cmake {
                 // PEANUTS: -PnxGenericHost=true builds one libnxhost.so/libnxlaunch.so that loads any of nxGames' profiles at
@@ -680,6 +692,14 @@ if (nxGenericHost) {
                     new File(o, "${g}.programs").bytes = progs.bytes
                 }
             }
+            // Verify all generated profile assets exist and are non-empty.
+            nxGames.each { g ->
+                def pb = new File(o, "${g}.profile.bin")
+                def sd = new File(o, "${g}.seed")
+                if (!pb.isFile() || pb.length() == 0) throw new GradleException("nxGenericProfiles: missing or empty ${pb.name}")
+                if (!sd.isFile()) throw new GradleException("nxGenericProfiles: missing ${sd.name}")
+            }
+            logger.lifecycle("[nxGenericProfiles] Verified ${nxGames.size()} runtime profiles and seeds")
         }
     }
     android.sourceSets.main.assets.srcDir(genRoot)

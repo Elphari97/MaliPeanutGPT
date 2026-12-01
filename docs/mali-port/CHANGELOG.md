@@ -1,5 +1,9 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-0b3r` — M8B-0B3R Full Game Profile Restoration & Build Safeguards
+- **Full-Profile Safeguards (`android/app/build.gradle`, `scripts/mali_build.ps1`, `dm/tools/verify_apk.py`, `GameActivity.java`)**: Closed the loophole where builds without `-PnxApp=peanuts` defaulted `nxGenericHost` to `false` and skipped the `peanuts/release-titles.txt` inventory check. Full-profile generic-host builds (`87/87` `.profile.bin` + `.seed`, `libnxhost.so`, native packer) are now enforced by default; single-game dev builds require explicit `-PnxDevSingleGame=true` / `-SingleGameDev` and archive separately. Added `dm/tools/verify_apk.py` and `BuildConfig.NX_PROFILE_COUNT` / `NX_MILESTONE` startup logging.
+- **Verified APK**: `MaliPeanutGPT-0.6-m8b-0b3r-debug.apk` (`94,793,798` B, SHA-256 `26851A1D...`, `87/87` profiles, `libnxhost.so`, native packer) installed on Xiaomi 15T Pro (`dev.nxnative.peanutmali.m7a.fullstack`).
+
 ## `0.6-m8b-0b3` — M8B-0B3 Compute/Fragment-Aware Resolution Scaling
 - **Fragment-Aware Scaled `STORAGE_IMAGE` (`vka_draw.c`, `vka_tex.c`, `vka.h`, `DM_VK_MALI_RS_COMPUTE=1`)**: Identified Fragment Shader `b21cec9dae1e20f8` (`OpImageWrite` at `gl_FragCoord.xy`) as the root cause of `serial 525` (`f1163`) and `serial 7437` (`f3455`) `RS_WHY_STORAGE` downgrades. Added `rs_fs_storage_ok()` and `vka_tex_rs_storage_keep()` so compatible Fragment Shader storage bindings upgrade in place at the scaled framebuffer dimensions (`960x540` at `0.75x`, `640x360` at `0.5x`) while preserving `RS_WHY_STORAGE` fallback for compute/unscaled passes.
 - **Verified `1.0x / 0.75x / 0.5x` on FC27**: `14.0–14.2 / 19` passes scaled (`0.0` forced 1x, `0` pass-mix drops), `67.7%` (`0.75x`) / `44.7%` (`0.5x`) pixel area, GPU p95 reduced from `18.35 ms` to `15.79 ms` (`0.75x`) / `14.22 ms` (`0.5x`), GPU p50 `9.81–10.74 ms` (cold `0.5x`) / `11.41 ms` (warm `39.2°C`), `6.24 W` (`0.5x`), `0` crashes, `M8B-1b` and `M8B-2` preserved.

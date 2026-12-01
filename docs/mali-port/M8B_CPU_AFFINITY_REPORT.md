@@ -24,7 +24,12 @@
   - `Balanced` / `Efficiency`: `cpu0..6` (`0x7F`, 7 cores, excluding `3.73 GHz` prime)
   - `Custom`: any non-empty subset of allowed logical CPUs.
 
-## 3. Device Benchmark Status
+## 3. Device Benchmark Status (`0.6-m8b-2b`, Native `1.0x`, Unplugged)
 
-- **Code & Build**: Implemented and compiled in `0.6-m8b-diag1`.
-- **A/B Benchmark (`Auto` vs `Performance` vs `Balanced` vs `Efficiency` vs thread-aware `pinThreads`)**: **PENDING** on Xiaomi 15T Pro.
+| Mode | Samples (`>=45 FPS`) | Avg FPS | 1% Low FPS | GPU p50 / p95 (ms) | Gameplay Power | Energy / Frame | Battery Temp | Crashes |
+|---|---|---|---|---|---|---|---|---|
+| **`Auto`** | `232 / 270` | `59.10` | `47.3` | `12.44 / 14.10` | `6.57 W` | `111.2 mJ` | `34.1 -> 38.4°C` | `0` |
+| **`Balanced`** (`cpu0..6`) | `226 / 260` | **`59.33`** | **`48.5`** | `12.54 / 14.29` | **`6.08 W`** (`-0.49 W`) | **`102.4 mJ`** (`-7.9%`) | `35.0 -> 38.7°C` | `0` |
+
+- **Finding**: Excluding the 3.73 GHz prime core (`Balanced`, `cpu0..6`) reduced native `1.0x` gameplay power by **`0.49 W`** (`-7.5%`) and energy per frame by **`7.9%`** while improving both average FPS (`+0.23`) and 1% low (`+1.2`).
+- **`Efficiency` / `Performance` / `Custom` A/B**: Pending optional user capture.

@@ -1,6 +1,7 @@
 # Next Task
 
-1. **M8B-1c Optional Same-APK A/B**:
-   - Run 2-minute `DM_VK_MALI_GW_ROW_OPT2=0` vs `=1` on `0.6-m8b-1c` (`Balanced`, `1.0x`) if desired.
-2. **Phase 5 — `dirty_scan` (`46.5s`) / `gw_sync` (`28.4s`) & `M8B-3b..6b` + `M8B-0D2`**:
-   - Reduce `dirty_scan` (`46.5s`) and `gw_sync` (`28.4s`) in `vka_tex.c`, reassess GPU bandwidth/barriers/passes (`M8B-3b..6b`), and validate `M8B-0D2` (`DM_VK_NANSCAN=1`), Manager Mode, and Pause/Resume.
+1. **Phase 5 — Manager Mode, Pause/Resume & `M8B-0D2` Lighting Flicker**:
+   - Validate Manager Mode (Gate G), Pause/Resume (Gate K), and capture a 30s pitch-edge run with `DM_VK_NANSCAN=1` (`M8B-0D2`).
+2. **Optional Follow-Ups**:
+   - Same-APK `DM_VK_MALI_PREP_OPT=0` / `DM_VK_MALI_GW_ROW_OPT2=0` 2-minute A/B on `0.6-m8b-1d` if desired.
+   - Reassess GPU bandwidth, barriers, render passes, submissions, and frame pacing (`M8B-3b..6b`).

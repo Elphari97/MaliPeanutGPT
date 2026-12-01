@@ -26,6 +26,24 @@
 
 ---
 
+## M8B-1d: Dirty Scan & GPU-Write Sync Optimization (`nvn_dirty max_gen` + `DM_VK_MALI_PREP_OPT=1`)
+
+- **Phase 1 Counter Audit (`573.8 GB` in `M8B-1c`)**:
+  - `g_m8b_gw_row_saved` (`573,785.0 MB` in `M8B-1c`) sums `im->L.size - slice_len` per retired `g_gw` write (`60,196` writes on `16384x34` at `8.91 MB` each). In `M8B-2b`, `gw_content()` set `im->gw_seen = g_gwseq - 1` so multiple retired writes in one frame collapsed into 1 full upload (`8,843` writes = `~78.8 GB` frame-level full uploads). Thus `573.8 GB` reflects per-write avoided full-image uploads, while `gw_up` (`79.0s -> 19.4s`, `-75.5%`) and `CPU recording p50` (`17.40 -> 15.40 ms`) reflect the real CPU savings.
+- **Phase 2 Root-Cause Findings (`gw_sync 28.4s`, `dirty_scan 46.5s`)**:
+  - `M8B-1c` `upload_rows_tracked_ovr()` still called `vka_mali_sync_to_gpu()` on `[sync_off, sync_len)` after `mali_gw_sync_spans_locked` had just copied those bytes from `s.mali_mapped`, adding `+194 GB` of redundant `bytes_to_gpu`, plus `90,545` `nvn_dirty_protect()` (`mprotect`) calls on `8.91 MB`.
+  - `dirty_scan` looped over all `g_live` textures and scanned every 4 KiB page in `nvn_dirty_since_span()`, though most tracked textures live in one shared 512 MB `app_pool` (`range_t`).
+- **Change (`nvn_dirty.c`, `vka_tex.c`, `vka_ctl.c`, `docs/env_switches.tsv`)**:
+  - Added atomic `max_gen` per `range_t` in `nvn_dirty.c` for O(1) clean-pool early exit in `nvn_dirty_since_span()` / `nvn_dirty_bounds_since()`.
+  - Added `DM_VK_MALI_PREP_OPT=1` (default `1` when `V.mali_staging` is active, reversible via `DM_VK_MALI_PREP_OPT=0`) in `vka_tex.c`: skips redundant `vka_mali_sync_to_gpu()` when `from_gw && !ovr`, avoids advancing `im->stamp` / calling `mprotect` on 8.91 MB during `from_gw` row-slice uploads, and skips non-tracked static images before `img_pool_dead()` in `dirty_scan`.
+- **Measured Result (`0.6-m8b-1d`, `705s` full match at `1.0x`, `Balanced`, `SW_CACHE=1`, `36,300` prepares, warm start `37.4 -> 44.3°C`)**:
+  - Normalized `dirty_scan`: **`1,435 -> 1,309 ms / 1k prepares`** (`-8.8%` vs `1c`).
+  - Gameplay Power: **`6.36 W -> 6.01 W`** (**`-0.35 W` / `-5.5%`**), session **`5.73 W`**, **`104.9 mJ/frame`** (`-4.1%` vs `1c`).
+  - Performance: **`57.27 FPS`** avg (`46.7` 1% low, `15.80 ms` recording p50, `3.40 ms` tex_prep p50), `0` crashes.
+  - Remaining bottleneck: `gw_sync` (`38.7s`, `30.88 GB` uncached `HOST_COHERENT` reads in `vka_mali_sync_from_gpu`) and `dirty_scan` inside the shared 512 MB `app_pool`.
+
+---
+
 ## M8B-1c: Row-Slice Pending GPU-Write Upload (`DM_VK_MALI_GW_ROW_OPT2=1`)
 
 - **Measured Bottleneck (`0.6-m8b-2b` full match, `29,700` prepares)**:

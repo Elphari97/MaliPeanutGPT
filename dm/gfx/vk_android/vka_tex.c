@@ -1572,7 +1572,7 @@ static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint3
 // 1024x8192 R8: the whole 8 MB was deswizzled and copied each time a glyph was rasterized into it). 0 = not such a texture (the caller uploads all of it).
 // PEANUTS: a buffer texture's rows (img_create_) the same way: one row of pitch bytes each, through tbuf_rows_copy (its last row ends at the storage's end)
 static int upload_rows_tracked_ovr(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi,
-                                   const uint8_t *ovr, size_t ovr_off, size_t ovr_len) {
+                                   const uint8_t *ovr, size_t ovr_off, size_t ovr_len, int from_gw) {
     if (im->mali_bc_dec) return 0;
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f; int tbuf = d->target == NVN_TEXTURE_TARGET_BUFFER;   // PEANUTS: tbuf (see above)
     if (!(im->is_video || tbuf || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) || im->levels > 1 || im->layers > 1 || im->depth > 1 || f->kind >= 3) return 0;
@@ -1583,8 +1583,9 @@ static int upload_rows_tracked_ovr(vka_img *im, const tex_t *t, VkCommandBuffer 
     if (st < pitch) return 0;
     uint32_t r0 = (uint32_t)(lo / st), r1 = (uint32_t)((hi + st - 1) / st); if (r1 > by) r1 = by;
     if (r0 >= r1) r0 = 0, r1 = by;
-    if (im->track) { im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); }   // stamp, protect, then read (upload_tracked)
-    img_edges_take(im);
+    int prep_opt = from_gw && V.mali_staging && VKA_ENV("DM_VK_MALI_PREP_OPT", 1);
+    if (!prep_opt && im->track) { im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); }   // stamp, protect, then read (upload_tracked)
+    if (!prep_opt) img_edges_take(im);
     if (V.mali_staging && t->mem && t->L.size) {
         size_t sync_off = (size_t)r0 * st, sync_len = (size_t)(r1 - r0) * st;
         if (sync_off < t->L.size) {
@@ -1592,8 +1593,10 @@ static int upload_rows_tracked_ovr(vka_img *im, const tex_t *t, VkCommandBuffer 
             if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
             if (sync_len) {
                 vka_mali_auth_reconcile((uintptr_t)t->mem + sync_off, sync_len);
-                if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
-                else vka_mali_sync_invalidate_range((uintptr_t)t->mem + sync_off, sync_len);
+                if (!(prep_opt && !ovr)) {
+                    if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
+                    else vka_mali_sync_invalidate_range((uintptr_t)t->mem + sync_off, sync_len);
+                }
             }
         }
     }
@@ -1611,7 +1614,7 @@ static int upload_rows_tracked_ovr(vka_img *im, const tex_t *t, VkCommandBuffer 
     return 1;
 }
 static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi) {
-    return upload_rows_tracked_ovr(im, t, cb, lo, hi, NULL, 0, 0);
+    return upload_rows_tracked_ovr(im, t, cb, lo, hi, NULL, 0, 0, 0);
 }
 // A dense block-linear 2D texture whose pages the CPU wrote since im->stamp (old): only the bands (one row of GOB blocks, one range of the storage) with a written page
 // (within lo..hi) are deswizzled and copied, runs of them through scratch memory, as upload_sparse_parts does. Splatoon Raiders keeps an 8192x8192 BC5 texture (85.3 MiB with its levels)
@@ -4830,7 +4833,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                     if (rhi <= rlo || (row_hi - row_lo) >= im->L.size) {
                         miss_reason = 3;
                     } else if (!has_pend) {
-                        if (upload_rows_tracked(im, &t, cb, rlo, rhi)) {
+                        if (upload_rows_tracked_ovr(im, &t, cb, rlo, rhi, NULL, 0, 0, 1)) {
                             im->gw_seen = w->seq;
                             m5c_tstat_note(im, rhi - rlo, 1);
                             g_m8b_gw_row_hits++;
@@ -4842,7 +4845,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
                         size_t slice_len = (size_t)(row_hi - row_lo);
                         uint64_t new_seen = w->seq;
                         uint8_t *ovr = gw_content_slice(t.mem, t.L.size, slice_off, slice_len, w->seq, &new_seen);
-                        if (upload_rows_tracked_ovr(im, &t, cb, rlo, rhi, ovr, slice_off, slice_len)) {
+                        if (upload_rows_tracked_ovr(im, &t, cb, rlo, rhi, ovr, slice_off, slice_len, 1)) {
                             if (new_seen > im->gw_seen) im->gw_seen = new_seen;
                             m5c_tstat_note(im, slice_len, 1);
                             g_m8b_gw_row_hits++;
@@ -4896,10 +4899,12 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
         int m6e_attr = VKA_ENV("DM_VK_MALI_UPLOAD_ATTRIB", 0) != 0;
         if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_scans, 1, memory_order_relaxed);
         seen = now; vseen = vnow; vw_seen = vw; ve_seen = ve; g_wbf_wait = 0;
+        int prep_opt_ds = V.mali_staging && VKA_ENV("DM_VK_MALI_PREP_OPT", 1);
         for (int i = 0; i < g_nlive; i++) {
             vka_img *im = g_live[i];
             if (!wbf_visit(full_scan, im->wbf_waiting)) continue;
             im->wbf_waiting = 0;   // (set again below while it still waits)
+            if (prep_opt_ds && !im->track && !im->is_video && !im->vbind && !im->vtrack && (!vid_new || !im->mem || im->vep == ve)) continue;
             if (img_pool_dead(im)) continue;
             if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_imgs, 1, memory_order_relaxed);
             if (!im->is_video && im->mem && im->vep != ve) {

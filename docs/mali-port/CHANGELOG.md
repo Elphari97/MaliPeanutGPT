@@ -1,5 +1,9 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-1d` — M8B-1d Dirty Scan & GPU-Write Sync Optimization (`DM_VK_MALI_PREP_OPT=1`)
+- **`nvn_dirty.c` `max_gen` + `vka_tex.c` `DM_VK_MALI_PREP_OPT=1`**: Added per-`range_t` atomic `max_gen` early exit in `nvn_dirty_since_span()` / `nvn_dirty_bounds_since()`, skipped redundant `vka_mali_sync_to_gpu()` / `mprotect` in `from_gw` row-slice uploads, and filtered non-tracked static images before `img_pool_dead()` in `dirty_scan`.
+- **Verified Full Match (`705s`, Native `1.0x`, `Balanced`, `87/87` profiles)**: `dirty_scan` `-8.8%` per 1k prepares (`1,435 -> 1,309 ms`), gameplay power **`6.36 -> 6.01 W`** (`5.73 W` session, **`104.9 mJ/frame`**), `57.27 FPS` (`46.7` 1% low, `15.80 ms` rec p50, `0` crashes).
+
 ## `0.6-m8b-1c` — M8B-1c Row-Slice Pending GPU-Write Upload (`DM_VK_MALI_GW_ROW_OPT2=1`)
 - **Row-Slice `gw_content_slice()` (`vka_tex.c`, `vka_ctl.c`, `docs/env_switches.tsv`)**: Added `DM_VK_MALI_GW_ROW_OPT2=1` (default `1` when `V.mali_staging` and `DM_VK_MALI_GW_ROW_OPT` are active) so partial row uploads proceed even when pending `g_gw` writes exist in the same buffer/row span, plus per-reason miss counters (`op`, `kn`, `seq`, `full`, `oth`) in `M5C texprof`.
 - **Verified Full Match (`595s`, Native `1.0x`, `Balanced`, `87/87` profiles)**: `gw_row_opt` hits `90,545` (`81,425` `opt2`, `573.8 GB` saved), `gw_up` `-75.5%` (`79.0s -> 19.4s`), CPU `recording` p50 `17.40 -> 15.40 ms`, sustained FPS **`54.74 -> 58.18 FPS`** (`46.5` 1% low, `6.36 W`, `0` crashes).

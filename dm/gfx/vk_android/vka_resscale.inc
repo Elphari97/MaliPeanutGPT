@@ -176,9 +176,11 @@ void vka_rs_stats(char *b, size_t n, double frames) {
     int top_why = -1; uint64_t top_cnt = 0;
     for (int i = 0; i < RS_WHY_N; i++) if (s->down[i] > top_cnt) { top_cnt = s->down[i]; top_why = i; }
     const char *reason = (ni == 0 && top_why >= 0) ? g_rs_short[top_why] : (ni == 0 && nd > 0 ? "shape_denied" : (ni > 0 ? "none" : "no_eligible_rt"));
-    double eff_scale = ni > 0 ? (vka_rs_q / 4.0) : 1.0;
-    VLOG("res-diag: requested_scale=%.2f effective_scale=%.2f native_render_extent=1920x1080 scaled_render_extent=%ux%u scaled_render_target_count=%d excluded_render_target_count=%u reason_for_scale_override=%s",
-         vka_rs_q / 4.0, eff_scale, vkrs_dim(1920, vka_rs_q), vkrs_dim(1080, vka_rs_q), ni, nd, reason);
+    double sp = (s->pass_s - p.pass_s) / frames, up = (s->pass_1 - p.pass_1) / frames, fp = (s->pass_forced - p.pass_forced) / frames;
+    double eff_scale = sp > 0 ? (vka_rs_q / 4.0) : (ni > 0 ? (vka_rs_q / 4.0) : 1.0);
+    double area_pct = (sp + up) > 0 ? ((sp * (vka_rs_q * vka_rs_q / 16.0) + up) / (sp + up)) * 100.0 : 100.0;
+    VLOG("res-diag: requested_scale=%.2f effective_scale=%.2f main_extent=1280x720 scaled_extent=%ux%u scaled_passes=%.1f unscaled_passes=%.1f forced_1x_passes=%.1f scaled_rt=%d deny_entries=%u pixel_area_pct=%.1f%% reason_for_scale_override=%s",
+         vka_rs_q / 4.0, eff_scale, vkrs_dim(1280, vka_rs_q), vkrs_dim(720, vka_rs_q), sp, up, fp, ni, nd, area_pct, reason);
     p = *s;
 }
 // A 1x scratch image for a texel read of a scaled image (rt_gpu): transfer use only, kept and grown; under g_rtmu, whose holder waits for its copy before returning

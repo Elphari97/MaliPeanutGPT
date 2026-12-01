@@ -602,6 +602,9 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     if ((ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) && !compressed(f) && !im->mali_bc_dec) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     int rt_storage = (ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && !compressed(f) && !im->mali_bc_dec && f->kind <= 2 && im->w >= 960 && im->h >= 540;
+    // M8B-0B2: When DM_RES_SCALE is active, heuristic rt_storage pre-sets VK_IMAGE_USAGE_STORAGE_BIT on all >=960x540 color targets even without NVN_TEXTURE_FLAGS_IMAGE,
+    // causing rs_can_locked() to reject every 1280x720 color target and force pass-mix 1x downgrades. Defer storage upgrade to img_storage_upgrade() if actually bound as a shader image.
+    if (vka_rs_on() && VKA_ENV("DM_VK_MALI_RS_RECOVER", 1) && !(d->flags & NVN_TEXTURE_FLAGS_IMAGE)) rt_storage = 0;
     if ((ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && ((d->flags & NVN_TEXTURE_FLAGS_IMAGE) || rt_storage)) u |= VK_IMAGE_USAGE_STORAGE_BIT;
     // Views in another format: only an 8-bit / BC / ASTC UNORM image as its sRGB twin (NVN sRGB formats are stored as UNORM, and UNORM textures have sRGB views; the
     // only reinterpretation DKB's level makes). A two-entry format list instead of a bare MUTABLE_FORMAT keeps Adreno's UBWC compression on the image; every other image

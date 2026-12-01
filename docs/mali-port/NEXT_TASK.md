@@ -1,17 +1,10 @@
 # Next Task
 
-**M7A Operation Native Preparation** build verification (Gate A) is complete on `m7a-upstream-019-fullstack` (tag `m7a-019-nativepack-build`). Gates B–H require physical device testing on Xiaomi 15T Pro (stock Mali-G925 driver).
+**M7A Operation Native Preparation** is installed on Xiaomi 15T Pro (`F08AC1FA6EAD0020400CCE2825212E374F574AA0A89A04D6194CC105566AF520`, `env.txt` removed) with Gates A, B, C, E verified.
 
-## Immediate Next Steps (Physical Device — Gates B–H)
+## Immediate Next Steps (Final Verification — Gates D, F, G, H)
 
-1. Install the genuine native-pack APK:
-   ```powershell
-   adb install -r "D:\malipeanutgpt\.mali-dev\artifacts\m7a-upstream-019-fullstack\MaliPeanutGPT-M7A-019-NativePack-debug.apk"
-   ```
-2. On Xiaomi 15T Pro, freshly prepare FC27 (`0100C49025D3E000`) directly on-device using the 0.1.9 **Prepare** pipeline (verifies Gate B, C, D).
-3. Launch FC27 on stock Mali-G925 driver and capture logs:
-   ```powershell
-   adb logcat -s nxhost:V > "0100C49025D3E000-m7a-nativepack.log"
-   ```
-4. Verify Gate E (rendering), Gate F (30 FPS & 60 FPS regression), Gate G (2 Kick Off matches + Manager Mode), and Gate H (power & thermal baseline).
-5. Do not merge to `main` or begin M8 until Gates B–H pass on device.
+1. Launch **EA SPORTS FC 27** in **Peanut Mali M7A** without `env.txt` to confirm `vka_tex_b2t_mirror` Mali guard works out-of-the-box.
+2. Run **2 consecutive Kick Off matches** + **Manager Mode** (30 FPS & 60 FPS) and record thermal/power baseline (Gates F, G, H).
+3. Test **Pause / Resume** during Prepare (Gate D).
+4. Once Gates D, F, G, H pass, review and decide whether to promote `m7a-upstream-019-fullstack` before beginning **M8 — Operation Deep Scan**.

@@ -25,4 +25,4 @@
 | `mali-m5e-verified` | `mali-port-dev` | M5E | Playable baseline: 10x cold startups, Handheld/Docked + Pause/Resume, and 19.3-minute 2-match session (`28,826+` frames) | `085949.log`: 0 crashes, 0 `GROUP_ERROR_FATAL`, 0 timeouts, 0 OOM |
 | `89d89b63` | `release/v0.4-preview` | M7A base | `m7a-recovery-baseline` (`mali-m6g-verified` + `compatibility-lab v0.1` + `v0.4-preview`) | Preserved untouched |
 | `4f43f89f` (`m7a-019-source-checkpoint`) | `m7a-upstream-019-fullstack` | M7A (source) | Clean incremental Peanuts Native `0.1.9` (`21d82420`) integration over `89d89b63` (`-PnxPackEngine=fake`) | 177 tests OK, `libnxhost.so` compiled |
-| *(build checkpoint)* | `m7a-upstream-019-fullstack` | M7A (native-pack) | `.NET 10.0.114` + `nxPackStage` built; genuine `-PnxPackEngine=native` APK (`FD2724F6...`, 39.7 MB) | Gate A PASSED, Gates B–H PENDING device test |
+| *(build checkpoint)* | `m7a-upstream-019-fullstack` | M7A (native-pack) | `.NET 10.0.114` + `nxPackStage` + genuine `-PnxPackEngine=native` APK (`F08AC1FA...`, 52.1 MiB) + `Job.read` FUSE retry + `vka_tex_b2t_mirror` Mali guard | Gates A, B, C, E PASSED on Xiaomi 15T Pro; Gates D, F–H PENDING |

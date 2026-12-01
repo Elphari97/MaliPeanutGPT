@@ -110,13 +110,20 @@ final class Job {
     // PEANUTS end
 
     static Job read(File f) throws IOException {
-        try {
-            JSONObject o = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
-            if (o.optInt("format") != FORMAT) throw new IOException(f + ": job format " + o.optInt("format") + ", this app writes " + FORMAT);
-            return new Job(f, o);
-        } catch (JSONException e) {
-            throw new IOException(f + ": " + e.getMessage());
+        IOException last = null;
+        for (int attempt = 0; attempt < 5; attempt++) {
+            try {
+                JSONObject o = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+                if (o.optInt("format") != FORMAT) throw new IOException(f + ": job format " + o.optInt("format") + ", this app writes " + FORMAT);
+                return new Job(f, o);
+            } catch (JSONException e) {
+                throw new IOException(f + ": " + e.getMessage());
+            } catch (IOException e) {
+                last = e;
+                try { Thread.sleep(100); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+            }
         }
+        throw last;
     }
 
     /** A job as the service sends it (the same JSON) */

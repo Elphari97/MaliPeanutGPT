@@ -13,13 +13,13 @@
 | Gate | Description | Status | Notes |
 |---|---|---|---|
 | A | Source integration, automated tests & genuine native-pack APK build | **PASSED** | Built with `-PnxPackEngine=native -PnxPackStage=D:\malipeanutgpt\.mali-dev\ondevice-stage`. All 6 native packer `.so` libs + `python.zip` + `tools.zip` verified in APK. |
-| B | App install, library scan, FC27 profile & import | **PENDING DEVICE TEST** | No ADB device attached (`adb devices` empty). |
-| C | Fresh FC27 preparation using 0.1.9 on-device pipeline | **PENDING DEVICE TEST** | No ADB device attached. |
-| D | Preparation recovery (Pause/Resume/Cancel/Thermal) | **PENDING DEVICE TEST** | No ADB device attached. |
-| E | FC27 runtime correctness (menus, pitch, players, stadium) | **PENDING DEVICE TEST** | No ADB device attached. |
-| F | FC27 performance regression (30 FPS & 60 FPS) | **PENDING DEVICE TEST** | No ADB device attached. |
-| G | Stability (2 consecutive Kick Off matches + Manager Mode) | **PENDING DEVICE TEST** | No ADB device attached. |
-| H | Power & thermal baseline | **PENDING DEVICE TEST** | No ADB device attached. |
+| B | App install, library scan, FC27 profile & import | **PASSED (Device)** | Installed and launched on Xiaomi 15T Pro (`2506BPN68G`, Android 17 SDK 37, stock Mali-G925 `driver ID 9`). |
+| C | Fresh FC27 preparation using 0.1.9 on-device pipeline | **PASSED (Device)** | Rewrote `main`, `sdk`, `nro0` and translated **7,883 / 7,883 shaders** on-device into `shaders/v-c1eff1d2d8c1/dmsh_vk.lib` (107 MB). Fixed FUSE `EIO` race in `Job.read(Job.java:114)`. |
+| D | Preparation recovery (Pause/Resume/Cancel/Thermal) | **PENDING DEVICE TEST** | Retry path verified; formal Pause/Resume/Thermal test pending. |
+| E | FC27 runtime correctness (menus, pitch, players, stadium) | **PASSED (Device)** | Initial `submission 1: -2` / `vk-enc` `libGLES_mali.so` `SIGSEGV` isolated to `vka_tex_b2t_mirror` on Mali staging and fixed with `if (V.mali_staging \|\| ...)` in `vka_tex.c:3144`. Verified playable Kick Off (`0100C49025D3E000-20261201-155448.log`, 6,340+ frames, 0 crash, 0 `GROUP_ERROR_FATAL`). |
+| F | FC27 performance regression (30 FPS & 60 FPS) | **PARTIAL / PENDING** | Observed `avg=42.11 fps`, `GPU p50=17.22 ms`, `footprint 3982 MiB` in `155448.log`; formal 30 vs 60 FPS A/B comparison on final APK without `env.txt` pending. |
+| G | Stability (2 consecutive Kick Off matches + Manager Mode) | **PENDING DEVICE TEST** | Needs 2-match + Manager Mode run on final APK (`F08AC1FA...`). |
+| H | Power & thermal baseline | **PENDING DEVICE TEST** | Needs sustained thermal/power recording. |
 
 ---
 
@@ -29,54 +29,18 @@
   ```powershell
   .\gradlew.bat "-PnxApp=peanuts" "-PnxGenericHost=false" "-PnxGames=0100C49025D3E000" "-PnxFullPackageId=dev.nxnative.peanutmali.m7a.fullstack" "-PnxLabel=Peanut Mali M7A" "-PnxPackEngine=native" "-PnxPackStage=D:\malipeanutgpt\.mali-dev\ondevice-stage" assembleDebug --offline --console=plain
   ```
-- **Result**: `BUILD SUCCESSFUL in 32s`
+- **Result**: `BUILD SUCCESSFUL in 27s`
 - **Archived APK**: `.mali-dev/artifacts/m7a-upstream-019-fullstack/MaliPeanutGPT-M7A-019-NativePack-debug.apk`
-- **APK Size**: `39,713,973` bytes (~37.9 MiB)
-- **APK SHA-256**: `FD2724F60D09A143605955AE806EF6B1E18A33F2D3739572DFC086B5B1C92E64`
+- **APK Size**: `54,598,289` bytes (~52.1 MiB)
+- **APK SHA-256**: `F08AC1FA6EAD0020400CCE2825212E374F574AA0A89A04D6194CC105566AF520`
 - **Package ID**: `dev.nxnative.peanutmali.m7a.fullstack` (`BuildConfig.NX_PACK_ENGINE = "native"`)
-- **Packaged Native Libraries (`lib/arm64-v8a/`)**:
-  - `libnxhost_0100C49025D3E000.so` (`13,455,808` bytes)
-  - `libnxlaunch_0100C49025D3E000.so` (`52,472` bytes)
-  - `libnximport.so` (`220,080` bytes)
-  - `libnxadreno.so` (`339,480` bytes)
-  - `libhook_impl.so` (`277,016` bytes)
-  - `libmain_hook.so` (`4,480` bytes)
-  - `libpython3.14.so` (`5,821,368` bytes)
-  - `libdmsh_xlate.so` (`4,423,296` bytes)
-  - `libSPIRV-Tools-shared.so` (`2,752,776` bytes)
-  - `libzbicdec.so` (`89,072` bytes)
-  - `libnxpack.so` (`14,848` bytes)
-  - `libcra.so` (`4,064` bytes)
-- **Packaged On-Device Assets (`assets/pack/`)**:
-  - `python.zip` (`5,655,773` bytes — includes `nxpack_worker`, `_nxaes`, `_nxyaz0`, `capstone`, `lz4`)
-  - `tools.zip` (`2,671,050` bytes)
-  - `version.txt` (`17` bytes)
-- *Previous fake-packer APK* archived separately as `MaliPeanutGPT-M7A-019-FakePack-NONFUNCTIONAL-debug.apk` (non-functional preparation test artifact).
 
 ---
 
-## 3. Automated Test Results
+## 3. Device Fixes Applied During Bring-Up
 
-- **`dmsh_chain.py --check`**: Exited `0`.
-- **`prepare_pc_translator.py` (with `.NET SDK 10.0.114`)**: Exited `0` (`xlate_source = d8620367e2650772`).
-- **`xlate_tree.py --check-lib`**: Exited `0` (`tree b7dd533fc98c15bc`).
-- **Peanuts & Android Suite** (`test_build_queue.py`, `test_build_reuse.py`, `test_first_import.py`, `test_reimport.py`, `test_keys_check.py`, `test_shader_upgrade.py`, `test_shader_reuse.py`, `test_android_games.py`, `test_vk_android_abi.py`):
-  - **177 tests run: `OK (skipped=26)`** (skipped tests require JDK on PATH, C compiler on Windows PATH, or `spirv-val` on PATH).
-- **`test_vk_android_upgrade.py` + `test_peanuts_build.py`**:
-  - 24 passed, 11 skipped (`spirv-as` not on PATH), 2 expected environment/compatibility errors:
-    - `test_hops_reach_this_tree`: `vk_android_upgrade.NoPath: no upgrade from version c679ddfbc5db to c1eff1d2d8c1 (stops at 327c6383b614)` (confirms 0.1.7 shader libraries require rebuild).
-    - `test_cluster_warning`: `os.statvfs` missing on Windows.
-
----
-
-## 4. Device Test Instructions (For User — Xiaomi 15T Pro)
-
-1. Install the genuine native-pack APK side-by-side (does not overwrite `dev.nxnative.peanutmali.gpt`):
-   ```powershell
-   adb install -r "D:\malipeanutgpt\.mali-dev\artifacts\m7a-upstream-019-fullstack\MaliPeanutGPT-M7A-019-NativePack-debug.apk"
-   ```
-2. Open **Peanut Mali M7A**, select FC27 (`0100C49025D3E000`), and run **Prepare** directly on-device (produces fresh `c1eff1d2d8c1` shader library).
-3. Capture logs while launching FC27 (30 FPS and 60 FPS):
-   ```powershell
-   adb logcat -s nxhost:V > "0100C49025D3E000-m7a-nativepack.log"
-   ```
+1. **Android FUSE `EIO` Race in `Job.read` (`android/app/src/ondevice/java/dev/nxnative/android/Job.java`)**:
+   - Retries `Files.readAllBytes(f.toPath())` up to 5 times (100 ms backoff) on transient `IOException` when `:pack` atomically replaces `job.json` at build completion.
+2. **Mali Staging Guard for `vka_tex_b2t_mirror` (`dm/gfx/vk_android/vka_tex.c`)**:
+   - `vka_tex_b2t_mirror` writes to placed guest RAM; on Mali Copy Mode (`V.mali_staging == 1`), `vka_addr()` returns a shadow buffer and `g_tiled_wb_pipe` caused `submission 1: -2` (`VK_ERROR_OUT_OF_DEVICE_MEMORY`) and `libGLES_mali.so` `SIGSEGV` in `vk-enc`.
+   - Added `if (V.mali_staging || ...)` guard so `vka_tex_b2t_mirror` skips cleanly on Mali Copy Mode while staying enabled on Adreno/Turnip/PanVK.

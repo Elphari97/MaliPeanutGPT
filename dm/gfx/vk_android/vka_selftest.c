@@ -6,6 +6,9 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vk_android.h"
+#include "vka_capture.h"
+#include "vka_bc_dec.h"
+#include "vka_bc_alias.h"
 #include "vka_selftest_spv.h"
 #include "vka_selftest_rt_spv.h"
 #include "../nvn/nvn_mtl.h"
@@ -863,9 +866,564 @@ static int mali_arch_opt_selftest(prog_t *gp, tex_t *t, uint8_t *vbuf, uint8_t *
     return bad;
 }
 
+// PEANUTS(mali-port M9B-4): Production-path BCn alias selftest suite (DM_VK_BC_ALIAS_TEST=1).
+static void st_alias_make_block(int nvn_fmt, uint32_t bx, uint32_t by, uint32_t lv, uint32_t ly,
+                                uint32_t salt, uint8_t out[16]) {
+    memset(out, 0, 16);
+    if (salt == 0xFFFFFFFFu) {
+        // Pure opaque white block for deterministic draw-path tint verification.
+        if (nvn_fmt == NVN_FORMAT_RGBA_DXT1 || nvn_fmt == NVN_FORMAT_RGB_DXT1) {
+            out[0] = 0xFF; out[1] = 0xFF; out[2] = 0xFF; out[3] = 0xFF;
+            memset(out + 4, 0x00, 4);
+        } else if (nvn_fmt == NVN_FORMAT_RGBA_DXT5) {
+            out[0] = 0xFF; out[1] = 0xFF; memset(out + 2, 0x00, 6);
+            out[8] = 0xFF; out[9] = 0xFF; out[10] = 0xFF; out[11] = 0xFF;
+            memset(out + 12, 0x00, 4);
+        } else {
+            out[0] = 0x40;
+            for (int i = 1; i < 8; i++) out[i] = 0xFF;
+            out[8] = 0x01;
+        }
+        return;
+    }
+    uint32_t h = salt * 747796405u + (bx + 1u) * 2891336453u + (by + 1u) * 1597334677u +
+                 (lv + 1u) * 2246822519u + (ly + 1u) * 3266489917u;
+    if (nvn_fmt == NVN_FORMAT_RGBA_DXT1 || nvn_fmt == NVN_FORMAT_RGB_DXT1) {
+        uint16_t c0 = (uint16_t)((h & 0xFFFFu) | 0x0821u);
+        uint16_t c1 = (uint16_t)(((h >> 16) & 0xFFFFu) | 0x8410u);
+        if ((salt & 1u) ? (c0 <= c1) : (c0 >= c1)) { uint16_t t = c0; c0 = c1; c1 = t; }
+        if (c0 == c1) c0 ^= 0xF800u;
+        out[0] = (uint8_t)(c0 & 0xFF); out[1] = (uint8_t)(c0 >> 8);
+        out[2] = (uint8_t)(c1 & 0xFF); out[3] = (uint8_t)(c1 >> 8);
+        out[4] = (uint8_t)(0xE4 ^ (h & 0xFF));
+        out[5] = (uint8_t)(0x1B ^ ((h >> 8) & 0xFF));
+        out[6] = (uint8_t)(0x4E ^ ((h >> 16) & 0xFF));
+        out[7] = (uint8_t)(0xB1 ^ ((h >> 24) & 0xFF));
+    } else if (nvn_fmt == NVN_FORMAT_RGBA_DXT5) {
+        out[0] = (uint8_t)(0xE0 | (h & 0x1F));
+        out[1] = (uint8_t)(0x20 | ((h >> 5) & 0x3F));
+        uint32_t h2 = h ^ 0x9E3779B9u;
+        for (int i = 2; i < 8; i++) out[i] = (uint8_t)((h2 >> ((i - 2) * 4)) & 0xFF);
+        st_alias_make_block(NVN_FORMAT_RGBA_DXT1, bx, by, lv, ly, salt ^ 0x5555u, out + 8);
+    } else {
+        // Valid Mode 6 BC7 block (7-bit mode prefix bit6=1 -> byte[0] low 7 bits = 0x40).
+        out[0] = (uint8_t)(0x40 | (h & 0x80u));
+        uint32_t x = h;
+        for (int i = 1; i < 16; i++) {
+            x = x * 1664525u + 1013904223u + (uint32_t)i * 97u;
+            out[i] = (uint8_t)(x >> 24);
+        }
+    }
+}
+
+static void st_alias_write_stage(uint8_t *stage_ptr, uint32_t stage_stride,
+                                 uint32_t bx0, uint32_t by0, uint32_t bw, uint32_t bh,
+                                 uint32_t lv, uint32_t ly, int nvn_fmt, uint32_t bpb, uint32_t salt,
+                                 uint8_t *ref_raw, uint32_t ref_sw) {
+    uint8_t blk[16];
+    for (uint32_t dy = 0; dy < bh; dy++) {
+        for (uint32_t dx = 0; dx < bw; dx++) {
+            st_alias_make_block(nvn_fmt, bx0 + dx, by0 + dy, lv, ly, salt, blk);
+            if (stage_ptr) {
+                memcpy(stage_ptr + (size_t)dy * stage_stride + (size_t)dx * bpb, blk, bpb);
+            }
+            if (ref_raw) {
+                memcpy(ref_raw + ((size_t)(by0 + dy) * ref_sw + (bx0 + dx)) * bpb, blk, bpb);
+            }
+        }
+    }
+}
+
+static int st_alias_read_roi(uint64_t serial, uint32_t lv, uint32_t ly,
+                             uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh,
+                             uint8_t *out_rgba) {
+    vka_img *im = vka_tex_acquire(serial);
+    if (!im || !im->img || !im->inited) {
+        if (im) vka_tex_drop(im);
+        VLOG("selftest: bc_alias readback missing image serial=%llu", (unsigned long long)serial);
+        return 0;
+    }
+    VkDeviceSize nbytes = (VkDeviceSize)rw * rh * 4u;
+    vcap_hbuf hb = {0};
+    if (!vcap_hbuf_make(&hb, nbytes)) { vka_tex_drop(im); return 0; }
+    VkCommandBuffer ocb = vcap_cb_begin();
+    if (!ocb) { vcap_hbuf_free(&hb); vka_tex_drop(im); return 0; }
+    VkBufferImageCopy r = {0, 0, 0, {im->aspect, lv, ly, 1}, {(int32_t)rx, (int32_t)ry, 0}, {rw, rh, 1}};
+    vk.vkCmdCopyImageToBuffer(ocb, im->img, VK_IMAGE_LAYOUT_GENERAL, hb.b, 1, &r);
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                          .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                          .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+    vk.vkCmdPipelineBarrier(ocb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                            0, 1, &mb, 0, NULL, 0, NULL);
+    int ok = vcap_cb_run(ocb);
+    if (ok) memcpy(out_rgba, hb.p, (size_t)nbytes);
+    vcap_hbuf_free(&hb);
+    vka_tex_drop(im);
+    return ok;
+}
+
+static int st_alias_check_roi(const char *tag, uint64_t serial, int nvn_fmt,
+                              const uint8_t *ref_raw, uint32_t dw, uint32_t dh,
+                              uint32_t lv, uint32_t ly,
+                              uint32_t rx, uint32_t ry, uint32_t rw, uint32_t rh) {
+    size_t full_sz = (size_t)dw * dh * 4u;
+    size_t roi_sz = (size_t)rw * rh * 4u;
+    uint8_t *want = malloc(full_sz);
+    uint8_t *got = malloc(roi_sz);
+    if (!want || !got) { free(want); free(got); return 1; }
+    int rc = vka_bc_decode_alias(nvn_fmt, ref_raw, want, dw, dh, 0);
+    if (rc || !st_alias_read_roi(serial, lv, ly, rx, ry, rw, rh, got)) {
+        VLOG("selftest: bc_alias %s lv=%u ly=%u readback/decode failed (rc=%d)", tag, lv, ly, rc);
+        free(want); free(got);
+        return 1;
+    }
+    int mismatches = 0;
+    for (uint32_t y = 0; y < rh; y++) {
+        for (uint32_t x = 0; x < rw; x++) {
+            const uint8_t *gp = got + ((size_t)y * rw + x) * 4u;
+            const uint8_t *wp = want + ((size_t)(ry + y) * dw + (rx + x)) * 4u;
+            int max_diff = 0;
+            for (int c = 0; c < 4; c++) {
+                int d = abs((int)gp[c] - (int)wp[c]);
+                if (d > max_diff) max_diff = d;
+            }
+            if (max_diff > 2) {
+                if (mismatches < 4) {
+                    uint32_t g32, w32; memcpy(&g32, gp, 4); memcpy(&w32, wp, 4);
+                    VLOG("selftest: bc_alias %s lv=%u ly=%u mismatch at (%u,%u): got=%08x want=%08x (max_diff=%d)",
+                         tag, lv, ly, rx + x, ry + y, g32, w32, max_diff);
+                }
+                mismatches++;
+            }
+        }
+    }
+    free(want); free(got);
+    return mismatches != 0;
+}
+
+static uint8_t *st_alias_add_copy_t2t(uint8_t *p, uint8_t *stage_base, size_t *stage_off,
+                                      tex_t *stages, int *nstg, int max_stg,
+                                      int raw_fmt, const tex_t *dst_raw,
+                                      uint32_t lv, uint32_t ly,
+                                      uint32_t bx, uint32_t by, uint32_t bw, uint32_t bh,
+                                      int nvn_fmt, uint32_t bpb, uint32_t salt,
+                                      uint8_t *ref_raw, uint32_t ref_sw) {
+    if (*nstg >= max_stg) return p;
+    size_t row_bytes = (size_t)bw * bpb;
+    size_t align = (row_bytes + 31u) & ~(size_t)31u;
+    size_t need = align * bh;
+    *stage_off = (*stage_off + 4095u) & ~(size_t)4095u;
+    uint8_t *smem = stage_base + *stage_off;
+    *stage_off += need;
+    st_alias_write_stage(smem, (uint32_t)align, bx, by, bw, bh, lv, ly, nvn_fmt, bpb, salt, ref_raw, ref_sw);
+
+    tex_t *st = &stages[(*nstg)++];
+    memset(st, 0, sizeof *st);
+    st->magic = MAGIC('T', 'E', 'X', 0);
+    st->d.target = NVN_TEXTURE_TARGET_2D;
+    st->d.format = raw_fmt;
+    st->d.flags = NVN_TEXTURE_FLAGS_LINEAR;
+    st->d.stride = (uint32_t)align;
+    st->d.width = bw; st->d.height = bh; st->d.depth = 1; st->d.levels = 1;
+    nvn_tex_layout(&st->d, &st->L);
+    st->mem = smem; st->serial = nvn_new_serial();
+    mtl_tex_init(st); mtl_tex_cpu_written(st);
+
+    p_copy_t2t c; memset(&c, 0, sizeof c);
+    c.src = st; c.dst = dst_raw;
+    c.has_dv = 1;
+    c.dv.set_levels = 1; c.dv.base_level = (uint8_t)lv; c.dv.nlevels = 1;
+    if (dst_raw->d.target == NVN_TEXTURE_TARGET_2D_ARRAY) {
+        c.dv.set_layers = 1; c.dv.min_layer = (uint16_t)ly; c.dv.nlayers = 1;
+    }
+    c.sr = (NVNcopyRegion){0, 0, 0, (int)bw, (int)bh, 1};
+    c.dr = (NVNcopyRegion){(int)bx, (int)by, 0, (int)bw, (int)bh, 1};
+    return rec(p, OP_COPY_T2T, &c, sizeof c);
+}
+
+static int mali_bc_alias_selftest(ANativeWindow *w) {
+    (void)w;
+    int bad = 0;
+    size_t sz = 48u << 20;
+    uint8_t *base = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *anon = base;
+    if (base == MAP_FAILED) { VRED("selftest: bc_alias no address space"); return 1; }
+    mtl_pool_add(base, sz); mtl_pool_need(base, sz, "bc alias selftest");
+    int placed = vka_addr((uintptr_t)base, sz, NULL, NULL, NULL), mapped = 0;
+    if (!placed) {
+        mtl_pool_del(base);
+        uint8_t *m = vka_mem_mapped(sz);
+        if (m) { base = m; mapped = 1; mtl_pool_add(base, sz); }
+    }
+    if (!placed && !mapped) {
+        VRED("selftest: bc_alias no Vulkan pool memory (placed=0 mapped=0)");
+        mtl_pool_del(base); munmap(anon, sz);
+        return 1;
+    }
+
+    int alias_on = VKA_ENV("DM_VK_MALI_BC_ALIAS", 0);
+    int dec_mode = VKA_ENV("DM_VK_MALI_BC_DECODE", 0);
+    uint64_t cpu0 = 0, gpu0 = 0, full0 = 0, part0 = 0, fail0 = 0;
+    vka_tex_bc_alias_stats(&cpu0, &gpu0, &full0, &part0, &fail0);
+
+    uint8_t *stage_mem = base;                     // 0 .. 16 MiB
+    uint8_t *alias_mem = base + (16u << 20);       // 16 .. 32 MiB
+    uint8_t *rt_mem    = base + (32u << 20);       // 32 .. 34 MiB
+    uint8_t *vbuf      = base + (34u << 20);
+    uint8_t *ubo       = base + (35u << 20);
+    uint8_t *rb        = base + (36u << 20);
+
+    // Shader library + sampler for same-CB draw verification (production bc_sync_reads path).
+    uint8_t *limg = NULL; size_t lsz = 0; vka_shlib L; char err[200] = "";
+    limg = lib_make(&lsz);
+    if (!vka_shlib_check(&L, limg, lsz, DMSH_CHAIN, DMSH_VK_CHAIN, NULL, NULL, err, sizeof err)) {
+        VRED("selftest: bc_alias shlib failed: %s", err);
+        mtl_pool_del(base); if (!mapped) munmap(anon, sz); free(limg);
+        return 1;
+    }
+    vka_progsh gps; memset(&gps, 0, sizeof gps);
+    gps.sh[0] = vka_shader_make(&L, K_VS); gps.sh[1] = vka_shader_make(&L, K_FS);
+    prog_t gp; memset(&gp, 0, sizeof gp);
+    gp.magic = MAGIC('P', 'R', 'O', 'G'); gp.nstage = 2; gp.serial = nvn_new_serial();
+    vka_prog_put(gp.serial, &gps);
+
+    tex_t rt; memset(&rt, 0, sizeof rt);
+    rt.magic = MAGIC('T', 'E', 'X', 0); rt.d.target = NVN_TEXTURE_TARGET_2D;
+    rt.d.format = NVN_FORMAT_RGBA8; rt.d.width = 64; rt.d.height = 64; rt.d.depth = 1; rt.d.levels = 1;
+    nvn_tex_layout(&rt.d, &rt.L); rt.mem = rt_mem; rt.serial = nvn_new_serial(); mtl_tex_init(&rt);
+
+    samp_par sp; memset(&sp, 0, sizeof sp);
+    sp.minf = NVN_MIN_FILTER_NEAREST; sp.magf = NVN_MAG_FILTER_NEAREST;
+    sp.ws = sp.wt = sp.wr = NVN_WRAP_MODE_CLAMP_TO_EDGE; sp.lod_max = 1000; sp.aniso = 1;
+    mtl_reg_samp(6, &sp);
+    if (!vka_samp_id_rec(6, VK_FORMAT_R8G8B8A8_UNORM)) { VRED("selftest: bc_alias missing sampler"); bad++; }
+
+    uint8_t *cmd = malloc(65536);
+    tex_t stages[24];
+    int nstg = 0; size_t stg_off = 0;
+    uint64_t q = nvn_new_serial();
+    mtl_queue_activate(q);
+
+    // ----- Subtest 1: 13x7 BC1_RGBA 2D (3 mips, edge block + same-CB OP_DRAW sampling) -----
+    {
+        uint32_t mw[3] = {13, 6, 3}, mh[3] = {7, 3, 1}, sw[3] = {4, 2, 1}, sh[3] = {2, 1, 1};
+        uint8_t *ref0 = malloc((size_t)sw[0] * sh[0] * 8u);
+        uint8_t *ref1 = malloc((size_t)sw[1] * sh[1] * 8u);
+        uint8_t *ref2 = malloc((size_t)sw[2] * sh[2] * 8u);
+        uint8_t *refs[3] = {ref0, ref1, ref2};
+
+        tex_t src, dst; memset(&src, 0, sizeof src); memset(&dst, 0, sizeof dst);
+        src.magic = dst.magic = MAGIC('T', 'E', 'X', 0);
+        src.d.target = dst.d.target = NVN_TEXTURE_TARGET_2D;
+        src.d.format = NVN_FORMAT_RG32UI; dst.d.format = NVN_FORMAT_RGBA_DXT1;
+        src.d.width = 4; src.d.height = 2; src.d.depth = 1; src.d.levels = 3;
+        dst.d.width = 13; dst.d.height = 7; dst.d.depth = 1; dst.d.levels = 3;
+        nvn_tex_layout(&src.d, &src.L); nvn_tex_layout(&dst.d, &dst.L);
+        src.mem = dst.mem = alias_mem; src.serial = nvn_new_serial(); dst.serial = nvn_new_serial();
+        memset(alias_mem, 0, dst.L.size > src.L.size ? dst.L.size : src.L.size);
+        mtl_tex_init(&src); mtl_tex_init(&dst);
+        mtl_tex_cpu_written(&src); mtl_tex_cpu_written(&dst);
+        mtl_reg_tex(310, &dst, NULL);
+
+        uint8_t *p = cmd;
+        for (uint32_t lv = 0; lv < 3; lv++) {
+            p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                      NVN_FORMAT_RG32UI, &src, lv, 0, 0, 0, sw[lv], sh[lv],
+                                      NVN_FORMAT_RGBA_DXT1, 8, 100u + lv, refs[lv], sw[lv]);
+        }
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+
+        // Same-CB partial edge update at (bx=3, by=0) to opaque white + OP_DRAW sampling pixel (12, 1) -> magenta.
+        float u_edge = 12.5f / 13.0f, v_edge = 1.5f / 7.0f;
+        float tri[3][4] = {{-1.0f, -1.0f, u_edge, v_edge}, {3.0f, -1.0f, u_edge, v_edge}, {-1.0f, 3.0f, u_edge, v_edge}};
+        memcpy(vbuf, tri, sizeof tri);
+        float uval[8] = {1, 0, 0, 0, 1, 1, 0, 0};
+        memcpy(ubo, uval, sizeof uval);
+
+        p = cmd;
+        p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                  NVN_FORMAT_RG32UI, &src, 0, 0, 3, 0, 1, 1,
+                                  NVN_FORMAT_RGBA_DXT1, 8, 0xFFFFFFFFu, refs[0], sw[0]);
+        p_set_rt srt; memset(&srt, 0, sizeof srt); srt.n = 1; srt.color[0] = &rt;
+        p_scissor all = {0, 0, 1 << 16, 1 << 16};
+        p_clear_color cc = {0, 0xf, {0, 0, 0, 1}};
+        p_bind_program bp = {&gp, 0x3};
+        p_bind_state cs_; memset(&cs_, 0, sizeof cs_); cs_.kind = 1; color_st col = {0, NVN_LOGIC_OP_COPY, NVN_ALPHA_FUNC_GREATER}; memcpy(cs_.bytes, &col, sizeof col);
+        p_alpha_ref ar = {0.5f};
+        p_bind_vattr va; memset(&va, 0, sizeof va); va.first = 0; va.n = 2;
+        va_st a0 = {0x16, 0, 0}, a1 = {0x16, 8, 0}; memcpy(&va.st[0], &a0, 4); memcpy(&va.st[1], &a1, 4);
+        p_bind_vstream vs; memset(&vs, 0, sizeof vs); vs.first = 0; vs.n = 1; vs.st[0] = (vs_st){16, 0};
+        p_bind_vbuf vb; memset(&vb, 0, sizeof vb); vb.first = 0; vb.n = 1; vb.r[0] = (NVNbufferRange){(uintptr_t)vbuf, 48};
+        p_bind_buf ub = {0, 0, (uintptr_t)ubo, 256};
+        p_bind_handles th; memset(&th, 0, sizeof th); th.stage = 1; th.first = 0; th.n = 1; th.h[0] = 310 | (6ull << 20);
+        p_viewports vp; memset(&vp, 0, sizeof vp); vp.first = 0; vp.n = 1; vp.v[0][2] = 64; vp.v[0][3] = 64; vp.v[0][5] = 1;
+        p_draw dr; memset(&dr, 0, sizeof dr); dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
+        p_copy_b2t rb_px; memset(&rb_px, 0, sizeof rb_px); rb_px.src = (uintptr_t)rb; rb_px.tex = &rt; rb_px.r = (NVNcopyRegion){32, 32, 0, 1, 1, 1};
+        p = rec(p, OP_SET_RT, &srt, sizeof srt); p = rec(p, OP_SCISSOR, &all, sizeof all); p = rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+        p = rec(p, OP_BIND_PROGRAM, &bp, sizeof bp); p = rec(p, OP_BIND_VATTR, &va, sizeof va); p = rec(p, OP_BIND_VSTREAM, &vs, sizeof vs); p = rec(p, OP_BIND_VBUF, &vb, sizeof vb);
+        p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col); p = rec(p, OP_ALPHA_REF, &ar, sizeof ar); p = rec(p, OP_BIND_UBO, &ub, sizeof ub);
+        p = rec(p, OP_BIND_TEX, &th, sizeof th); p = rec(p, OP_VIEWPORTS, &vp, sizeof vp); p = rec(p, OP_DRAW, &dr, sizeof dr);
+        p = rec(p, OP_COPY_T2B, &rb_px, sizeof rb_px); p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+
+        uint32_t drawn = 0; memcpy(&drawn, rb, 4);
+        int draw_ok = (drawn == 0xFFFF00FFu);
+        VLOG("selftest: bc_alias 13x7 same-CB draw edge=(12,1): got=%08x want=ffff00ff (%s)", drawn, draw_ok ? "PASS" : "FAIL");
+        if (!draw_ok) bad++;
+
+        int s1_bad = 0;
+        for (uint32_t lv = 0; lv < 3; lv++) {
+            s1_bad += st_alias_check_roi("bc1_13x7_2d", dst.serial, NVN_FORMAT_RGBA_DXT1, refs[lv], mw[lv], mh[lv], lv, 0, 0, 0, mw[lv], mh[lv]);
+        }
+        VLOG("selftest: bc_alias 13x7 3-mip 2D pixel check: %s", s1_bad ? "FAIL" : "PASS");
+        bad += s1_bad;
+
+        mtl_tex_release(&src); mtl_tex_release(&dst);
+        for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
+        nstg = 0; stg_off = 0;
+        free(ref0); free(ref1); free(ref2);
+    }
+
+    // ----- Subtest 2: 13x7 3-mip 2-layer 2D_ARRAY (partial mips/layers, overlapping WAW, >8 rect escalation) -----
+    {
+        uint32_t mw[3] = {13, 6, 3}, mh[3] = {7, 3, 1}, sw[3] = {4, 2, 1}, sh[3] = {2, 1, 1};
+        uint8_t *refs[3][2];
+        for (uint32_t lv = 0; lv < 3; lv++) for (uint32_t ly = 0; ly < 2; ly++) refs[lv][ly] = malloc((size_t)sw[lv] * sh[lv] * 8u);
+
+        tex_t src, dst; memset(&src, 0, sizeof src); memset(&dst, 0, sizeof dst);
+        src.magic = dst.magic = MAGIC('T', 'E', 'X', 0);
+        src.d.target = dst.d.target = NVN_TEXTURE_TARGET_2D_ARRAY;
+        src.d.format = NVN_FORMAT_RG32UI; dst.d.format = NVN_FORMAT_RGBA_DXT1;
+        src.d.width = 4; src.d.height = 2; src.d.depth = 2; src.d.levels = 3;
+        dst.d.width = 13; dst.d.height = 7; dst.d.depth = 2; dst.d.levels = 3;
+        nvn_tex_layout(&src.d, &src.L); nvn_tex_layout(&dst.d, &dst.L);
+        src.mem = dst.mem = alias_mem; src.serial = nvn_new_serial(); dst.serial = nvn_new_serial();
+        memset(alias_mem, 0, dst.L.size > src.L.size ? dst.L.size : src.L.size);
+        mtl_tex_init(&src); mtl_tex_init(&dst);
+        mtl_tex_cpu_written(&src); mtl_tex_cpu_written(&dst);
+        mtl_reg_tex(311, &dst, NULL);
+
+        // Initial fill all mips & layers.
+        uint8_t *p = cmd;
+        for (uint32_t lv = 0; lv < 3; lv++) {
+            for (uint32_t ly = 0; ly < 2; ly++) {
+                p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                          NVN_FORMAT_RG32UI, &src, lv, ly, 0, 0, sw[lv], sh[lv],
+                                          NVN_FORMAT_RGBA_DXT1, 8, 200u + lv * 10u + ly, refs[lv][ly], sw[lv]);
+            }
+        }
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+        for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
+        nstg = 0; stg_off = 0;
+
+        // Overlapping dirty rects on lv=0 ly=1 + mip1 right block + mip2 tail on ly=1 (ly=0 stays untouched!).
+        p = cmd;
+        p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                  NVN_FORMAT_RG32UI, &src, 0, 1, 0, 0, 2, 2,
+                                  NVN_FORMAT_RGBA_DXT1, 8, 301u, refs[0][1], sw[0]);
+        p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                  NVN_FORMAT_RG32UI, &src, 0, 1, 1, 0, 2, 1,
+                                  NVN_FORMAT_RGBA_DXT1, 8, 302u, refs[0][1], sw[0]);
+        p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                  NVN_FORMAT_RG32UI, &src, 1, 1, 1, 0, 1, 1,
+                                  NVN_FORMAT_RGBA_DXT1, 8, 303u, refs[1][1], sw[1]);
+        p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                  NVN_FORMAT_RG32UI, &src, 2, 1, 0, 0, 1, 1,
+                                  NVN_FORMAT_RGBA_DXT1, 8, 304u, refs[2][1], sw[2]);
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+        // Submit an empty noop submission so vka_tex_prepare flushes bc_sync queue before readback.
+        p = rec(cmd, OP_END, NULL, 0); mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+        for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
+        nstg = 0; stg_off = 0;
+
+        int s2a_bad = 0;
+        for (uint32_t lv = 0; lv < 3; lv++) {
+            for (uint32_t ly = 0; ly < 2; ly++) {
+                s2a_bad += st_alias_check_roi("bc1_arr_partial_waw", dst.serial, NVN_FORMAT_RGBA_DXT1,
+                                              refs[lv][ly], mw[lv], mh[lv], lv, ly, 0, 0, mw[lv], mh[lv]);
+            }
+        }
+        VLOG("selftest: bc_alias 13x7 2D_ARRAY partial+overlap+tail: %s", s2a_bad ? "FAIL" : "PASS");
+        bad += s2a_bad;
+
+        // >8 dirty rects escalation (10 small single-block writes before flush).
+        p = cmd;
+        for (int k = 0; k < 10; k++) {
+            uint32_t lv = (k < 8) ? 0 : (k == 8 ? 1 : 2);
+            uint32_t bx = (k < 8) ? (uint32_t)(k % 4) : (uint32_t)(k - 8);
+            uint32_t by = (k < 8) ? (uint32_t)(k / 4) : 0;
+            uint32_t ly = (uint32_t)(k & 1);
+            if (lv == 2) bx = 0;
+            p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                      NVN_FORMAT_RG32UI, &src, lv, ly, bx, by, 1, 1,
+                                      NVN_FORMAT_RGBA_DXT1, 8, 400u + (uint32_t)k, refs[lv][ly], sw[lv]);
+        }
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+        p = rec(cmd, OP_END, NULL, 0); mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+        for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
+        nstg = 0; stg_off = 0;
+
+        int s2b_bad = 0;
+        for (uint32_t lv = 0; lv < 3; lv++) {
+            for (uint32_t ly = 0; ly < 2; ly++) {
+                s2b_bad += st_alias_check_roi("bc1_arr_gt8_escalate", dst.serial, NVN_FORMAT_RGBA_DXT1,
+                                              refs[lv][ly], mw[lv], mh[lv], lv, ly, 0, 0, mw[lv], mh[lv]);
+            }
+        }
+        VLOG("selftest: bc_alias 13x7 >8 dirty rect full escalation: %s", s2b_bad ? "FAIL" : "PASS");
+        bad += s2b_bad;
+
+        mtl_tex_release(&src); mtl_tex_release(&dst);
+        for (uint32_t lv = 0; lv < 3; lv++) for (uint32_t ly = 0; ly < 2; ly++) free(refs[lv][ly]);
+    }
+
+    // ----- Subtest 3: 32x32 16-bpb BC3 (RGBA_DXT5) and BC7 (BPTC_UNORM) full + partial -----
+    {
+        const int fmts[2] = {NVN_FORMAT_RGBA_DXT5, NVN_FORMAT_BPTC_UNORM};
+        const char *fnames[2] = {"bc3_32x32", "bc7_32x32"};
+        for (int fi = 0; fi < 2; fi++) {
+            uint8_t *ref = malloc(8u * 8u * 16u);
+            tex_t src, dst; memset(&src, 0, sizeof src); memset(&dst, 0, sizeof dst);
+            src.magic = dst.magic = MAGIC('T', 'E', 'X', 0);
+            src.d.target = dst.d.target = NVN_TEXTURE_TARGET_2D;
+            src.d.format = NVN_FORMAT_RGBA32UI; dst.d.format = fmts[fi];
+            src.d.width = 8; src.d.height = 8; src.d.depth = 1; src.d.levels = 1;
+            dst.d.width = 32; dst.d.height = 32; dst.d.depth = 1; dst.d.levels = 1;
+            nvn_tex_layout(&src.d, &src.L); nvn_tex_layout(&dst.d, &dst.L);
+            src.mem = dst.mem = alias_mem; src.serial = nvn_new_serial(); dst.serial = nvn_new_serial();
+            memset(alias_mem, 0, dst.L.size > src.L.size ? dst.L.size : src.L.size);
+            mtl_tex_init(&src); mtl_tex_init(&dst);
+            mtl_tex_cpu_written(&src); mtl_tex_cpu_written(&dst);
+
+            uint8_t *p = cmd;
+            p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                      NVN_FORMAT_RGBA32UI, &src, 0, 0, 0, 0, 8, 8,
+                                      fmts[fi], 16, 500u + (uint32_t)fi, ref, 8);
+            p = rec(p, OP_END, NULL, 0);
+            mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+
+            p = cmd;
+            p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                      NVN_FORMAT_RGBA32UI, &src, 0, 0, 2, 1, 4, 4,
+                                      fmts[fi], 16, 600u + (uint32_t)fi, ref, 8);
+            p = rec(p, OP_END, NULL, 0);
+            mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+            p = rec(cmd, OP_END, NULL, 0); mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+
+            int fb = st_alias_check_roi(fnames[fi], dst.serial, fmts[fi], ref, 32, 32, 0, 0, 0, 0, 32, 32);
+            VLOG("selftest: bc_alias %s (16bpb partial+sentinel): %s", fnames[fi], fb ? "FAIL" : "PASS");
+            bad += fb;
+
+            mtl_tex_release(&src); mtl_tex_release(&dst);
+            for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
+            nstg = 0; stg_off = 0;
+            free(ref);
+        }
+    }
+
+    // ----- Subtest 4: Synthetic 4488x4488 BC1 atlas (1122x1122 blocks) full + small partial + large partial -----
+    {
+        const uint32_t dw = 4488, dh = 4488, sw = 1122, sh = 1122;
+        uint8_t *ref = malloc((size_t)sw * sh * 8u);
+        tex_t src, dst; memset(&src, 0, sizeof src); memset(&dst, 0, sizeof dst);
+        src.magic = dst.magic = MAGIC('T', 'E', 'X', 0);
+        src.d.target = dst.d.target = NVN_TEXTURE_TARGET_2D;
+        src.d.format = NVN_FORMAT_RG32UI; dst.d.format = NVN_FORMAT_RGBA_DXT1;
+        src.d.width = sw; src.d.height = sh; src.d.depth = 1; src.d.levels = 1;
+        dst.d.width = dw; dst.d.height = dh; dst.d.depth = 1; dst.d.levels = 1;
+        nvn_tex_layout(&src.d, &src.L); nvn_tex_layout(&dst.d, &dst.L);
+        src.mem = dst.mem = alias_mem; src.serial = nvn_new_serial(); dst.serial = nvn_new_serial();
+        memset(alias_mem, 0, dst.L.size > src.L.size ? dst.L.size : src.L.size);
+        mtl_tex_init(&src); mtl_tex_init(&dst);
+        mtl_tex_cpu_written(&src); mtl_tex_cpu_written(&dst);
+
+        uint8_t *p = cmd;
+        p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                  NVN_FORMAT_RG32UI, &src, 0, 0, 0, 0, sw, sh,
+                                  NVN_FORMAT_RGBA_DXT1, 8, 700u, ref, sw);
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 10000000000ull)) bad++;
+        for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
+        nstg = 0; stg_off = 0;
+
+        // Small partial tile 32x32 blocks (128x128 px) + large partial tile 80x80 blocks (320x320 px).
+        p = cmd;
+        p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                  NVN_FORMAT_RG32UI, &src, 0, 0, 500, 500, 32, 32,
+                                  NVN_FORMAT_RGBA_DXT1, 8, 701u, ref, sw);
+        p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                  NVN_FORMAT_RG32UI, &src, 0, 0, 160, 160, 80, 80,
+                                  NVN_FORMAT_RGBA_DXT1, 8, 702u, ref, sw);
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 10000000000ull)) bad++;
+        p = rec(cmd, OP_END, NULL, 0); mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 10000000000ull)) bad++;
+
+        int s4_bad = 0;
+        s4_bad += st_alias_check_roi("4488_tl", dst.serial, NVN_FORMAT_RGBA_DXT1, ref, dw, dh, 0, 0, 0, 0, 64, 64);
+        s4_bad += st_alias_check_roi("4488_small_tile_and_margin", dst.serial, NVN_FORMAT_RGBA_DXT1, ref, dw, dh, 0, 0, 1984, 1984, 160, 160);
+        s4_bad += st_alias_check_roi("4488_large_tile_and_margin", dst.serial, NVN_FORMAT_RGBA_DXT1, ref, dw, dh, 0, 0, 624, 624, 352, 352);
+        s4_bad += st_alias_check_roi("4488_br_corner", dst.serial, NVN_FORMAT_RGBA_DXT1, ref, dw, dh, 0, 0, 4424, 4424, 64, 64);
+        VLOG("selftest: bc_alias 4488x4488 synthetic atlas (full+small+large tiles): %s", s4_bad ? "FAIL" : "PASS");
+        bad += s4_bad;
+
+        mtl_tex_release(&src); mtl_tex_release(&dst);
+        for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
+        nstg = 0; stg_off = 0;
+        free(ref);
+    }
+
+    uint64_t cpu1 = 0, gpu1 = 0, full1 = 0, part1 = 0, fail1 = 0;
+    vka_tex_bc_alias_stats(&cpu1, &gpu1, &full1, &part1, &fail1);
+    if (fail1 > fail0) {
+        VRED("selftest: bc_alias failures incremented (%llu -> %llu)", (unsigned long long)fail0, (unsigned long long)fail1);
+        bad++;
+    }
+    if (alias_on && V.mali_staging) {
+        if ((full1 - full0) == 0 || (part1 - part0) == 0) {
+            VRED("selftest: bc_alias ordered counters did not advance (full %llu->%llu partial %llu->%llu)",
+                 (unsigned long long)full0, (unsigned long long)full1,
+                 (unsigned long long)part0, (unsigned long long)part1);
+            bad++;
+        }
+        if (dec_mode == 0 && (cpu1 - cpu0) == 0) { VRED("selftest: bc_alias CPU mode recorded 0 CPU calls"); bad++; }
+        if (dec_mode == 1 && (gpu1 - gpu0) == 0) { VRED("selftest: bc_alias GPU mode recorded 0 GPU calls"); bad++; }
+        if (dec_mode == 2 && ((cpu1 - cpu0) == 0 || (gpu1 - gpu0) == 0)) {
+            VRED("selftest: bc_alias Auto mode expected both CPU and GPU calls (cpu=%llu gpu=%llu)",
+                 (unsigned long long)(cpu1 - cpu0), (unsigned long long)(gpu1 - gpu0));
+            bad++;
+        }
+    } else if (!alias_on) {
+        if ((full1 - full0) != 0 || (part1 - part0) != 0) {
+            VRED("selftest: bc_alias OFF recorded ordered calls unexpectedly");
+            bad++;
+        }
+    }
+    vka_tex_bc_prof_dump();
+    VLOG("selftest: bc_alias suite (alias=%d mode=%d placed=%d mapped=%d): %s",
+         alias_on, dec_mode, placed, mapped, bad ? "FAILED" : "passed");
+
+    mtl_present_flush(); mtl_finish();
+    mtl_prog_release(&gp); mtl_tex_release(&rt);
+    mtl_pool_del(base); free(cmd); free(limg);
+    if (!mapped) munmap(anon, sz);
+    return bad;
+}
+
 int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     if (w) nxhost_set_window(w);
     if (!vka_init()) { VRED("selftest: no Vulkan device"); return 1; }
+    if (VKA_ENV("DM_VK_BC_ALIAS_TEST", 0)) return mali_bc_alias_selftest(w);
     int bad = 0;
     size_t sz = 64u << 20;
     uint8_t *base = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *anon = base;

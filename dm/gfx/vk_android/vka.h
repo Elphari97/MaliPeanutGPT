@@ -425,6 +425,8 @@ void vka_img_written_rect_at(vka_img *im, int color_level, uint32_t lv, uint32_t
 void vka_img_color_written_nobc_at(vka_img *im, int color_level, const char *file, int line);   // PEANUTS: render-target write whose BC alias sync rect is queued at vka_rp_end
 void vka_tex_bc_sync_queue_rect(vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl, uint32_t x, uint32_t y, uint32_t w, uint32_t h);   // PEANUTS
 void vka_tex_bc_sync_queue_full(vka_img *im);   // PEANUTS
+void vka_tex_bc_prof_dump(void);
+void vka_tex_bc_alias_stats(uint64_t *cpu_calls, uint64_t *gpu_calls, uint64_t *full, uint64_t *partial, uint64_t *failures);
 #define vka_img_written(im) vka_img_written_at(im, -1, __FILE_NAME__, __LINE__)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
 #define vka_img_written_rect(im, lv, l0, nl, x, y, w, h) vka_img_written_rect_at(im, -1, lv, l0, nl, x, y, w, h, __FILE_NAME__, __LINE__)   // PEANUTS
 #define vka_img_color_written(im, lv) vka_img_written_at(im, (int)(lv), __FILE_NAME__, __LINE__)

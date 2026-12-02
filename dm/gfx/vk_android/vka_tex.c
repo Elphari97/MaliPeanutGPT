@@ -5993,6 +5993,16 @@ static void bc_prof_dump(uint64_t prep_n) {
     }
 }
 
+void vka_tex_bc_prof_dump(void) { bc_prof_dump(g_m5c_prep_n); }
+
+void vka_tex_bc_alias_stats(uint64_t *cpu_calls, uint64_t *gpu_calls, uint64_t *full, uint64_t *partial, uint64_t *failures) {
+    if (cpu_calls) *cpu_calls = atomic_load_explicit(&g_bc_alias.cpu_calls, memory_order_relaxed);
+    if (gpu_calls) *gpu_calls = atomic_load_explicit(&g_bc_alias.gpu_calls, memory_order_relaxed);
+    if (full) *full = atomic_load_explicit(&g_bc_alias.full, memory_order_relaxed);
+    if (partial) *partial = atomic_load_explicit(&g_bc_alias.partial, memory_order_relaxed);
+    if (failures) *failures = atomic_load_explicit(&g_bc_alias.failures, memory_order_relaxed);
+}
+
 static void m5c_tstat_note(const vka_img *im, uint64_t bytes, int is_gw) {
     if (!V.mali_staging || !im) return;
     int slot = -1;

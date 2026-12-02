@@ -564,6 +564,10 @@ static int init_once(void) {
         extern int vka_bc_gpu_selftest(void);
         vka_bc_gpu_selftest();
     }
+    if (VKA_ENV("DM_VK_ASTC_TEST", 0)) {
+        extern int vka_astc_gpu_selftest(void);
+        vka_astc_gpu_selftest();
+    }
     return 1;
 }
 int vka_init(void) {

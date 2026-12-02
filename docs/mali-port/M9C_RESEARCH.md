@@ -77,3 +77,34 @@ Per Khronos Vulkan Compressed Texture Appendix (`VK_FORMAT_ASTC_*`):
 3. **Gate 3 (`M9C-D`)**: Integrate into `vka_tex.c` texture upload path behind `DM_VK_MALI_TEX_OUTPUT` (default `0` = Uncompressed/Legacy), preserving M9B CPU/GPU/Auto decoder independence and M9B-4 alias compatibility.
 4. **Gate 4 (`M9C-E..I`)**: Extend to `6x6` and `8x8` weight-grid encoders, add M9C profiling counters, evaluate cache necessity (`M9C-F`), and expose per-game `Texture Output Format (Experimental)` setting in Android UI.
 5. **Gate 5–6 (`M9C-J..K`)**: Validate on Xiaomi 15T Pro and run controlled FC27 A/B/C/D benchmarks (`Uncompressed` vs `ASTC 4x4` vs `ASTC 6x6` vs `ASTC 8x8`).
+
+---
+
+## 4. M9C-C0 — Lee Gao & Open-Source GPU ASTC Encoder Strategy Comparison
+
+### 4.1 Verified Local & Upstream References
+
+| Reference | Revision / State | License | Scope & Findings |
+|---|---|---|---|
+| `leegao/bcn_layer` (`shader-v3`) | Local `D:\malipeanut-references\bcn_layer` (`astc_encoder.slang`, `astc_pack.slang`, `benchmarks.md`) | MIT (Copyright 2026 Lee Gao) | Single-partition 4x4 LDR ASTC compute encoder (`[numthreads(8,8,1)]`); AABB RGB/RGBA endpoints + `QUANT_16` weights (`4` bits/texel) + BISE trit-packed endpoints (`QUANT_192` RGB / `QUANT_48` RGBA). Verified Mali-G615 `v3` numbers: `554.4 MB/s` ASTC encode (`798.62 ms` for `442.8 MB`, `1485` calls), `785.4 MB/s` BCn decode, `289.1 MB/s` combined, `38.01 dB` PSNR across `29,318,073` blocks, `0%` >32 register spills, `0%` warp divergence. |
+| `leegao/rt-astcenc-glsl` | Upstream GitHub (`leegao/rt-astcenc-glsl`) | Open-source GLSL | Real-time lowest-complexity GPU GLSL ASTC encoder for on-the-fly Android/ARM texture transcoding (`bionic-vulkan-wrapper` ecosystem). Conceptually aligned with single-partition AABB + fixed BISE quantization. |
+| `ARM-software/astc-encoder` | Upstream reference | Apache 2.0 | Full CPU reference encoder/decoder; unsuitable for direct GPU shader port due to complex multi-partition / exhaustive search, useful as quality/spec reference. |
+| `niepp/astc_encoder` | Upstream reference | MIT | Compact CPU ASTC encoder reference; sequential bit-packing patterns. |
+| `BOTWRecompAndroid` | Local `D:\malipeanut-references\BOTWRecompAndroid` (`runtime/nvn/astc.c`, `bc1_astc.c`) | MIT | `astc.c` is a standalone C99 ASTC LDR 2D decoder matching ARM `astcenc -dl/-ds` bit-for-bit, returning `false` on illegal/error blocks. Used as our independent software verifier. `bc1_astc.c` is CPU BC1->ASTC 4x4 analytic reference. |
+
+### 4.2 Strategy Comparison (B1 vs B2 vs B3)
+
+| Dimension | Strategy B1: Portable `uint32` GLSL 450 (Selected) | Strategy B2: Lee Gao Slang (`astc_encoder.slang` v3) | Strategy B3: Direct `rt-astcenc-glsl` port |
+|---|---|---|---|
+| **Build Toolchain** | Android NDK `glslc` -> `spirv-opt` -> `spirv-val` (zero external deps, matches `bcn_spv/`) | Requires `slangc` compiler in build pipeline | GLSL `glslc` |
+| **Vulkan Feature Reqs** | Baseline Vulkan 1.1 (`uint`, `uvec4`, `float`, `vec4` only; zero `shaderInt8`/`storageBuffer8BitAccess`/`shaderFloat16`/subgroups) | Uses `uint8_t` / `half4` registers in Slang (`f12` in `vka_dev.c` enables them if present, but not portable if absent) | Portable GLSL, older iteration than `bcn_layer` v3 |
+| **Edge & Non-4-Aligned Handling** | Clamps `(tex_coord + ivec2(x, y))` to `[0, dims - 1]`, safe for `1x1`, `2x2`, odd mips | Assumes `width % 4 == 0` in buffer indexing (`tex_coord` unchecked) | Varies |
+| **Algorithmic Quality & Mali Fit** | Adapts Lee Gao's MIT `bcn_layer` v3 AABB + `QUANT_16` weights + BISE trit-packed `QUANT_192`/`QUANT_48` endpoints + Mali unroll/LDS avoidance | Baseline v3 (`38.01 dB` PSNR, `<=32` regs on Mali-G615) | Earlier/simpler variant |
+
+### 4.3 Decision
+
+Select **Strategy B1 (Portable `uint32` GLSL 450 adapting Lee Gao's MIT `bcn_layer` v3 algorithm)** for `M9C-C`:
+- Preserves MIT attribution (`Copyright 2026 Lee Gao`) in `dm/gfx/vk_android/astc_spv/astc_4x4.comp`.
+- Compiles cleanly with NDK `glslc --target-env=vulkan1.1`, passes `spirv-opt -O` and `spirv-val`.
+- Zero new Vulkan device feature requirements; compatible with Mali-G925 stock driver and existing `vka_bc_gpu.c` push-descriptor + global-barrier compute architecture.
+- Adds explicit boundary clamping (`clamp` to `dims - 1`) and `src_stride_px` support for non-4-aligned textures and mip tails.

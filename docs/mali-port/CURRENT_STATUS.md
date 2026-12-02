@@ -1,6 +1,11 @@
 # Current Status
 
-- **Branch**: `m9b4-gemini-rework` (cleanly reimplemented from `m9u-0110-validated` / `d1f6faef`; Codex RC2 archived on `m9b4-operation-alias` / `archive-m9b4-codex-rc2`; `m8b-final` preserved at `e4ae538e`)
+- **Branch**: `m9c-operation-texture-compression` (branched cleanly from `v0.7-alias-testing` / `06454afb`; `m9b4-gemini-rework` preserved at `06454afb`; Codex RC2 archived on `m9b4-operation-alias` / `archive-m9b4-codex-rc2`; `m8b-final` preserved at `e4ae538e`)
+- **M9C-C Standalone GPU ASTC 4x4 Encoder (`m9c-c-astc4x4-validated`, Gate 2)**: **Completed & Device-Verified on Xiaomi 15T Pro**
+  - Strategy B1 (`astc_4x4.comp` -> `astc_4x4_spv.h`, `OpCapability Shader` only, `glslc` + `spirv-opt` + `spirv-val`) + standalone `vka_astc_gpu.c/.h` + independent software decoder `astc_ref_dec.c` (`BOTWRecompAndroid` MIT) + `DM_VK_ASTC_TEST=1` selftest.
+  - Real-device `Mali-G925-Immortalis MC12` (`0100C49025D3E000-20261202-232115.log`): **20/20 PASS** (`fails=0`, `0` invalid ASTC blocks, hardware ASTC TMU sampling `hwDiff <= 1`); GPU timestamp throughput `231.3 MB/s` (`64x64`, `0.068 ms`) up to `4,072.6 MB/s` (`2048x2048`, `3.929 ms`) and `10,501.0 MB/s` (`4096x4096`, `6.095 ms`). `DM_VK_MALI_TEX_OUTPUT=0` keeps production behavior unchanged. See [M9C_C_ENCODER_REPORT.md](M9C_C_ENCODER_REPORT.md).
+- **M9C-A/B Feasibility & Capability Probe (`m9c-a-research`, `m9c-b-capability`, Gate 1)**: **Completed**
+  - Authored [M9C_RESEARCH.md](M9C_RESEARCH.md) & [M9C_ARCHITECTURE.md](M9C_ARCHITECTURE.md); added `V.astc_ldr` / `V.astc_caps` (`4x4=1 6x6=1 8x8=1` verified on Mali-G925), `DM_VK_MALI_TEX_OUTPUT=0`, and `vka_astc_eligible()` (`vka_tex.c` production path unchanged).
 - **M9B-4 Internal Release (`0.7-alias-testing`, `v0.7-alias-testing`)**: **Completed & Uploaded**
   - Added per-game **BCn Alias (Experimental)** setting immediately below **BCn Decoder** (`Prefs.java`, `GameSettings.java`, `GameActivity.java`, default `OFF` -> `DM_VK_MALI_BC_ALIAS=0`, `ON` -> `DM_VK_MALI_BC_ALIAS=1`, preserving `env.txt` overrides and decoder independence).
   - Built & verified [MaliPeanutGPT-0.7 - Alias Testing.apk](file:///d:/malipeanutgpt/.mali-dev/artifacts/MaliPeanutGPT-0.7%20-%20Alias%20Testing.apk) (`dev.nxnative.peanutmali.m7a.fullstack`, `114,917,497` B, SHA-256 `A193AD9DA002170B71F939B4CAE28D51DDC41B558E7AC921B66E0557C8B42743`, `153/153` profiles/seeds, `verify_apk.py PASS`), uploaded to Google Drive `debug` (`1mEnyHhEPvRGTxKjxiGYJqIFYuEVhsF-9`, file ID `1zsmoad4Z5F0egfI5EcZ3kKuW7L0jBzNI`).

@@ -36,3 +36,14 @@ When `DM_VK_MALI_TEX_OUTPUT == 0` or `!V.mali_staging`:
 | Actively aliased (`src->mem` raw view or `gpu_owned`) | **No** | `M9C_FB_ALIASED` — keeps M9B-4 uncompressed alias path (`M9C-G`) |
 | Device lacks `textureCompressionASTC_LDR` or format features | **No** | `M9C_FB_NO_CAP` — safe fallback to uncompressed |
 | Unsupported runtime write (`img_own`, `bcrt_attach`, `img_storage_upgrade`, `copy_t2t` dst) | **Recreate** | Recreates uncompressed `mali_bc_dec` image from authoritative guest BCn storage; never reconstructs BCn from lossy ASTC |
+
+---
+
+## 3. Standalone ASTC 4x4 GPU Encoder Architecture (`M9C-C` / `vka_astc_gpu`)
+
+- **Files**:
+  - `dm/gfx/vk_android/astc_spv/astc_4x4.comp` — GLSL 450 compute shader (`local_size_x = 8, local_size_y = 8`), `push_constant` (`width`, `height`, `src_stride_px`, `flags`), 2 SSBO bindings (`binding 0`: `uvec4 astc_blocks[]`, `binding 1`: `uint src_rgba8[]`).
+  - `dm/gfx/vk_android/astc_spv/astc_4x4_spv.h` — compiled & `spirv-opt`/`spirv-val`-verified `uint32_t` SPIR-V header.
+  - `dm/gfx/vk_android/vka_astc_gpu.h` & `dm/gfx/vk_android/vka_astc_gpu.c` — standalone Vulkan compute pipeline (`vkCmdPushDescriptorSetKHR`), `vka_astc_gpu_encode_4x4()`, and `vka_astc_gpu_selftest()` (`DM_VK_ASTC_TEST=1`).
+- **Synchronization**: Mirrors `vka_bc_gpu.c` global `VkMemoryBarrier` (`COMPUTE_SHADER_BIT / SHADER_WRITE_BIT -> TRANSFER_BIT | HOST_BIT / TRANSFER_READ_BIT | HOST_READ_BIT`) to avoid Mali CSF sub-range cache hazards.
+- **Isolation**: Completely standalone in Gate 2; does not alter `vka_tex.c` production texture paths when `DM_VK_MALI_TEX_OUTPUT=0`.

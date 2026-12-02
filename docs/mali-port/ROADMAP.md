@@ -43,6 +43,11 @@ Only execute the currently assigned milestone. Do not advance automatically with
 - **Status**: Complete (`0.7-alias-testing`, `A193AD9D...`, Drive ID `1zsmoad4Z5F0egfI5EcZ3kKuW7L0jBzNI`).
 
 ## Milestone 9C — Operation Texture Compression (IN PROGRESS)
+- **M9C-A (`m9c-a-research`, DONE)**: Feasibility study & Lee Gao `bcn_layer` audit ([M9C_RESEARCH.md](M9C_RESEARCH.md)).
+- **M9C-B (`m9c-b-capability`, DONE)**: Device ASTC LDR capability probe (`V.astc_ldr`, `V.astc_caps`), `DM_VK_MALI_TEX_OUTPUT=0`, and conservative `vka_astc_eligible()` ([M9C_ARCHITECTURE.md](M9C_ARCHITECTURE.md)).
+- **M9C-C (`m9c-c-astc4x4-validated`, DONE)**: Standalone ASTC 4x4 GPU compute encoder (`vka_astc_gpu`) + independent software decode + Mali-G925 hardware sampling + timestamp benchmark (`20/20 PASS`, `fails=0`, [M9C_C_ENCODER_REPORT.md](M9C_C_ENCODER_REPORT.md)).
+- **M9C-D..K (PENDING)**: Gate 3 texture pipeline integration (`DM_VK_MALI_TEX_OUTPUT`), ASTC 6x6/8x8, cache evaluation, UI setting, and FC27 A/B/C/D benchmarks.
+  - *Note*: Known M9B-4 Legacy Alias OFF (`DM_VK_MALI_BC_ALIAS=0`) intra-CB stale-read limitation remains explicitly tracked as an open correctness item.
 - **Goal**: Optional, opt-in BCn-to-ASTC LDR transcoding (4x4, 6x6, 8x8) for ARM Mali-G925 behind independent `Texture Output Format` setting (default Uncompressed/Legacy).
 - **Status**: Gate 1 (`M9C-0` & `M9C-A` Research).
 

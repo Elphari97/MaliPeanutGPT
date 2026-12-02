@@ -1,5 +1,10 @@
 # Changelog (Mali-G925 Port)
 
+## `m9c-c-astc4x4-validated` — M9C-C Standalone GPU ASTC 4x4 Encoder (Gate 2)
+- **Portable ASTC 4x4 Compute Shader (`dm/gfx/vk_android/astc_spv/astc_4x4.comp`, `astc_4x4_spv.h`)**: Adapted Lee Gao's MIT `bcn_layer` v3 AABB + `QUANT_16` + BISE trit packing to portable GLSL 450 (`OpCapability Shader` only) with non-4-aligned edge clamping and `src_stride_px` support (`glslc` + `spirv-opt` + `spirv-val` verified).
+- **Standalone Encoder & Hardware/Software Selftest (`vka_astc_gpu.c/.h`, `astc_ref_dec.c/.h`, `astc_sample_test.comp`, `DM_VK_ASTC_TEST=1`)**: Added `vka_astc_gpu_encode_4x4()` and `vka_astc_gpu_selftest()` verifying independent software ASTC decode (`astc_decode_ldr`), Mali hardware ASTC TMU sampling (`texelFetch`), and GPU timestamp benchmarks (`64x64..4096x4096`).
+- **Device Verification (`Xiaomi 15T Pro / Mali-G925`, `0100C49025D3E000-20261202-232115.log`)**: **20/20 PASS** (`fails=0`, `0` invalid blocks, `hwDiff <= 1`), `64x64` `0.068 ms` (`231.3 MB/s`) up to `4096x4096` `6.095 ms` (`10,501.0 MB/s`). `DM_VK_MALI_TEX_OUTPUT=0` leaves production texture paths unchanged.
+
 ## `0.7-alias-testing` — M9B-4 Internal Release: Alias Testing (`v0.7-alias-testing`)
 - **Per-Game Settings UI (`Prefs.java`, `GameSettings.java`, `GameActivity.java`)**: Added **BCn Alias (Experimental)** (`OFF (Default)` -> `DM_VK_MALI_BC_ALIAS=0`, `ON` -> `DM_VK_MALI_BC_ALIAS=1`) immediately below **BCn Decoder**, preserving decoder independence and `env.txt` override priority.
 - **Internal APK & Upload**: Built `MaliPeanutGPT-0.7 - Alias Testing.apk` (`dev.nxnative.peanutmali.m7a.fullstack`, `114,917,497` B, SHA-256 `A193AD9DA002170B71F939B4CAE28D51DDC41B558E7AC921B66E0557C8B42743`, `153/153` profiles/seeds, `verify_apk.py PASS`), uploaded to Google Drive `debug` (`1zsmoad4Z5F0egfI5EcZ3kKuW7L0jBzNI`).

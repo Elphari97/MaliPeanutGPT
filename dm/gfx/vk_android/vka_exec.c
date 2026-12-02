@@ -1323,6 +1323,37 @@ static VkImageAspectFlags copy_aspect(const vka_img *im, const char *what) {
 static VkFence g_readback_fence;
 static uint64_t g_readback_safe_seq;
 
+// M9B-4: ordered host-readback helper for Mali CPU alias fallback when producer writes are in the open replay CB.
+// Avoids vka_tex_prepare / chunk re-entry under g_tmu and enforces HOST_READ visibility regardless of DM_VK_BAR_SCOPED.
+VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
+    static VkFence s_alias_fence;
+    if (cb != g_cb || !cb || vka_rp_is_open() || vka_hung()) return VK_ERROR_INITIALIZATION_FAILED;
+    VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkResult r = s_alias_fence ? vk.vkResetFences(V.dev, 1, &s_alias_fence) : vk.vkCreateFence(V.dev, &fi, NULL, &s_alias_fence);
+    if (r) return r;
+    vka_gbar_settle(cb);
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                          .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                          .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                            0, 1, &mb, 0, NULL, 0, NULL);
+    vka_up_flush();
+    vka_enc_sync();
+    r = vk.vkEndCommandBuffer(cb);
+    if (!r) r = vka_submit_fence(cb, 0, s_alias_fence, gate_take());
+    if (!r) r = vk.vkWaitForFences(V.dev, 1, &s_alias_fence, VK_TRUE, vka_hang_ns());
+    if (r) return r;
+    r = vk.vkResetCommandBuffer(cb, 0);
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                   .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    if (!r) r = vk.vkBeginCommandBuffer(cb, &bi);
+    if (r) return r;
+    vka_draw_cb_switch(cb);
+    vka_gbar_cb(cb);
+    g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK].flush_waits++;
+    return VK_SUCCESS;
+}
+
 static void flush_wait_cb(void) {
     g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK].flush_waits++;
     vka_gbar_settle(g_cb);

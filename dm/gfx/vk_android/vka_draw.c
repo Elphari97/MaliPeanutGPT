@@ -2367,9 +2367,12 @@ static int rp_keeps(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
 static void bc_sync_reads(vka_shader *const sh[VKA_NSTAGE], int keep_pass, const char *where) {
     if (!vka_tex_bc_sync_any_pending()) return;
     int n = bc_sync_sampled_ids(sh, g_bc_sampled_ids);
-    if (!vka_tex_bc_sync_reads_pending(g_bc_sampled_ids, n, R.cim, keep_pass && R.on ? R.nci : 0)) return;
+    int pool = 0;
+    if (V.mali_staging && VKA_ENV("DM_VK_MALI_BC_ALIAS", 0))
+        for (int st = 0; st < VKA_NSTAGE; st++) if (sh[st]) pool |= g_wk.pool[st] & VKA_POOL_READS;
+    if (!vka_tex_bc_sync_reads_pending(g_bc_sampled_ids, n, pool, R.cim, keep_pass && R.on ? R.nci : 0)) return;
     if (R.on) vka_rp_end();   // finish writes to an alias before copying it for this compressed read
-    vka_tex_bc_sync_flush_reads(g_cb, g_bc_sampled_ids, n, NULL, 0, where);
+    vka_tex_bc_sync_flush_reads(g_cb, g_bc_sampled_ids, n, pool, NULL, 0, where);
 }
 // PEANUTS end
 

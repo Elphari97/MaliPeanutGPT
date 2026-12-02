@@ -462,8 +462,9 @@ int vka_bc_gpu_want(const vka_img *im, int nvn_fmt, uint32_t w, uint32_t h, int 
 void vka_bc_prof_gpu_note(int site, uint64_t serial, int nvn_fmt, uint32_t w, uint32_t h, uint64_t in_bytes, uint64_t out_bytes, uint64_t gpu_rec_ns, uint64_t rb_ns, uint64_t temp_bytes, int new_batch);
 void vka_bc_prof_fb(int reason);
 int vka_tex_bc_sync_any_pending(void);   // PEANUTS: any GPU-written uncompressed aliases waiting for a compressed read
-int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep);   // PEANUTS: sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)
-void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, vka_img *const *keep, int nkeep, const char *where);   // PEANUTS: copy pending aliases for these compressed reads
+int vka_tex_bc_sync_reads_pending(const int *ids, int n, int pool, vka_img *const *keep, int nkeep);   // PEANUTS: sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)
+void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, int pool, vka_img *const *keep, int nkeep, const char *where);   // PEANUTS: copy pending aliases for these compressed reads
+VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb);   // M9B-4: submit & wait boundedly on replay prefix for CPU alias readback fallback without holding upload locks
 void vka_tex_uploads(VkCommandBuffer cb);
 VkDescriptorSet vka_bindless_set(void);
 uint32_t vka_bindless_tex_slots(void);        // PEANUTS: the pool's sampled-image table length, 0 without the pool set

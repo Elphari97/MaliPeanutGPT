@@ -14,6 +14,7 @@
 #include "../nvn/nvn_dirty.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@
 #include "vka_texcontent.h"   // PEANUTS: which first-sampled textures take their content from their storage, NVN2 and NVN1 (dm/host/tests/t_android_texcontent.c)
 #include "vka_wbfollow.h"
 #include "vka_bc_dec.h"
+#include "vka_bc_alias.h"
 #include "vka_bc_gpu.h"
 #include "vka_raw32.h"   // PEANUTS: profile image_raw32 (id_view)
 #include "vka_sparse_plain.h"   // PEANUTS: profile sparse_plain_all (storage_mode, mirror_mip_storage, vka_tex_mirror_mip)
@@ -1444,9 +1446,12 @@ static void watch_scan(VkCommandBuffer cb) {   // caller holds g_tmu and nvn_poo
 }
 // PEANUTS(upstream-candidate): a part of a long submission (vka_exec.c chunk) goes to the queue before the submission is committed: the writes recorded so far are on the GPU,
 // which may have made them by the time a later part's upload reads the storage, though they have no fence yet (marked queued)
+static void gw_part_locked(void) {
+    for (int i = g_ngw - 1; i >= 0 && !g_gw[i].fence && !g_gw[i].queued; i--) g_gw[i].queued = 1;
+}
 void vka_tex_gw_part(void) {
     pthread_mutex_lock(&g_tmu);
-    for (int i = g_ngw - 1; i >= 0 && !g_gw[i].fence && !g_gw[i].queued; i--) g_gw[i].queued = 1;
+    gw_part_locked();
     pthread_mutex_unlock(&g_tmu);
 }
 // PEANUTS(upstream-candidate): whether the source [s, s + n) of the pending copy at i may already hold a later write's bytes: a write after it in recording order over its
@@ -2448,14 +2453,17 @@ void vka_tex_soft_copy(vka_img *im, int dst_level, VkCommandBuffer cb) {
 // PEANUTS begin: subregion dirty tracking for BC alias sync (avoids copying an entire multi-MiB atlas like UE4's RVT physical pool when only one tile was written)
 typedef struct { uint32_t lv, l0, nl, x, y, w, h; } bc_rect;
 typedef struct { vka_img *im; uint8_t full, nrect; bc_rect r[8]; } bc_ent;
-static bc_ent g_bc_sync[64];
+static bc_ent g_bc_sync_inline[64], *g_bc_sync = g_bc_sync_inline;
+static int g_bc_sync_cap = 64;
 static _Atomic int g_nbc_sync;   // PEANUTS: atomic: draws test it without g_tmu (vka_tex_bc_sync_any_pending)
+static int mali_bc_alias_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_BC_ALIAS", 0); }
 static int treg_dead(int id, const treg_ent *e);   // PEANUTS
 static void bc_cancel_locked(vka_img *im) {   // PEANUTS: caller holds g_tmu: the forced free in vka_tex_drop_pool drops the queue's reference
     for (int i = 0; i < g_nbc_sync; i++) if (g_bc_sync[i].im == im) g_bc_sync[i].im = NULL;   // PEANUTS
 }
 static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     if (!src || !dst || src == dst || !src->mem || src->mem != dst->mem) return 0;
+    if (src->mali_bc_dec && mali_bc_alias_on()) return 0;   // decoded pixels do not hold raw BCn blocks
     int dst_bw = dst->f.bw, dst_bh = dst->f.bh, dst_bpb = dst->f.bpb;
     if (dst->mali_bc_dec) {
         dst_bpb = nvn_fmt_bpb(dst->d.format, &dst_bw, &dst_bh);
@@ -2473,8 +2481,13 @@ static int bc_sync_src_matches_read_locked(vka_img *src, int id) {
     smap_ent *e = map_get(te->t.serial);
     return e && e->im && e->im->inited && !img_pool_dead(e->im) && bc_alias_match(src, e->im);
 }
-static int bc_sync_src_matches_reads_locked(vka_img *src, const int *ids, int n) {
+static int bc_sync_src_matches_reads_locked(vka_img *src, const int *ids, int n, int pool) {
     for (int i = 0; i < n; i++) if (bc_sync_src_matches_read_locked(src, ids[i])) return 1;
+    if (pool) {
+        int lk;
+        for (vka_img *dst = live_first(src->mem, &lk); dst; dst = live_next(dst, src->mem, &lk))
+            if (dst->mali_bc_dec && dst->inited && !img_pool_dead(dst) && bc_alias_match(src, dst)) return 1;
+    }
     return 0;
 }
 // A queued image that is one of the open render pass's colour targets (keep: R.cim, compared by the image that holds the memory) stays queued until the pass ends:
@@ -2498,11 +2511,25 @@ static void bc_sync_queue_rect_locked(vka_img *src, const bc_rect *rc) {
         else g_bc_sync[i].full = 1;
         return;
     }
-    if (g_nbc_sync >= 64) { static _Atomic int full; if (!atomic_exchange(&full, 1)) VRED("bc alias sync: more than 64 images wait for a copy into their block-compressed alias; the rest are skipped until the queue drains"); return; }   // PEANUTS
     int has_dst = 0, lk;
     for (vka_img *o = live_first(src->mem, &lk); o; o = live_next(o, src->mem, &lk))
         if (bc_alias_match(src, o)) { has_dst = 1; break; }
     if (!has_dst) return;
+    if (g_nbc_sync >= g_bc_sync_cap) {
+        if (mali_bc_alias_on() && g_bc_sync_cap <= (INT_MAX / 2)) {
+            int new_cap = g_bc_sync_cap * 2;
+            bc_ent *grown = malloc((size_t)new_cap * sizeof *grown);
+            if (grown) {
+                memcpy(grown, g_bc_sync, (size_t)g_nbc_sync * sizeof *grown);
+                if (g_bc_sync != g_bc_sync_inline) free(g_bc_sync);
+                g_bc_sync = grown; g_bc_sync_cap = new_cap;
+            }
+        }
+        if (g_nbc_sync >= g_bc_sync_cap) {
+            static _Atomic int full; if (!atomic_exchange(&full, 1)) VRED("bc alias sync: more than %d images wait for a copy into their block-compressed alias; the rest are skipped until the queue drains", g_bc_sync_cap);
+            return;
+        }
+    }
     src->refs++;
     bc_ent *en = &g_bc_sync[g_nbc_sync++];
     en->im = src;
@@ -2512,19 +2539,24 @@ static void bc_sync_queue_rect_locked(vka_img *src, const bc_rect *rc) {
 static void bc_sync_queue_locked(vka_img *src) { bc_sync_queue_rect_locked(src, NULL); }
 // PEANUTS begin: the queued BC alias writes copied, all at submission start or those a read needs (PR #824)
 static void mali_bc_alias_sync_locked(VkCommandBuffer cb, vka_img *src, vka_img *dst);
-static void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where) {
+static void mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, vka_img *dst);
+static void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, int pool, vka_img *const *keep, int nkeep, const char *where) {
     if (!g_nbc_sync || !cb) return;
-    int any_bc = 0, nk = 0;
+    int any_bc = 0, nk = 0, ordered = mali_bc_alias_on();
     for (int i = 0; i < g_nbc_sync; i++) {
         bc_ent ent = g_bc_sync[i];   // PEANUTS: dirty-rect BC alias sync entry
         vka_img *src = ent.im;
         if (!src) continue;   // cancelled by bc_cancel_locked (its pool was dropped)
-        if (nids && (bc_sync_kept_locked(src, keep, nkeep) || !bc_sync_src_matches_reads_locked(src, ids, nids))) { g_bc_sync[nk++] = ent; continue; }
+        if ((nids || pool) && (bc_sync_kept_locked(src, keep, nkeep) || !bc_sync_src_matches_reads_locked(src, ids, nids, pool))) { g_bc_sync[nk++] = ent; continue; }
         if (src->inited && !img_pool_dead(src) && src->mem) {
             int lk_bc; for (vka_img *dst = live_first(src->mem, &lk_bc); dst; dst = live_next(dst, src->mem, &lk_bc)) {
                 if (!dst->inited || img_pool_dead(dst) || !bc_alias_match(src, dst)) continue;
                 if (!any_bc) { vka_barrier(cb); any_bc = 1; }
-                if (dst->mali_bc_dec) { mali_bc_alias_sync_locked(cb, src, dst); continue; }
+                if (dst->mali_bc_dec) {
+                    if (ordered) mali_bc_alias_ordered_locked(cb, &ent, dst);
+                    else mali_bc_alias_sync_locked(cb, src, dst);
+                    continue;
+                }
                 VkImageCopy reg[16]; uint32_t nreg = 0;
                 if (!ent.full && ent.nrect) {   // PEANUTS: copy only the updated subrects (e.g. RVT page tiles)
                     for (uint8_t k = 0; k < ent.nrect && nreg < 16; k++) {
@@ -2565,22 +2597,22 @@ static void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, v
     if (any_bc) vka_barrier(cb);
     g_nbc_sync = nk;
 }
-int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep) {
-    if (!vka_tex_bc_sync_any_pending() || !ids || n <= 0) return 0;
+int vka_tex_bc_sync_reads_pending(const int *ids, int n, int pool, vka_img *const *keep, int nkeep) {
+    if (!vka_tex_bc_sync_any_pending() || ((!ids || n <= 0) && !pool)) return 0;
     nvn_pool_use(1);
     pthread_mutex_lock(&g_tmu);
     int pending = 0;
     for (int i = 0; i < g_nbc_sync && !pending; i++)   // PEANUTS: (the pass's own targets first: a pointer compare, no registry lookups for them)
-        pending = g_bc_sync[i].im && !bc_sync_kept_locked(g_bc_sync[i].im, keep, nkeep) && bc_sync_src_matches_reads_locked(g_bc_sync[i].im, ids, n);
+        pending = g_bc_sync[i].im && !bc_sync_kept_locked(g_bc_sync[i].im, keep, nkeep) && bc_sync_src_matches_reads_locked(g_bc_sync[i].im, ids, n, pool);
     pthread_mutex_unlock(&g_tmu);
     nvn_pool_use(0);
     return pending;
 }
-void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, vka_img *const *keep, int nkeep, const char *where) {
-    if (!cb || !ids || n <= 0 || !vka_tex_bc_sync_any_pending()) return;
+void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, int pool, vka_img *const *keep, int nkeep, const char *where) {
+    if (!cb || ((!ids || n <= 0) && !pool) || !vka_tex_bc_sync_any_pending()) return;
     nvn_pool_use(1);
     pthread_mutex_lock(&g_tmu);
-    bc_sync_flush_locked(cb, ids, n, keep, nkeep, where);
+    bc_sync_flush_locked(cb, ids, n, pool, keep, nkeep, where);
     pthread_mutex_unlock(&g_tmu);
     nvn_pool_use(0);
 }
@@ -5311,6 +5343,407 @@ VkSampler vka_samp_default(void) {
     return s;
 }
 
+enum {
+    BC_ALIAS_UNSUPPORTED = 0,
+    BC_ALIAS_FORMAT,
+    BC_ALIAS_THRESHOLD,
+    BC_ALIAS_SCRATCH,
+    BC_ALIAS_PIPELINE,
+    BC_ALIAS_LIMITS,
+    BC_ALIAS_MEMORY,
+    BC_ALIAS_FB_COUNT
+};
+
+static struct {
+    _Atomic uint64_t cpu_calls, gpu_calls, batches, blocks, in, out, full, partial;
+    _Atomic uint64_t rec_ns, cpu_ns, waits, wait_ns, temp_peak, failures;
+    _Atomic uint64_t fallback[BC_ALIAS_FB_COUNT];
+} g_bc_alias;
+
+static void bc_alias_peak_temp(uint64_t bytes) {
+    uint64_t cur = atomic_load_explicit(&g_bc_alias.temp_peak, memory_order_relaxed);
+    while (bytes > cur &&
+           !atomic_compare_exchange_weak_explicit(&g_bc_alias.temp_peak, &cur, bytes,
+                                                  memory_order_relaxed, memory_order_relaxed)) {}
+}
+
+typedef struct {
+    uint32_t lv, ly;
+    vka_bc_rect blk, px;
+    VkDeviceSize src_sz, dst_sz;
+    vka_span s_in, s_out;
+    VkDeviceSize cpu_off;
+    int use_gpu, wrote;
+} bc_alias_reg_t;
+
+static int bc_alias_overlap_box(const bc_alias_reg_t *a, const bc_alias_reg_t *b) {
+    if (a->lv != b->lv || a->ly != b->ly) return 0;
+    return a->px.x < b->px.x + b->px.w && b->px.x < a->px.x + a->px.w &&
+           a->px.y < b->px.y + b->px.h && b->px.y < a->px.y + a->px.h;
+}
+
+static int bc_alias_memory_overlap(const vka_img *src, const vka_img *dst) {
+    if (!src->m.dm || !dst->m.dm || src->m.dm != dst->m.dm) return 0;
+    if (!src->m.size || !dst->m.size) return 0;
+    uint64_t s0 = src->m.off, s1 = src->m.off + src->m.size;
+    uint64_t d0 = dst->m.off, d1 = dst->m.off + dst->m.size;
+    return s0 < d1 && d0 < s1;
+}
+
+static int bc_alias_map_fb_reason(int vka_reason) {
+    switch (vka_reason) {
+    case 2: return BC_ALIAS_FORMAT;
+    case 3: return BC_ALIAS_THRESHOLD;
+    default: return BC_ALIAS_UNSUPPORTED;
+    }
+}
+
+static void mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, vka_img *dst) {
+    vka_img *src = ent ? ent->im : NULL;
+    if (!cb || !src || !dst || !src->img || !dst->img) {
+        atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+        return;
+    }
+    if (dst->depth > 1 || src->depth > 1 || dst->samples > 1 || src->samples > 1 ||
+        dst->d.target == NVN_TEXTURE_TARGET_3D || src->d.target == NVN_TEXTURE_TARGET_3D ||
+        compressed(&src->f)) {
+        atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_UNSUPPORTED], 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+        VRED_ONCE("M9B-4 bc alias skipped: unsupported 3D/MSAA/compressed src (src=%llu %ux%ux%u dst=%llu %ux%ux%u nvn=%#x)",
+                  (unsigned long long)src->serial, src->w, src->h, src->depth,
+                  (unsigned long long)dst->serial, dst->w, dst->h, dst->depth, dst->d.format);
+        return;
+    }
+    int dst_bw = 4, dst_bh = 4;
+    int dst_bpb = nvn_fmt_bpb(dst->d.format, &dst_bw, &dst_bh);
+    int dst_bpp = vka_bc_dst_bpp(dst->d.format);
+    if (dst_bpb <= 0 || dst_bpp <= 0 || dst_bw <= 0 || dst_bh <= 0 ||
+        src->f.bpb != dst_bpb || (dst_bpb != 8 && dst_bpb != 16) ||
+        src->aspect != VK_IMAGE_ASPECT_COLOR_BIT || dst->aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
+        atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_FORMAT], 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+        VRED_ONCE("M9B-4 bc alias skipped: format mismatch (src bpb=%d aspect=%#x dst nvn=%#x bpb=%d bpp=%d aspect=%#x)",
+                  src->f.bpb, src->aspect, dst->d.format, dst_bpb, dst_bpp, dst->aspect);
+        return;
+    }
+    if (bc_alias_memory_overlap(src, dst)) {
+        atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_MEMORY], 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+        VRED_ONCE("M9B-4 bc alias skipped: overlapping VkDeviceMemory src=%llu dst=%llu",
+                  (unsigned long long)src->serial, (unsigned long long)dst->serial);
+        return;
+    }
+
+    int is_partial = (!ent->full && ent->nrect > 0);
+    if (is_partial) atomic_fetch_add_explicit(&g_bc_alias.partial, 1, memory_order_relaxed);
+    else atomic_fetch_add_explicit(&g_bc_alias.full, 1, memory_order_relaxed);
+
+    // Ensure a zero-shared destination gets memory of its own before receiving alias texels.
+    if (dst->m.z && !img_own(dst, cb)) {
+        atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_MEMORY], 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+        VRED_ONCE("M9B-4 bc alias skipped: failed to own zero-shared dst=%llu", (unsigned long long)dst->serial);
+        return;
+    }
+
+    uint32_t max_reg = 0;
+    if (is_partial) {
+        for (uint8_t k = 0; k < ent->nrect; k++) max_reg += ent->r[k].nl;
+    } else {
+        max_reg = src->levels * src->layers;
+    }
+    if (!max_reg) return;
+
+    bc_alias_reg_t inline_reg[64];
+    bc_alias_reg_t *regs = inline_reg;
+    if (max_reg > 64) {
+        regs = calloc(max_reg, sizeof *regs);
+        if (!regs) {
+            atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_SCRATCH], 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+            return;
+        }
+    }
+
+    uint32_t nreg = 0;
+    if (is_partial) {
+        for (uint8_t k = 0; k < ent->nrect; k++) {
+            const bc_rect *rc = &ent->r[k];
+            if (rc->lv >= src->levels || rc->lv >= dst->levels ||
+                rc->l0 >= src->layers || !rc->nl ||
+                rc->l0 + rc->nl > src->layers || rc->l0 + rc->nl > dst->layers) continue;
+            uint32_t sw = vka_bc_alias_mip_dim(src->w, rc->lv), sh = vka_bc_alias_mip_dim(src->h, rc->lv);
+            uint32_t dw = vka_bc_alias_mip_dim(dst->w, rc->lv), dh = vka_bc_alias_mip_dim(dst->h, rc->lv);
+            if (sw != (dw + (uint32_t)dst_bw - 1u) / (uint32_t)dst_bw ||
+                sh != (dh + (uint32_t)dst_bh - 1u) / (uint32_t)dst_bh) continue;
+            vka_bc_rect blk = {rc->x, rc->y, rc->w, rc->h}, px = {0};
+            if (!vka_bc_alias_clip(sw, sh, dw, dh, (uint32_t)dst_bw, (uint32_t)dst_bh, &blk, &px)) continue;
+            for (uint32_t ly = rc->l0; ly < rc->l0 + rc->nl; ly++) {
+                bc_alias_reg_t *r = &regs[nreg++];
+                r->lv = rc->lv; r->ly = ly; r->blk = blk; r->px = px;
+                r->src_sz = (VkDeviceSize)blk.w * blk.h * (VkDeviceSize)dst_bpb;
+                r->dst_sz = (VkDeviceSize)px.w * px.h * (VkDeviceSize)dst_bpp;
+            }
+        }
+    } else {
+        for (uint32_t lv = 0; lv < src->levels && lv < dst->levels; lv++) {
+            uint32_t sw = vka_bc_alias_mip_dim(src->w, lv), sh = vka_bc_alias_mip_dim(src->h, lv);
+            uint32_t dw = vka_bc_alias_mip_dim(dst->w, lv), dh = vka_bc_alias_mip_dim(dst->h, lv);
+            if (sw != (dw + (uint32_t)dst_bw - 1u) / (uint32_t)dst_bw ||
+                sh != (dh + (uint32_t)dst_bh - 1u) / (uint32_t)dst_bh) break;
+            vka_bc_rect blk = {0, 0, sw, sh}, px = {0, 0, dw, dh};
+            for (uint32_t ly = 0; ly < dst->layers && ly < src->layers; ly++) {
+                bc_alias_reg_t *r = &regs[nreg++];
+                r->lv = lv; r->ly = ly; r->blk = blk; r->px = px;
+                r->src_sz = (VkDeviceSize)sw * sh * (VkDeviceSize)dst_bpb;
+                r->dst_sz = (VkDeviceSize)dw * dh * (VkDeviceSize)dst_bpp;
+            }
+        }
+    }
+
+    if (!nreg) {
+        if (regs != inline_reg) free(regs);
+        if (!is_partial) atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+        return;
+    }
+
+    int mode = VKA_ENV("DM_VK_MALI_BC_DECODE", 0);
+    int dst_snorm = (dst->f.vk == VK_FORMAT_R8G8B8A8_SNORM);
+    VkDeviceSize sb_align = V.sb_align ? V.sb_align : 256;
+    uint32_t ngpu = 0, ncpu = 0;
+    VkDeviceSize hbuf_total = 0;
+    uint64_t gpu_temp_total = 0;
+    int pipe_checked = 0, pipe_ok = 0;
+
+    for (uint32_t i = 0; i < nreg; i++) {
+        bc_alias_reg_t *r = &regs[i];
+        int fb_reason = 0;
+        int want_gpu = vka_bc_gpu_want(dst, dst->d.format, r->px.w, r->px.h, &fb_reason);
+        if (want_gpu) {
+            uint32_t gx = (r->px.w + 7u) / 8u, gy = (r->px.h + 7u) / 8u;
+            uint32_t limx = V.props.limits.maxComputeWorkGroupCount[0];
+            uint32_t limy = V.props.limits.maxComputeWorkGroupCount[1];
+            if ((limx && gx > limx) || (limy && gy > limy) ||
+                (V.sb_range && (r->src_sz > V.sb_range || r->dst_sz > V.sb_range))) {
+                atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_LIMITS], 1, memory_order_relaxed);
+                want_gpu = 0;
+            } else {
+                if (!pipe_checked) { pipe_ok = vka_bc_gpu_init(); pipe_checked = 1; }
+                if (!pipe_ok) {
+                    atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_PIPELINE], 1, memory_order_relaxed);
+                    want_gpu = 0;
+                } else if (vka_scratch(r->src_sz, sb_align, &r->s_in) &&
+                           vka_scratch(r->dst_sz, sb_align, &r->s_out)) {
+                    r->use_gpu = 1;
+                    ngpu++;
+                    gpu_temp_total += (uint64_t)r->src_sz + (uint64_t)r->dst_sz;
+                } else {
+                    atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_SCRATCH], 1, memory_order_relaxed);
+                    want_gpu = 0;
+                }
+            }
+        } else if (mode > 0 && fb_reason > 0) {
+            atomic_fetch_add_explicit(&g_bc_alias.fallback[bc_alias_map_fb_reason(fb_reason)], 1, memory_order_relaxed);
+        }
+
+        if (!r->use_gpu) {
+            hbuf_total = (hbuf_total + 15ull) & ~15ull;
+            r->cpu_off = hbuf_total;
+            hbuf_total += r->src_sz;
+            ncpu++;
+        }
+    }
+
+    int all_ok = 1;
+    uint32_t cpu_done = 0;
+
+    // 1. CPU-fallback regions: single batched CopyImageToBuffer + bounded ordered readback, decode, CopyBufferToImage.
+    if (ncpu > 0) {
+        vcap_hbuf hb = {0};
+        if (!vcap_hbuf_make(&hb, hbuf_total)) {
+            atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_SCRATCH], 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+            all_ok = 0;
+        } else {
+            bc_alias_peak_temp((uint64_t)hbuf_total + gpu_temp_total);
+            VkBufferImageCopy inline_c2b[64];
+            VkBufferImageCopy *c2b = ncpu <= 64 ? inline_c2b : calloc(ncpu, sizeof *c2b);
+            if (!c2b) {
+                vcap_hbuf_free(&hb);
+                atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_SCRATCH], 1, memory_order_relaxed);
+                atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+                all_ok = 0;
+            } else {
+                uint32_t ci = 0;
+                for (uint32_t i = 0; i < nreg; i++) {
+                    if (regs[i].use_gpu) continue;
+                    const bc_alias_reg_t *r = &regs[i];
+                    c2b[ci++] = (VkBufferImageCopy){
+                        r->cpu_off, 0, 0,
+                        {src->aspect, r->lv, r->ly, 1},
+                        {(int32_t)r->blk.x, (int32_t)r->blk.y, 0},
+                        {r->blk.w, r->blk.h, 1}
+                    };
+                }
+                vk.vkCmdCopyImageToBuffer(cb, src->img, VK_IMAGE_LAYOUT_GENERAL, hb.b, ci, c2b);
+                if (c2b != inline_c2b) free(c2b);
+
+                uint64_t rb_t0 = now_ns();
+                VkResult rb_res = vka_rp_bc_alias_readback(cb);
+                uint64_t rb_ns = now_ns() - rb_t0;
+                if (rb_res == VK_SUCCESS) {
+                    atomic_fetch_add_explicit(&g_bc_alias.waits, 1, memory_order_relaxed);
+                    atomic_fetch_add_explicit(&g_bc_alias.wait_ns, rb_ns, memory_order_relaxed);
+
+                    uint64_t cpu_t0 = now_ns(), in_sum = 0, out_sum = 0, blk_sum = 0;
+                    uint64_t peak_dst_sz = 0;
+                    for (uint32_t i = 0; i < nreg; i++) {
+                        bc_alias_reg_t *r = &regs[i];
+                        if (r->use_gpu) continue;
+                        vka_span s;
+                        if (!vka_scratch(r->dst_sz, 16, &s)) {
+                            atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_SCRATCH], 1, memory_order_relaxed);
+                            atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+                            all_ok = 0;
+                            continue;
+                        }
+                        if ((uint64_t)r->dst_sz > peak_dst_sz) peak_dst_sz = (uint64_t)r->dst_sz;
+                        int dec_rc = vka_bc_decode_alias(dst->d.format, hb.p + r->cpu_off, s.ptr,
+                                                         r->px.w, r->px.h, dst_snorm);
+                        if (dec_rc) {
+                            atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_FORMAT], 1, memory_order_relaxed);
+                            atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+                            all_ok = 0;
+                            continue;
+                        }
+                        for (uint32_t j = 0; j < i; j++) {
+                            if (regs[j].wrote && bc_alias_overlap_box(&regs[j], r)) {
+                                VkMemoryBarrier wmb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                                       .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                                       .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+                                vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                                        VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &wmb, 0, NULL, 0, NULL);
+                                break;
+                            }
+                        }
+                        VkBufferImageCopy bic = {
+                            s.off, 0, 0,
+                            {dst->aspect, r->lv, r->ly, 1},
+                            {(int32_t)r->px.x, (int32_t)r->px.y, 0},
+                            {r->px.w, r->px.h, 1}
+                        };
+                        vk.vkCmdCopyBufferToImage(cb, s.buf, dst->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bic);
+                        r->wrote = 1;
+                        blk_sum += (uint64_t)r->blk.w * r->blk.h;
+                        in_sum += (uint64_t)r->src_sz;
+                        out_sum += (uint64_t)r->dst_sz;
+                        cpu_done++;
+                    }
+                    uint64_t cpu_ns = now_ns() - cpu_t0;
+                    bc_alias_peak_temp((uint64_t)hbuf_total + peak_dst_sz + gpu_temp_total);
+                    if (cpu_done) {
+                        atomic_fetch_add_explicit(&g_bc_alias.cpu_calls, cpu_done, memory_order_relaxed);
+                        atomic_fetch_add_explicit(&g_bc_alias.blocks, blk_sum, memory_order_relaxed);
+                        atomic_fetch_add_explicit(&g_bc_alias.in, in_sum, memory_order_relaxed);
+                        atomic_fetch_add_explicit(&g_bc_alias.out, out_sum, memory_order_relaxed);
+                        atomic_fetch_add_explicit(&g_bc_alias.cpu_ns, cpu_ns, memory_order_relaxed);
+                        vka_bc_prof_note(VKA_BC_SITE_ALIAS, dst->serial, dst->d.format, dst->w, dst->h,
+                                         in_sum, out_sum, cpu_ns, rb_ns);
+                    }
+                } else {
+                    atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+                    all_ok = 0;
+                    VRED_ONCE("M9B-4 bc alias CPU readback failed (VkResult=%d) for src=%llu -> dst=%llu",
+                              rb_res, (unsigned long long)src->serial, (unsigned long long)dst->serial);
+                }
+                vcap_hbuf_free(&hb);
+            }
+        }
+    }
+
+    // 2. GPU-decoded regions: CopyImageToBuffer batch -> COMPUTE barrier -> compute dispatches -> CopyBufferToImage.
+    if (ngpu > 0) {
+        uint64_t rec_t0 = now_ns(), in_sum = 0, out_sum = 0, blk_sum = 0;
+        bc_alias_peak_temp(gpu_temp_total);
+
+        for (uint32_t i = 0; i < nreg; i++) {
+            const bc_alias_reg_t *r = &regs[i];
+            if (!r->use_gpu) continue;
+            VkBufferImageCopy c2b = {
+                r->s_in.off, 0, 0,
+                {src->aspect, r->lv, r->ly, 1},
+                {(int32_t)r->blk.x, (int32_t)r->blk.y, 0},
+                {r->blk.w, r->blk.h, 1}
+            };
+            vk.vkCmdCopyImageToBuffer(cb, src->img, VK_IMAGE_LAYOUT_GENERAL, r->s_in.buf, 1, &c2b);
+        }
+
+        // Global TRANSFER_WRITE -> COMPUTE SHADER_READ memory barrier avoids Mali CSF sub-range hazards.
+        VkMemoryBarrier t2c = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                               .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                               .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
+        vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                0, 1, &t2c, 0, NULL, 0, NULL);
+
+        for (uint32_t i = 0; i < nreg; i++) {
+            bc_alias_reg_t *r = &regs[i];
+            if (!r->use_gpu) continue;
+            if (!vka_bc_gpu_dispatch(cb, dst->d.format,
+                                     r->s_in.buf, r->s_in.off, r->src_sz,
+                                     r->s_out.buf, r->s_out.off, r->dst_sz,
+                                     r->px.w, r->px.h, 1, r->blk.w, r->blk.h)) {
+                atomic_fetch_add_explicit(&g_bc_alias.fallback[BC_ALIAS_PIPELINE], 1, memory_order_relaxed);
+                atomic_fetch_add_explicit(&g_bc_alias.failures, 1, memory_order_relaxed);
+                r->use_gpu = 0;
+                all_ok = 0;
+            }
+        }
+
+        uint32_t gpu_done = 0;
+        for (uint32_t i = 0; i < nreg; i++) {
+            bc_alias_reg_t *r = &regs[i];
+            if (!r->use_gpu) continue;
+            for (uint32_t j = 0; j < i; j++) {
+                if (regs[j].wrote && bc_alias_overlap_box(&regs[j], r)) {
+                    VkMemoryBarrier wmb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                           .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                           .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+                    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &wmb, 0, NULL, 0, NULL);
+                    break;
+                }
+            }
+            VkBufferImageCopy b2i = {
+                r->s_out.off, 0, 0,
+                {dst->aspect, r->lv, r->ly, 1},
+                {(int32_t)r->px.x, (int32_t)r->px.y, 0},
+                {r->px.w, r->px.h, 1}
+            };
+            vk.vkCmdCopyBufferToImage(cb, r->s_out.buf, dst->img, VK_IMAGE_LAYOUT_GENERAL, 1, &b2i);
+            r->wrote = 1;
+            blk_sum += (uint64_t)r->blk.w * r->blk.h;
+            in_sum += (uint64_t)r->src_sz;
+            out_sum += (uint64_t)r->dst_sz;
+            gpu_done++;
+        }
+
+        uint64_t rec_ns = now_ns() - rec_t0;
+        if (gpu_done) {
+            atomic_fetch_add_explicit(&g_bc_alias.gpu_calls, gpu_done, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_bc_alias.batches, 1, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_bc_alias.blocks, blk_sum, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_bc_alias.in, in_sum, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_bc_alias.out, out_sum, memory_order_relaxed);
+            atomic_fetch_add_explicit(&g_bc_alias.rec_ns, rec_ns, memory_order_relaxed);
+            vka_bc_prof_gpu_note(VKA_BC_SITE_ALIAS, dst->serial, dst->d.format, dst->w, dst->h,
+                                 in_sum, out_sum, rec_ns, 0, gpu_temp_total, 1);
+        }
+    }
+
+    if (regs != inline_reg) free(regs);
+    if (all_ok) dst->gpu_owned = 1;
+}
+
 static void mali_bc_alias_sync_locked(VkCommandBuffer cb, vka_img *src, vka_img *dst) {
     int dst_bw = 4, dst_bh = 4, dst_bpb = nvn_fmt_bpb(dst->d.format, &dst_bw, &dst_bh);
     int dst_bpp = vka_bc_dst_bpp(dst->d.format);
@@ -5529,9 +5962,35 @@ static void bc_prof_dump(uint64_t prep_n) {
             fn += snprintf(fbuf + fn, sizeof(fbuf) - fn, "%s0x%x(c=%llu,%.1fMB,%.1fms)",
                            fn ? " " : "", 0x41 + i, (unsigned long long)g_bc_fmt[i].calls, g_bc_fmt[i].out_bytes / 1048576.0, g_bc_fmt[i].cpu_ns / 1e6);
         }
-        if (fn) VLOG("M9B bcprof fmts: %s", fbuf);
+    if (fn) VLOG("M9B bcprof fmts: %s", fbuf);
     }
     pthread_mutex_unlock(&g_bc_prof_mu);
+    uint64_t al_full = atomic_load_explicit(&g_bc_alias.full, memory_order_relaxed);
+    uint64_t al_part = atomic_load_explicit(&g_bc_alias.partial, memory_order_relaxed);
+    uint64_t al_fail = atomic_load_explicit(&g_bc_alias.failures, memory_order_relaxed);
+    if (al_full || al_part || al_fail) {
+        VLOG("M9B-4 alias profile: cpu=%llu gpu=%llu batches=%llu blocks=%llu in=%llu out=%llu full=%llu dirty=%llu rec=%.2fms cpu_decode=%.2fms waits=%llu wait=%.2fms temp_peak=%llu failures=%llu fb(unsup=%llu fmt=%llu thresh=%llu scr=%llu pipeline=%llu limits=%llu memory=%llu)",
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.cpu_calls, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.gpu_calls, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.batches, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.blocks, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.in, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.out, memory_order_relaxed),
+             (unsigned long long)al_full, (unsigned long long)al_part,
+             atomic_load_explicit(&g_bc_alias.rec_ns, memory_order_relaxed) / 1e6,
+             atomic_load_explicit(&g_bc_alias.cpu_ns, memory_order_relaxed) / 1e6,
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.waits, memory_order_relaxed),
+             atomic_load_explicit(&g_bc_alias.wait_ns, memory_order_relaxed) / 1e6,
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.temp_peak, memory_order_relaxed),
+             (unsigned long long)al_fail,
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_UNSUPPORTED], memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_FORMAT], memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_THRESHOLD], memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_SCRATCH], memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_PIPELINE], memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_LIMITS], memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_MEMORY], memory_order_relaxed));
+    }
 }
 
 static void m5c_tstat_note(const vka_img *im, uint64_t bytes, int is_gw) {
@@ -5564,7 +6023,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     // PEANUTS: fallback for reads the draw/dispatch hook cannot see: a bindless texture-pool handle is read with
     // r[i].tid == 0, so no sampled ID names its BC alias. Drain only what is still queued from earlier
     // submissions, before this submission's commands are recorded; intra-submission ordering is unchanged.
-    bc_sync_flush_locked(cb, NULL, 0, NULL, 0, "submit (previous)");
+    bc_sync_flush_locked(cb, NULL, 0, 0, NULL, 0, "submit (previous)");
 
     int n_up = 0;
     for (int i = 0; i < g_nredo; i++) {   // CPU writes to textures that already have an image (WriteTexels): from now on they follow their storage

@@ -1,8 +1,8 @@
 # Next Task
 
-1. **M9A Complete (`m9a-research`) — Awaiting Approval for M9B**:
-   - Research, license verification, stall root-cause analysis, profiling plan, and architecture design are complete in [M9_BCN_RESEARCH.md](M9_BCN_RESEARCH.md), [M9_ARCHITECTURE.md](M9_ARCHITECTURE.md), and [M9_IMPLEMENTATION_PLAN.md](M9_IMPLEMENTATION_PLAN.md).
-   - Next on approval: add `DM_VK_BC_PROF=1` counters to measure FC27's actual BCn workload, then implement **M9B (GPU BCn Compute Decoder)** behind `DM_VK_MALI_BC_DECODE` (defaulting to CPU until A/B validated).
+1. **M9B-0 / M9B-1 Complete — Awaiting Approval for M9B-2 (Production Integration)**:
+   - `DM_VK_BC_PROF=1` and isolated `vka_bc_gpu.c/.h` are validated on Xiaomi 15T Pro (`0.7-m9b-diag1`, `87/87` profiles).
+   - Next on approval: implement **M9B-2** (thresholded `Auto` `>= 256x256` GPU decode in `upload_()`, `upload_sparse_parts()`, `copy_bt()`, `mali_bc_alias_sync_locked()`, keeping `32k+` small `<=128x128` runs on CPU), followed by **M9C Adaptive Texture Transcoding** (`ETC2`/`EAC`/`ASTC 4x4` equal-block-size targets to cut FC27's `1,429.5 MB` BCn VRAM).
 2. **Protected Baseline (`M8B Final`, `0.6-m8b-final`, `87/87` profiles)**:
    - Validated on Xiaomi 15T Pro (`58.72 FPS` gameplay, `43.5` 1% low, `12.31 ms` GPU p50, `15.26 ms` GPU p95, `5.95 W`, `101.3 mJ/frame`, `41.7°C` peak, `0` crashes).
 3. **Deferred**:

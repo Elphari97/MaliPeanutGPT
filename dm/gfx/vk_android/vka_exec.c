@@ -1287,6 +1287,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
             atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);
         }
+        uint64_t bc_rb_t0 = now_ns();
         uint8_t *bc_src = malloc(span);
         if (!bc_src) return;
         /* Mali staging: clamp guest memcpy to the placed segment's boundary to avoid reading past the pool's guard page.
@@ -1300,6 +1301,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             if (safe > 0) memcpy(bc_src, (const void *)(uintptr_t)c->src, (size_t)safe);
             if (safe < span) memset(bc_src + safe, 0, span - (size_t)safe);
         }
+        uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
 
         uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(im->d.format);
         size_t dec_span = (size_t)c->r.width * c->r.height * dst_bpp * (size_t)nz;
@@ -1314,6 +1316,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         size_t packed_slice = packed_pitch * rows;
         uint8_t *packed_buf = (row == packed_pitch) ? NULL : malloc(packed_slice);
 
+        uint64_t bc_cpu_t0 = now_ns();
         for (int z = 0; z < nz; z++) {
             const uint8_t *slice_src = bc_src + (size_t)z * img;
             if (packed_buf) {
@@ -1325,8 +1328,11 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
             vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
         }
+        uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
         free(packed_buf);
         free(bc_src);
+        vka_bc_prof_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height,
+                         packed_slice * (uint64_t)nz, dec_span, bc_cpu_ns, bc_rb_ns);
 
         VkBufferImageCopy rg[64]; int n = 0;
         for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++) {

@@ -438,6 +438,8 @@ void vka_tex_pfb_draw(void);                   // the draw or dispatch being rec
 void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence);   // the submission's end (vka_exec.c): the bitmap copied to a host slot and cleared
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);
 void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence);   // PEANUTS: submission recording starts at this fence, including uploads not bound by a draw
+enum { VKA_BC_SITE_UPLOAD = 0, VKA_BC_SITE_SPARSE = 1, VKA_BC_SITE_COPY_BT = 2, VKA_BC_SITE_ALIAS = 3 };
+void vka_bc_prof_note(int site, uint64_t serial, int nvn_fmt, uint32_t w, uint32_t h, uint64_t in_bytes, uint64_t out_bytes, uint64_t cpu_ns, uint64_t readback_ns);
 void vka_tex_uploads(VkCommandBuffer cb);
 VkDescriptorSet vka_bindless_set(void);
 uint32_t vka_bindless_tex_slots(void);        // PEANUTS: the pool's sampled-image table length, 0 without the pool set

@@ -517,6 +517,10 @@ static int init_once(void) {
          vka_mali_upload_opt_on(), vka_mali_arch_opt_on(),
          (!V.mali_staging && VKA_ENV("DM_VK_B2T_MIRROR", 1)) ? 1 : 0,
          VKA_ENV("DM_VK_ENC", 1) ? 1 : 0, VKA_ENV("DM_VK_WORKER", 1) ? 1 : 0);
+    if (VKA_ENV("DM_VK_BC_GPU_TEST", 0)) {
+        extern int vka_bc_gpu_selftest(void);
+        vka_bc_gpu_selftest();
+    }
     return 1;
 }
 int vka_init(void) {

@@ -282,6 +282,11 @@ static int cpuw_take(uint64_t s, int add) {   // add: insert; else: remove and s
 
 static void img_destroy(void *arg) {
     vka_img *im = arg;
+    if (im->mali_bc_dec && im->bytes) {
+        // Subtract live decoded BCn image memory for M9B bcprof
+        extern void vka_bc_prof_mem_delta(int64_t delta);
+        vka_bc_prof_mem_delta(-(int64_t)im->bytes);
+    }
     if (im->par) {   // a level child: its views only (the image and its memory are its parent's)
         for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
         free(im->snap); free(im); return; }
@@ -726,6 +731,10 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
             VLOG("zero-shared image: texture serial %llu %ux%u layers %u levels %u format %#x flags %#x: %.1f MiB of zeroed memory %s (memory of its own at its first write)", (unsigned long long)t->serial,
                  im->w, im->h, im->layers, im->levels, d->format, d->flags, mr.size / 1048576.0, fresh ? "made for its create info" : "shared with images of the same create info");
     } else { im->bytes = mr.size; g_img_bytes += mr.size; vka_mem_grew(mr.size); }
+    if (im->mali_bc_dec && im->bytes) {
+        extern void vka_bc_prof_mem_delta(int64_t delta);
+        vka_bc_prof_mem_delta((int64_t)im->bytes);
+    }
     g_img_made_n++; g_img_made_b += im->bytes ? im->bytes : fresh ? mr.size : 0;   // (a zero-shared image's bytes are the shared allocation's: counted once, when it is made)
     if (mr.size >= (VkDeviceSize)(VKA_ENVF("DM_VK_BIGIMG_MB", 64.0) * 1048576.0)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // large images, for memory walls
         VLOG("large image: texture serial %llu %ux%ux%u layers %u levels %u (base %u) samples %u format %#x target %d flags %#x: %.1f MiB of image memory (storage %.1f MiB at %p, pool flags %#x)",
@@ -1851,6 +1860,7 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                                 goto out;
                             }
                         }
+                        uint64_t bc_rb_t0 = now_ns();
                         mapped += sl - nvn_sparse_copy(im->vpool, part, mem + so, sl);
                         uint8_t *bc_linear = malloc(sz);
                         if (!bc_linear) {
@@ -1862,11 +1872,15 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                             free(bc_linear);
                             goto out;
                         }
+                        uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
+                        uint64_t bc_cpu_t0 = now_ns();
                         for (uint32_t iz = 0; iz < dz; iz++) {
                             const uint8_t *src_slice = bc_linear + iz * ((size_t)(y1 - y0) * pitch);
                             uint8_t *dst_slice = s.ptr + iz * ((size_t)w * run_h * dst_bpp);
                             vka_bc_decode(d->format, src_slice, dst_slice, w, run_h);
                         }
+                        uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+                        vka_bc_prof_note(VKA_BC_SITE_SPARSE, im->serial, d->format, w, run_h, sz, dec_sz, bc_cpu_ns, bc_rb_ns);
                         free(bc_linear);
                         up += dec_sz;
                     }
@@ -2938,6 +2952,7 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                 size_t bc_pitch = (size_t)bc_bx * bc_bpb, bc_piece = bc_pitch * bc_by * z;
                 uint8_t *bc_linear = malloc(bc_piece);
                 if (!bc_linear) { free(part); return; }
+                uint64_t bc_rb_t0 = now_ns();
                 if (linear) {
                     size_t align = (d->flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET) ? 128 : 32;
                     size_t default_st = (bc_pitch + align - 1) & ~(align - 1);
@@ -2947,17 +2962,21 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                     VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
                     free(bc_linear); free(part); return;
                 }
+                uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
                 uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(d->format);
                 size_t dec_piece = (size_t)w * h * dst_bpp * z;
                 vka_span s;
                 if (!vka_scratch(dec_piece, 16, &s)) {
                     free(bc_linear); free(part); return;
                 }
+                uint64_t bc_cpu_t0 = now_ns();
                 for (uint32_t iz = 0; iz < z; iz++) {
                     const uint8_t *src_slice = bc_linear + iz * (bc_pitch * bc_by);
                     uint8_t *dst_slice = s.ptr + iz * ((size_t)w * h * dst_bpp);
                     vka_bc_decode(d->format, src_slice, dst_slice, w, h);
                 }
+                uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+                vka_bc_prof_note(VKA_BC_SITE_UPLOAD, t->serial, d->format, w, h, bc_piece, dec_piece, bc_cpu_ns, bc_rb_ns);
                 free(bc_linear);
                 VkBufferImageCopy c = {s.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
                 vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -4608,10 +4627,13 @@ static void mali_bc_alias_sync_locked(VkCommandBuffer cb, vka_img *src, vka_img 
     if (!nreg || !total) return;
     vcap_hbuf hb = {0};
     if (!vcap_hbuf_make(&hb, total)) return;
+    uint64_t bc_rb_t0 = now_ns();
     VkCommandBuffer ocb = vcap_cb_begin();
     if (!ocb) { vcap_hbuf_free(&hb); return; }
     vk.vkCmdCopyImageToBuffer(ocb, src->img, VK_IMAGE_LAYOUT_GENERAL, hb.b, nreg, creg);
     if (!vcap_cb_run(ocb)) { vcap_hbuf_free(&hb); return; }
+    uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
+    uint64_t bc_cpu_t0 = now_ns(), bc_in_total = 0, bc_out_total = 0;
     for (uint32_t l = 0; l < nreg; l++) {
         size_t slice_src_sz = (size_t)msw[l] * msh[l] * src->f.bpb;
         size_t slice_dst_sz = (size_t)mw[l] * mh[l] * (size_t)dst_bpp;
@@ -4620,10 +4642,14 @@ static void mali_bc_alias_sync_locked(VkCommandBuffer cb, vka_img *src, vka_img 
             if (!vka_scratch(slice_dst_sz, 16, &s)) break;
             const uint8_t *src_ptr = hb.p + off[l] + (size_t)ly * slice_src_sz;
             vka_bc_decode(dst->d.format, src_ptr, s.ptr, mw[l], mh[l]);
+            bc_in_total += slice_src_sz;
+            bc_out_total += slice_dst_sz;
             VkBufferImageCopy bic = {s.off, 0, 0, {dst->aspect, l, ly, 1}, {0, 0, 0}, {mw[l], mh[l], 1}};
             vk.vkCmdCopyBufferToImage(cb, s.buf, dst->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bic);
         }
     }
+    uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+    vka_bc_prof_note(VKA_BC_SITE_ALIAS, dst->serial, dst->d.format, dst->w, dst->h, bc_in_total, bc_out_total, bc_cpu_ns, bc_rb_ns);
     vcap_hbuf_free(&hb);
     dst->gpu_owned = 1;
     static _Atomic int n_mbc;
@@ -4640,6 +4666,96 @@ static int g_m5c_ntstat;
 static uint64_t g_m5c_prep_n, g_m5c_gw_sync_ns, g_m5c_gw_up_ns, g_m5c_dirty_scan_ns, g_m5c_dirty_up_ns, g_m5c_desc_ns;
 static uint64_t g_m8b_gw_row_hits, g_m8b_gw_row_misses, g_m8b_gw_row_saved;
 static uint64_t g_m8b_gw_row2_hits, g_m8b_gw_miss_pend_op, g_m8b_gw_miss_pend_kn, g_m8b_gw_miss_pend_seq, g_m8b_gw_miss_full, g_m8b_gw_miss_other;
+
+// M9B-0: Aggregated BCn workload profiling (DM_VK_BC_PROF=1)
+typedef struct { uint64_t calls, in_bytes, out_bytes, cpu_ns, rb_ns, s16, s33, max_ns; } bc_site_stat_t;
+typedef struct { uint64_t calls, in_bytes, out_bytes, cpu_ns; } bc_fmt_stat_t;
+enum { BC_PROF_SER_CAP = 4096 };
+typedef struct { uint64_t serial; uint32_t count; } bc_ser_ent_t;
+static pthread_mutex_t g_bc_prof_mu = PTHREAD_MUTEX_INITIALIZER;
+static bc_site_stat_t g_bc_site[4];
+static bc_fmt_stat_t g_bc_fmt[16];
+static bc_ser_ent_t g_bc_ser[BC_PROF_SER_CAP];
+static uint64_t g_bc_uniq, g_bc_rep, g_bc_dim_s, g_bc_dim_m, g_bc_dim_l, g_bc_max_out;
+static uint32_t g_bc_max_w, g_bc_max_h;
+static _Atomic int64_t g_bc_mem_cur, g_bc_mem_peak;
+
+void vka_bc_prof_mem_delta(int64_t delta) {
+    if (!VKA_ENV("DM_VK_BC_PROF", 0)) return;
+    int64_t cur = atomic_fetch_add_explicit(&g_bc_mem_cur, delta, memory_order_relaxed) + delta;
+    int64_t pk = atomic_load_explicit(&g_bc_mem_peak, memory_order_relaxed);
+    while (cur > pk && !atomic_compare_exchange_weak_explicit(&g_bc_mem_peak, &pk, cur, memory_order_relaxed, memory_order_relaxed)) {}
+}
+
+void vka_bc_prof_note(int site, uint64_t serial, int nvn_fmt, uint32_t w, uint32_t h, uint64_t in_bytes, uint64_t out_bytes, uint64_t cpu_ns, uint64_t readback_ns) {
+    if (!VKA_ENV("DM_VK_BC_PROF", 0) || site < 0 || site >= 4) return;
+    pthread_mutex_lock(&g_bc_prof_mu);
+    bc_site_stat_t *st = &g_bc_site[site];
+    st->calls++; st->in_bytes += in_bytes; st->out_bytes += out_bytes;
+    st->cpu_ns += cpu_ns; st->rb_ns += readback_ns;
+    uint64_t tot_ns = cpu_ns + readback_ns;
+    if (tot_ns >= 16670000ull) st->s16++;
+    if (tot_ns >= 33330000ull) st->s33++;
+    if (tot_ns > st->max_ns) st->max_ns = tot_ns;
+    if (nvn_fmt >= 0x41 && nvn_fmt <= 0x50) {
+        bc_fmt_stat_t *fs = &g_bc_fmt[nvn_fmt - 0x41];
+        fs->calls++; fs->in_bytes += in_bytes; fs->out_bytes += out_bytes; fs->cpu_ns += cpu_ns;
+    }
+    uint64_t px = (uint64_t)w * h;
+    if (px <= 128ull * 128ull) g_bc_dim_s++;
+    else if (px <= 512ull * 512ull) g_bc_dim_m++;
+    else g_bc_dim_l++;
+    if (w > g_bc_max_w) g_bc_max_w = w;
+    if (h > g_bc_max_h) g_bc_max_h = h;
+    if (out_bytes > g_bc_max_out) g_bc_max_out = out_bytes;
+    if (serial) {
+        uint32_t idx = (uint32_t)(serial * 11400714819323198485ull >> 52) & (BC_PROF_SER_CAP - 1);
+        for (uint32_t p = 0; p < BC_PROF_SER_CAP; p++) {
+            uint32_t slot = (idx + p) & (BC_PROF_SER_CAP - 1);
+            if (!g_bc_ser[slot].serial) {
+                g_bc_ser[slot].serial = serial; g_bc_ser[slot].count = 1; g_bc_uniq++; break;
+            }
+            if (g_bc_ser[slot].serial == serial) {
+                g_bc_ser[slot].count++; g_bc_rep++; break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_bc_prof_mu);
+}
+
+static void bc_prof_dump(uint64_t prep_n) {
+    if (!VKA_ENV("DM_VK_BC_PROF", 0)) return;
+    pthread_mutex_lock(&g_bc_prof_mu);
+    uint64_t tot_c = 0, tot_in = 0, tot_out = 0, tot_cpu = 0, tot_rb = 0, tot_s16 = 0, tot_s33 = 0;
+    for (int i = 0; i < 4; i++) {
+        tot_c += g_bc_site[i].calls; tot_in += g_bc_site[i].in_bytes; tot_out += g_bc_site[i].out_bytes;
+        tot_cpu += g_bc_site[i].cpu_ns; tot_rb += g_bc_site[i].rb_ns; tot_s16 += g_bc_site[i].s16; tot_s33 += g_bc_site[i].s33;
+    }
+    int64_t mcur = atomic_load_explicit(&g_bc_mem_cur, memory_order_relaxed);
+    int64_t mpk = atomic_load_explicit(&g_bc_mem_peak, memory_order_relaxed);
+    VLOG("M9B bcprof (prep=%llu): calls=%llu uniq=%llu rep=%llu in=%.2fMB out=%.2fMB cpu=%.1fms rb=%.1fms s16=%llu s33=%llu mem_cur=%.1fMB mem_peak=%.1fMB max=%ux%u(%.2fMB) dims(S/M/L)=%llu/%llu/%llu",
+         (unsigned long long)prep_n, (unsigned long long)tot_c, (unsigned long long)g_bc_uniq, (unsigned long long)g_bc_rep,
+         tot_in / 1048576.0, tot_out / 1048576.0, tot_cpu / 1e6, tot_rb / 1e6,
+         (unsigned long long)tot_s16, (unsigned long long)tot_s33, mcur / 1048576.0, mpk / 1048576.0,
+         g_bc_max_w, g_bc_max_h, g_bc_max_out / 1048576.0,
+         (unsigned long long)g_bc_dim_s, (unsigned long long)g_bc_dim_m, (unsigned long long)g_bc_dim_l);
+    if (tot_c) {
+        static const char *const snames[4] = {"upload", "sparse", "copy_bt", "alias"};
+        VLOG("M9B bcprof sites: %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms)",
+             snames[0], (unsigned long long)g_bc_site[0].calls, g_bc_site[0].in_bytes/1048576.0, g_bc_site[0].out_bytes/1048576.0, g_bc_site[0].cpu_ns/1e6, g_bc_site[0].rb_ns/1e6, g_bc_site[0].max_ns/1e6,
+             snames[1], (unsigned long long)g_bc_site[1].calls, g_bc_site[1].in_bytes/1048576.0, g_bc_site[1].out_bytes/1048576.0, g_bc_site[1].cpu_ns/1e6, g_bc_site[1].rb_ns/1e6, g_bc_site[1].max_ns/1e6,
+             snames[2], (unsigned long long)g_bc_site[2].calls, g_bc_site[2].in_bytes/1048576.0, g_bc_site[2].out_bytes/1048576.0, g_bc_site[2].cpu_ns/1e6, g_bc_site[2].rb_ns/1e6, g_bc_site[2].max_ns/1e6,
+             snames[3], (unsigned long long)g_bc_site[3].calls, g_bc_site[3].in_bytes/1048576.0, g_bc_site[3].out_bytes/1048576.0, g_bc_site[3].cpu_ns/1e6, g_bc_site[3].rb_ns/1e6, g_bc_site[3].max_ns/1e6);
+        char fbuf[512]; int fn = 0;
+        for (int i = 0; i < 16 && fn < (int)sizeof(fbuf) - 48; i++) {
+            if (!g_bc_fmt[i].calls) continue;
+            fn += snprintf(fbuf + fn, sizeof(fbuf) - fn, "%s0x%x(c=%llu,%.1fMB,%.1fms)",
+                           fn ? " " : "", 0x41 + i, (unsigned long long)g_bc_fmt[i].calls, g_bc_fmt[i].out_bytes / 1048576.0, g_bc_fmt[i].cpu_ns / 1e6);
+        }
+        if (fn) VLOG("M9B bcprof fmts: %s", fbuf);
+    }
+    pthread_mutex_unlock(&g_bc_prof_mu);
+}
 
 static void m5c_tstat_note(const vka_img *im, uint64_t bytes, int is_gw) {
     if (!V.mali_staging || !im) return;
@@ -5019,6 +5135,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             VLOG("M5C texprof top#%d: serial %llu %ux%u fmt %#x tgt %u, gw %u dirty %u, %.2f MB",
                  r + 1, (unsigned long long)ts->serial, ts->w, ts->h, ts->fmt, ts->tgt, ts->gw_n, ts->dirty_n, ts->bytes / (1024.0 * 1024.0));
         }
+        bc_prof_dump(g_m5c_prep_n);
     }
     pthread_mutex_unlock(&g_tmu);
 }

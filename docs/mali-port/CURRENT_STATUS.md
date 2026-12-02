@@ -1,6 +1,9 @@
 # Current Status
 
 - **Branch**: `m9-operation-texture` (branched from `m8b-final` / `e4ae538e`; `m7a-upstream-019-fullstack` preserved at `m8b-final`)
+- **M9B-0 / M9B-1 BCn Profiling & Isolated GPU Decoder**: **Completed & Device-Verified (`0.7-m9b-diag1`, `87/87` profiles, `AAB71976...`)**
+  - `DM_VK_BC_PROF=1` measured FC27's actual BCn workload on Xiaomi 15T Pro: `36,614` decodes (`473.80 MB -> 2,451.39 MB`, `4,150.2 ms` CPU, **`1,429.5 MB` peak BCn VRAM**), dominated by `upload_sparse_parts()` (`33,826` calls) and `copy_bt()` (`2,231` calls).
+  - Isolated `vka_bc_gpu.c/.h` + `bcn_spv/*_spv.h` (MIT Granite compute shaders + Khronos RGTC SNORM fix) validated across `BC1..BC7` (`64x64` CPU faster `0.007–0.065 ms`; `512x512` GPU `1.6x–3.7x` faster; `2048x2048` GPU `2.4x–7.5x` faster, up to `6,239 MB/s` kernel). Default production BCn behavior unchanged.
 - **M9A Operation Texture (Research & Architecture)**: **Completed (`m9a-research`)**
   - Audited existing CPU BCn pipeline (`vka_bc_dec.cpp`, `vka_tex.c`, `vka_exec.c`, `vka_draw.c`), `leegao/bcn_layer` (MIT, `50993a2`), and secondary references (`BOTWRecompAndroid/bc1_astc.c`, `MHGURecomp/bcn.c`, `nx2android/nvn_bc.c`).
   - Produced [M9_BCN_RESEARCH.md](M9_BCN_RESEARCH.md), [M9_ARCHITECTURE.md](M9_ARCHITECTURE.md), and [M9_IMPLEMENTATION_PLAN.md](M9_IMPLEMENTATION_PLAN.md). No production decoder or default behavior modified yet; awaiting approval for M9B.

@@ -9,26 +9,31 @@
 - **Status**: Research & architecture complete (`M9_BCN_RESEARCH.md`, `M9_ARCHITECTURE.md`, `M9_IMPLEMENTATION_PLAN.md`).
 - **Immediate pre-M9B step**: Add `DM_VK_BC_PROF=1` aggregated counters to `vka_tex.c` / `vka_bc_dec.cpp` and measure FC27's actual BCn workload on Xiaomi 15T Pro before tuning thresholds.
 
-## Phase M9B — GPU BCn Decoder (Uncompressed Output)
-1. **SPIR-V Shader Integration**:
-   - Import MIT-licensed `s3tc.comp`, `rgtc.comp`, `bc6.comp`, `bc7.comp` (+ `bitextract.h`, `rgtc.h`) from `leegao/bcn_layer` (preserving Granite MIT license headers).
-   - Compile offline with `glslc` into `dm/gfx/vk_android/bcn_spv/*_spv.h` C arrays.
-2. **Compute Pipeline Module (`vka_bc_gpu.c/.h`)**:
-   - Initialize 4 compute pipelines (`s3tc`, `rgtc`, `bc6`, `bc7`), descriptor set layout (`STORAGE_BUFFER` in, `STORAGE_BUFFER` out), and 40-byte push constants.
-   - Use `vka_scratch` for input BCn blocks and decoded output; emit `COMPUTE -> TRANSFER` barrier before `vkCmdCopyBufferToImage`.
-3. **Narrow `vka_tex.c` & `vka_exec.c` Hooks**:
-   - Gate behind `DM_VK_MALI_BC_DECODE` (`0=CPU` default initially, `1=GPU`, `2=Auto`).
-   - Hook `upload_()`, `upload_sparse_parts()`, `copy_bt()` (`to_tex`), and `mali_bc_alias_sync_locked()` (eliminating synchronous `vcap_cb_run()`).
-   - Add `DM_VK_MALI_BC_FMT_EXACT=1` option for `R8_UNORM/SNORM` (BC4), `R8G8_UNORM/SNORM` (BC5), `R8G8B8A8_SNORM` (BC4/5 fallback).
-4. **Validation**:
-   - Unit tests for format mapping & dispatch math; device A/B on FC27 (`CPU` vs `GPU`) measuring FPS, 1% low, GPU busy, CPU recording, power (`W`), `mJ/frame`, and visual correctness (alpha, sRGB, normal maps, HDR).
+## Phase M9B-0 / M9B-1 — BCn Profiling & Isolated GPU Decoder (Completed)
+- **M9B-0 (`DM_VK_BC_PROF=1`)**: Measured FC27 (`0100C49025D3E000`) on Xiaomi 15T Pro (`prep=2700`):
+  - **36,614 BCn decodes**, **473.80 MB** compressed -> **2,451.39 MB** decoded output, **4,150.2 ms** CPU decode, **1,429.5 MB** peak decoded BCn image memory.
+  - Sites: `upload_sparse_parts()` 33,826 calls (2,059.3 MB, 3,322.9 ms CPU), `copy_bt()` 2,231 calls (306.7 MB, 575.8 ms CPU, max 20.9 ms), `upload_()` 557 calls (85.4 MB, 251.5 ms CPU), `mali_bc_alias_sync_locked()` 0 calls.
+  - Dimension buckets: `S (<=128x128)` 32,314; `M (<=512x512)` 4,210; `L (>512x512)` 90 (max `8192x2048`).
+- **M9B-1 (`vka_bc_gpu.c/.h`, `bcn_spv/*_spv.h`)**:
+  - Isolated compute pipelines (`s3tc`, `rgtc` with Khronos SNORM fix, `bc6`, `bc7`) verified on Xiaomi 15T Pro: all formats (`0x42..0x50`) passed across `4x4`, `13x7`, `5x3`, `2x2`, `1x1`, and `16x16x2` arrays; `BC1_RGB` (`0x41`/`0x45`) confirmed Khronos `A=255` semantics (fixing legacy CPU `DecodeBc1` `A=0` bug).
+  - **CPU vs GPU Crossover**:
+    - `64x64`: CPU `0.007–0.065 ms` vs GPU_wall `0.45–0.86 ms` (**keep CPU**).
+    - `512x512`: CPU `1.54–5.48 ms` vs GPU_kernel `0.16–0.51 ms` / GPU_wall `0.80–1.49 ms` (**GPU wins 1.6x–3.7x**).
+    - `2048x2048`: CPU `10.52–52.35 ms` vs GPU_kernel `2.57–6.91 ms` / GPU_wall `4.03–8.95 ms` (**GPU wins 2.4x–7.5x**, up to `6,239 MB/s` kernel).
 
-## Phase M9C — Optional ASTC Transcoding
-1. **Feasibility & Scope**:
-   - Evaluate `BOTWRecompAndroid/bc1_astc.c` (lossless CPU BC1 -> ASTC 4x4) and `leegao/bcn_layer` `astc_encoder.slang` (GPU BCn -> ASTC 4x4) for **eligible sampled-only** textures (`BC1/2/3/7` UNORM/SRGB).
-   - Evaluate ASTC 6x6 / 8x8 feasibility (note: `bcn_layer` only implements 4x4; 6x6/8x8 would require a custom encoder and higher quality loss).
-2. **Validation**:
-   - Measure texture memory reduction, bandwidth, PSNR/visual quality, and transcode GPU cost vs M9B uncompressed.
+## Phase M9B-2 — Production Upload Integration (Next on Approval)
+1. Gate behind `DM_VK_MALI_BC_DECODE` (`0=CPU` default, `1=GPU`, `2=Auto` with `>= 256x256` / `>= 65536 px` crossover threshold so 32k+ small `<=128x128` sparse runs stay on fast CPU).
+2. Batch compute dispatches onto `vka_tex_uploads()` / `g_cb` (no per-texture `vkWaitForFences`).
+3. Hook `upload_()`, `upload_sparse_parts()`, `copy_bt()` (`to_tex`), and `mali_bc_alias_sync_locked()`.
+4. Run full-match FC27 A/B (`CPU` vs `Auto/GPU`) preserving `m8b-final` (`58.72 FPS`, `5.95 W`, `87/87` profiles).
+
+## Phase M9C — Adaptive Texture Transcoding
+1. Evaluate equal-block-size native Mali compressed targets for **eligible sampled-only** textures:
+   - `BC1 RGB` -> `ETC2_R8G8B8`, `BC1 RGBA` -> `ETC2_R8G8B8A1`
+   - `BC2/BC3/BC7` -> `ASTC_4x4` or `ETC2_R8G8B8A8`
+   - `BC4` -> `EAC_R11_UNORM/SNORM`, `BC5` -> `EAC_R11G11_UNORM/SNORM`
+   - `BC6H` -> `ASTC_4x4_SFLOAT_BLOCK` (only if HDR encoder & driver `ASTC_HDR` verified)
+2. Measure VRAM reduction (targeting FC27's **1,429.5 MB** peak BCn memory), quality (PSNR), and transcode cost.
 
 ## Phase M9D — Hybrid Decoder & Generation-Aware Cache
 1. **Band-Level BCn Updates**:

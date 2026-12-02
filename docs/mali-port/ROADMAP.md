@@ -38,5 +38,9 @@ Only execute the currently assigned milestone. Do not advance automatically with
 - **Goal**: Integrate complete Peanuts Native `v0.1.10-1` (`ee7947e0`, `153/153` profiles, `libdmsh_spvn.so`, `libdmsh_rwspin.so`, `libunoodle.so`) while preserving all Mali optimizations and M9B-1/2/3 GPU BCn decoding.
 - **Status**: Complete (`0.7-m9u-0110`, `E7C120F9...`).
 
+## Milestone 9B-4 — Operation Alias: GPU BCn Alias Synchronization (DONE, `m9b4-gemini-validated`)
+- **Goal**: Ordered same-CB dirty-rect GPU/CPU/Auto BCn alias synchronization behind `DM_VK_MALI_BC_ALIAS=0`, explicit `HOST_READ` fallback barrier, `same_shape` Mali BCn format guard, and `4488x4488` synthetic + FC27 verification.
+- **Status**: Complete (`0.7-m9b4-gemini-rc1`, `49028D6D...`).
+
 ## Milestone 6 — Performance & Memory Optimization
 - **Goal**: Only after complete graphics are restored: optimize memory type selection (`HOST_CACHED`), incremental/dirty-tracked sync instead of redundant `memcpy`, BCn decode caching/threading, and frame pacing on Dimensity 9400+ / Mali-G925.

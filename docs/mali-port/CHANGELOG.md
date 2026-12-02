@@ -1,5 +1,10 @@
 # Changelog (Mali-G925 Port)
 
+## `0.7-m9b4-gemini-rc1` — M9B-4 Operation Alias: GPU BCn Alias Synchronization (`m9b4-gemini-validated`)
+- **Ordered GPU/CPU/Auto Alias Sync (`vka_tex.c`, `vka_bc_alias.h`, `vka_bc_dec.cpp`, `vka_exec.c`, `vka_draw.c`)**: Added `mali_bc_alias_ordered_locked()` behind `DM_VK_MALI_BC_ALIAS=0` (default OFF) with `vka_bc_alias_clip()` dirty-rect geometry, `vka_bc_gpu_dispatch()` batching, WAW overlap barriers, explicit `TRANSFER_WRITE -> HOST_READ` fallback (`vka_rp_bc_alias_readback`), and bindless pool matching.
+- **Mali Texture-Cache Aliasing Guard (`vka_tex.c`)**: Added `nvn_bc_unorm_key()` to `same_shape()` preventing cross-format reuse (`BC3` vs `BC7` over shared guest memory).
+- **Verification (`0.7-m9b4-gemini-rc1`, `49028D6D...`, `153/153` profiles)**: GPU, CPU (`DM_VK_BAR_SCOPED=0`), and Auto (`min_px=65536`) selftests all **7/7 PASS** (`failures=0`); FC27 Alias OFF/ON (`57.56 -> 57.85 FPS`, `5.78 -> 5.79 W`, `0` regressions).
+
 ## `0.7-m9u-0110` — M9U Upstream Peanuts Native `v0.1.10-1` Integration (`m9u-0110-validated`)
 - **Full Upstream `v0.1.10-1` (`ee7947e0`)**: Integrated all `153/153` game profiles/seeds, `NspDirect` stage 2, `vka_ub_defer.h`, `gwf` bloom filter, `zrt_attach`, `vka_imgdecl.h`, `vka_sparse_plain.h`, `bc_sync_flush_locked()` dirty-rect BC alias sync, `PN_LOCK_SPIN` (off by default), and rebuilt native packer libraries (`libdmsh_spvn.so`, `libdmsh_rwspin.so`, `libunoodle.so`, `DMSH_VK_CHAIN` `67daf7a35f16`).
 - **Mali & M9B-3 Preservation**: Preserved all M5–M8B Mali optimizations, `Experimental Mali Support` dialog, `CPU/GPU/Auto` BCn decoder, `upload_()` / `upload_sparse_parts()` / `copy_bt()` GPU BCn, and M9B-3 global `VkMemoryBarrier`.

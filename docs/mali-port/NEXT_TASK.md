@@ -1,6 +1,8 @@
 # Next Task
 
-1. **Reassess Remaining GPU & Frame Pacing Opportunities**:
-   - At `58.99 FPS` (`1.0x`, `Balanced`, `5.93 W`, `100.5 mJ/frame`), CPU `recording` p50 is now `13.90 ms` and GPU `p50` is `~12.7 ms`. Remaining power reduction toward `< 5.5 W` / `< 40°C` depends primarily on GPU memory bandwidth / pass count (`0.75x` vs `1.0x` or `M8B-4b` TBDR pass analysis) and `dirty_scan` (`43.1s` in `1e`).
+1. **M8B Complete (`v0.5` Preview RC2 Ready)**:
+   - `M8B Final` (`0.6-m8b-final`, `87/87` profiles) is validated on Xiaomi 15T Pro (`58.72 FPS` gameplay, `43.5` 1% low, `12.31 ms` GPU p50, `15.26 ms` GPU p95, `5.95 W`, `101.3 mJ/frame`, `41.7°C` peak, `0` crashes).
+   - Ready for manual `v0.5` Preview release review / publishing when requested.
 2. **Deferred**:
    - `M8B-0D2` pitch-edge lighting flicker (`DM_VK_NANSCAN=1`) and CPU affinity revalidation.
+   - Future milestones (`M9` BCn, `M10` custom driver, `M11` BOTW) not yet started.

@@ -1179,6 +1179,12 @@ int vka_mali_arch_opt_on(void) {
     int ov = atomic_load_explicit(&g_m6f_arch_override, memory_order_relaxed);
     return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_ARCH_OPT", 0) != 0);
 }
+int vka_mali_bar_opt_on(void) {
+    return V.mali_staging && VKA_ENV("DM_VK_MALI_BAR_OPT", 1) != 0;
+}
+int vka_mali_tbdr_opt_on(void) {
+    return V.mali_staging && VKA_ENV("DM_VK_MALI_TBDR_OPT", 1) != 0;
+}
 
 static mali_sync_entry g_mali_sync_cache[MALI_SYNC_CACHE_SIZE];
 static mali_interval_t g_mali_ivs[MALI_SYNC_MAX_INTERVALS];
@@ -1285,6 +1291,12 @@ void vka_m5b_diag_log(const char *tag) {
              tag ? tag : "snap",
              (unsigned long long)atomic_load_explicit(&g_m5b_diag.arch_opt_pass_splits_avoided, memory_order_relaxed),
              (unsigned long long)atomic_load_explicit(&g_m5b_diag.arch_opt_chunk_splits_avoided, memory_order_relaxed));
+    }
+    if (vka_mali_bar_opt_on() || vka_mali_tbdr_opt_on()) {
+        VLOG("M8B tbdr (%s): bar_dedup %llu, store_dont_care %llu",
+             tag ? tag : "snap",
+             (unsigned long long)atomic_load_explicit(&g_m5b_diag.mali_bar_dedup, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_m5b_diag.mali_tbdr_store_dont_care, memory_order_relaxed));
     }
 }
 

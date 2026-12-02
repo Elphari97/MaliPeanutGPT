@@ -484,10 +484,15 @@ void vka_rp_end(void) {
     if (R.classic) vk.vkCmdEndRenderPass(g_cb); else vk.vkCmdEndRendering(g_cb);
     vka_m5c_step_end(g_cb, 0);
     // PEANUTS begin: scope pass-end barrier to the stages that wrote in this pass
-    VkPipelineStageFlags src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-    VkAccessFlags acc = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    VkPipelineStageFlags src = 0;
+    VkAccessFlags acc = 0;
+    if (!vka_mali_bar_opt_on() || R.nci > 0 || R.nbc > 0) {
+        src |= VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        acc |= VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    }
     if (R.df || R.sf) { src |= VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT; acc |= VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT; }
     if (R.swrite) { src |= VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT; acc |= VK_ACCESS_SHADER_WRITE_BIT; }
+    if (!src) { src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT; acc = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; }
     vka_barrier_stages(g_cb, src, acc, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     // PEANUTS end
     vka_xp_ts(g_cb, 1);
@@ -754,6 +759,16 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         else vka_clear_outside(c);
     }
     if (sp) sp = &sa;
+    if (!vka_classic_rp() && vka_mali_tbdr_opt_on() && has_rt && layers == 1 && !R.area_cut && !nlate) {
+        uint32_t dmask = vka_exec_discard_mask(rt, has_rt, w, h);
+        if (dmask) {
+            uint64_t dc = 0;
+            for (int i = 0; i < n; i++) if ((dmask & (1u << i)) && ca[i].imageView) { ca[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; dc++; }
+            if (dp && (dmask & (1u << 8))) { da.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; dc++; }
+            if (sp && (dmask & (1u << 9))) { sa.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE; dc++; }
+            if (dc) atomic_fetch_add_explicit(&g_m5b_diag.mali_tbdr_store_dont_care, dc, memory_order_relaxed);
+        }
+    }
     if ((dp || sp) && VKA_ENV("DM_VK_LRZ_TOUCH", 0)) vka_lrz_touch(g_cb, s_im[8], dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD);   // PEANUTS: Adreno LRZ (vka_tex.c)
     #undef INAREA
     #undef WHOLE

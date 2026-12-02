@@ -603,6 +603,8 @@ DM_VK_MALI_HOST_CACHED	switch	`0|1` (Android, startup; default 0) enables HOST_C
 DM_VK_MALI_SW_CACHE	switch	`0|1` (Android, live; default 1 when Mali staging active) enables submission-scoped UBO/SSBO descriptor cache in stage_writes (0 to disable)
 DM_VK_MALI_GW_ROW_OPT2	switch	`0|1` (Android, live; default 1 when Mali staging and GW_ROW_OPT active) M8B-1c row-slice-scoped gw_content for pending GPU writes in partial row uploads (0 to disable)
 DM_VK_MALI_PREP_OPT	switch	`0|1` (Android, live; default 1 when Mali staging active) M8B-1d skips redundant shadow sync/mprotect in g_gw row uploads and non-tracked image checks in dirty_scan (0 to disable)
+DM_VK_MALI_BAR_OPT	switch	`0|1` (Android, live; default 1 when Mali staging active) M8B-3b deduplicates redundant post-pass OP_BARRIER full barriers and scopes transfer post-barriers to TRANSFER_BIT (0 to disable)
+DM_VK_MALI_TBDR_OPT	switch	`0|1` (Android, live; default 1 when Mali staging active) M8B-4b uses bounded lookahead to set STORE_OP_DONT_CARE on attachments cleared whole-target immediately after a dynamic pass (0 to disable)
 DM_DIRTY_CHUNK	switch	`0|1` (Android, startup; default 1) M8B-1e 64-page chunk generation summary in nvn_dirty for O(1) clean-chunk skip inside large pools (0 to disable)
 DM_VK_MAPS	switch	`0` (Android, restart, on) the memory maps thread is not started: no count of /proc/self/maps, no `memory maps:` lines, no coarser write-protection blocks near vm.max_map_count, no compaction
 DM_VK_MAPS_BUDGET	switch	`=<percent>` (Android, default 75) the share of vm.max_map_count from which placed segments split by write protection get their CPU map made again in one piece (down to 55 %)

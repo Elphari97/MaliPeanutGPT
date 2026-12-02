@@ -1,5 +1,10 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-final` — M8B Final Mali GPU Bandwidth & Barrier Optimization (`DM_VK_MALI_BAR_OPT=1`, `DM_VK_MALI_TBDR_OPT=1`)
+- **Barrier Deduplication & Scoping (`vka_exec.c`, `vka_draw.c`, `DM_VK_MALI_BAR_OPT=1`)**: Eliminated redundant post-pass `OP_BARRIER` full barriers (`bar_dedup = 90,914`), scoped transfer post-barriers (`OP_CLEAR_BUF`, `OP_COPY_B2B`, `copy_bt`, `copy_t2t`) to `VK_PIPELINE_STAGE_TRANSFER_BIT -> ALL_COMMANDS`, and omitted spurious `COLOR_ATTACHMENT_OUTPUT` stages on depth-only pass ends.
+- **TBDR Clear-Ahead `STORE_OP_DONT_CARE` (`vka_exec.c`, `vka_draw.c`, `DM_VK_MALI_TBDR_OPT=1`)**: Added bounded lookahead to mark attachments `STORE_OP_DONT_CARE` when whole-target cleared immediately after a dynamic pass (`0` hits on FC27, zero regressions).
+- **Verified Full Match (`560s`, Native `1.0x`, `Balanced`, `35.7°C` start, `87/87` profiles)**: Full barriers/frame **`34 -> 12` (`-64.7%`)**, GPU busy `p50` `12.58 -> 12.31 ms`, GPU busy `p95` **`18.47 -> 15.26 ms` (`-17.4%`)**, gameplay FPS **`58.30 -> 58.72`** (`1% low` `42.1 -> 43.5`), all-run FPS `55.18 -> 56.54`, `5.95 W` (`101.3 mJ/frame`), peak battery temp `42.2 -> 41.7°C`, `0` crashes.
+
 ## `0.6-m8b-1e` — M8B-1e Memory Traffic & Readback Optimization (`DM_DIRTY_CHUNK=1` + `M6G HOST_CACHED=1`)
 - **64-Page Chunk Dirty Summary (`nvn_dirty.c`, `DM_DIRTY_CHUNK=1`)**: Added per-64-page `cgen` array on `range_t` for O(1) clean-chunk skips inside large shared pools (`app_pool`), cutting `dirty_scan` `scan_only` by `-40.0%` (`1,009.8 -> 606.4 ms / 1k prepares`).
 - **M6G `HOST_CACHED` Default (`Prefs.java`)**: Enabled `DM_VK_MALI_HOST_CACHED=1` for `MALI_BACKEND_M6G` (leaving `FlowState` / `Basic Mali` at `0`), cutting full-match (`595s`) `gw_sync` by **`-90.4%`** (`38.7s -> 3.7s`), `gw_up` by **`-89.7%`** (`22.6s -> 2.3s`), `bytes_to_gpu` by **`-50.4%`**, `bytes_from_gpu` by **`-67.8%`**, CPU `recording` p50 to **`13.90 ms`**, and achieving **`58.99 FPS`** (`46.1` 1% low, **`5.93 W`**, **`100.5 mJ/frame`**, `0` crashes).

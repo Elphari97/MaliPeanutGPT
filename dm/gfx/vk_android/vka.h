@@ -267,6 +267,9 @@ void vka_mali_set_upload_opt_override(int mode);
 int vka_mali_upload_opt_on(void);
 void vka_mali_set_arch_opt_override(int mode);
 int vka_mali_arch_opt_on(void);
+int vka_mali_bar_opt_on(void);
+int vka_mali_tbdr_opt_on(void);
+uint32_t vka_exec_discard_mask(const p_set_rt *rt, int has_rt, uint32_t w, uint32_t h);
 void vka_mali_sync_reset(void);
 uint32_t vka_mali_iv_gen(void);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);                             // invalidate Mali shadow sync cache
@@ -826,6 +829,9 @@ typedef struct {
     // M6F architecture-aware optimization counters (active when DM_VK_MALI_ARCH_OPT=1)
     _Atomic uint64_t arch_opt_pass_splits_avoided;
     _Atomic uint64_t arch_opt_chunk_splits_avoided;
+    // M8B-3b / M8B-4b barrier dedup and TBDR storeOp=DONT_CARE counters
+    _Atomic uint64_t mali_bar_dedup;
+    _Atomic uint64_t mali_tbdr_store_dont_care;
 } vka_m5b_diag_t;
 enum {
     M6E_SRC_TEX_UP = 0,

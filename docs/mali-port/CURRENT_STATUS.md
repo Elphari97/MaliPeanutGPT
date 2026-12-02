@@ -1,6 +1,9 @@
 # Current Status
 
-- **Branch**: `m7a-upstream-019-fullstack` (`0.6-m8b-final` / v0.5 Preview RC2)
+- **Branch**: `m9-operation-texture` (branched from `m8b-final` / `e4ae538e`; `m7a-upstream-019-fullstack` preserved at `m8b-final`)
+- **M9A Operation Texture (Research & Architecture)**: **Completed (`m9a-research`)**
+  - Audited existing CPU BCn pipeline (`vka_bc_dec.cpp`, `vka_tex.c`, `vka_exec.c`, `vka_draw.c`), `leegao/bcn_layer` (MIT, `50993a2`), and secondary references (`BOTWRecompAndroid/bc1_astc.c`, `MHGURecomp/bcn.c`, `nx2android/nvn_bc.c`).
+  - Produced [M9_BCN_RESEARCH.md](M9_BCN_RESEARCH.md), [M9_ARCHITECTURE.md](M9_ARCHITECTURE.md), and [M9_IMPLEMENTATION_PLAN.md](M9_IMPLEMENTATION_PLAN.md). No production decoder or default behavior modified yet; awaiting approval for M9B.
 - **M8B Final Mali GPU Bandwidth & Barrier Optimization**: **Completed & Full-Match Verified (`58.72 FPS` gameplay, `12.31 ms` GPU p50, `15.26 ms` GPU p95, `5.95 W`, `101.3 mJ/frame`, `41.7°C` peak)**
   - `DM_VK_MALI_BAR_OPT=1` (`vka_exec.c`, `vka_draw.c`) eliminated **`90,914`** redundant post-pass full barriers (`bar_dedup`), cut full barriers per frame by **`-64.7%`** (`34 -> 12`), scoped transfer barriers to `TRANSFER_BIT`, and trimmed color-stage dependencies on depth-only passes.
   - `DM_VK_MALI_TBDR_OPT=1` (`vka_exec.c`, `vka_draw.c`) added safe lookahead `STORE_OP_DONT_CARE` (`0` hits on FC27's pass layout, `0` false positives).

@@ -1,11 +1,11 @@
 # Next Task
 
-1. **M9B-2 Complete (`m9b-2`) — Awaiting Approval for M9B-3**:
-   - `BCn Decoder` (`CPU` default / `GPU` / `Auto`) and `upload_()` GPU integration are verified in `0.7-m9b-2` (`87/87` profiles, `091EEB1F...`). `Auto` (`>= 65,536 px` on GPU) renders FC27 cleanly.
-   - Next on approval (**M9B-3**):
-     1. Isolate and fix the `< 65,536 px` / tail-mip blocky pitch artifact seen in `GPU` (`mode=1`) on FC27.
-     2. Integrate `vka_bc_gpu_dispatch()` into `upload_sparse_parts()` (33,826 calls / 2.06 GB on FC27), `copy_bt()` (2,231 calls / 306.7 MB), and `mali_bc_alias_sync_locked()` behind `DM_VK_MALI_BC_DECODE` (respecting the `>= 65,536 px` crossover threshold in `Auto` mode).
-     3. Re-benchmark full-match FC27 (`CPU` vs `Auto`) before proceeding to **M9C Adaptive Texture Transcoding**.
+1. **M9B-3 Complete (`m9b-3`) — Ready for Next Approval**:
+   - `0.7-m9b-3` (`87/87` profiles, `2610C9C5...`) verified clean rendering across `CPU`, `GPU`, and `Auto` on FC27 (`Xiaomi 15T Pro`, `1.0x`, `Balanced`, `60 FPS`, unplugged).
+   - `GPU` mode (`mode=1`) runs `100%` of `upload_()`, `upload_sparse_parts()`, and `copy_bt()` BCn decodes on GPU (`37,243` GPU calls, `0` fallbacks, `487.9 ms` `gpu_rec` vs `4,536.3 ms` CPU, `p99` frame time `60.28 -> 42.42 ms`, `>40ms` hitches `107 -> 46`).
+   - Next candidates on approval:
+     1. Evaluate `mali_bc_alias_sync_locked()` GPU integration or refine `Auto` mode (`DM_VK_MALI_BC_MIN_PX` / batched small-run policy) based on M9B-3 data (`sparse` batched 34,420 GPU calls in 93.6 ms, while `copy_bt` had higher per-call `gpu_rec`).
+     2. Begin **M9C — Adaptive Texture Transcoding** (evaluate equal-block-size ETC2/EAC/ASTC targets for eligible sampled textures to reduce FC27's `~1.36 GB` decoded BCn VRAM footprint).
 2. **Protected Baseline (`M8B Final`, `0.6-m8b-final`, `87/87` profiles)**:
    - Validated on Xiaomi 15T Pro (`58.72 FPS` gameplay, `43.5` 1% low, `12.31 ms` GPU p50, `15.26 ms` GPU p95, `5.95 W`, `101.3 mJ/frame`, `41.7°C` peak, `0` crashes).
 3. **Deferred**:

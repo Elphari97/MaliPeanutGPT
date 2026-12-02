@@ -1,6 +1,14 @@
 # Current Status
 
 - **Branch**: `m9-operation-texture` (branched from `m8b-final` / `e4ae538e`; `m7a-upstream-019-fullstack` preserved at `m8b-final`)
+- **M9B-3 GPU BCn Correctness, Sparse/`copy_bt` Integration & Mali Notice**: **Completed & Device-Verified (`0.7-m9b-3`, `87/87` profiles, SHA-256 `2610C9C5...`)**
+  - **Phase 0**: Updated Mali staging notice in `GameActivity.java` to `Experimental Mali Support` / `Continue` when only placed memory is missing (diagnostic logs and genuine failure checks preserved).
+  - **Phase 1**: Diagnosed blocky grass artifact in `GPU` mode (`mode=1`): `DM_VK_BC_VERIFY=1` showed `0` byte mismatches (`max_diff=1`), isolating a Mali `v1.r49p1` CSF sub-range `VkBufferMemoryBarrier` cache-line hazard on small sub-allocated `vka_scratch` ranges between `vkCmdDispatch` and `vkCmdCopyBufferToImage`. Replaced with a global `VkMemoryBarrier` (`COMPUTE_SHADER_BIT` -> `TRANSFER_BIT | HOST_BIT`) in `vka_bc_gpu.c` + added `test_batched_nonzero_offsets()` (35 dispatches, 0 failures).
+  - **Phase 2–4**: Integrated `vka_bc_gpu_dispatch()` into `upload_sparse_parts()` (`vka_tex.c`) and `copy_bt()` (`vka_exec.c`, `to_tex` only) behind `vka_bc_gpu_want()`, and extended `DM_VK_BC_PROF=1` with per-site CPU/GPU counters (`mali_bc_alias_sync_locked()` unchanged).
+  - **FC27 A/B on Xiaomi 15T Pro (`1.0x`, `Balanced`, `60 FPS`, unplugged, `0` visual glitches across all 3 modes)**:
+    - `CPU` (`mode=0`): `39,309` CPU calls (`4,536.3 ms` CPU), `0` GPU calls, `game` `54.05 FPS` (`1% low` `9.13`, `p99` `60.28 ms`, `>40ms/50ms/66ms/100ms` = `107/66/28/10`).
+    - `GPU` (`mode=1`): `0` CPU calls, `37,243` GPU calls (`6,541` batches, `0` fallbacks, `487.9 ms` `gpu_rec`, `s16=0 s33=0`, `14.06 MB` `temp_peak`), `game` **`55.14 FPS`** (`1% low` `9.36`, `p99` **`42.42 ms`**, `>40ms/50ms/66ms/100ms` = **`46/22/10/8`**).
+    - `Auto` (`mode=2`, `min_px=65536`): `31,504` CPU calls (`779.4 ms`) + `3,630` GPU calls (`420.1 ms` `gpu_rec`), `game` `54.49 FPS` (`1% low` `7.87`, `p99` `44.56 ms`).
 - **M9B-2 Production `upload_()` GPU BCn Integration & User Setting**: **Completed & Device-Verified (`0.7-m9b-2`, `87/87` profiles, SHA-256 `091EEB1F...`)**
   - Added per-game `BCn Decoder` setting (`CPU=0` default, `GPU=1`, `Auto=2` `>=65,536 px`) in `Prefs.java` / `GameSettings.java` / `GameActivity.java`.
   - Integrated `vka_bc_gpu_dispatch()` into `upload_()` (`vka_tex.c`) using `vka_scratch` + `vka_up_point()` batching (no per-texture fence waits) and extended `DM_VK_BC_PROF=1` diagnostics.

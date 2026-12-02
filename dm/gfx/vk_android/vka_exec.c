@@ -14,6 +14,7 @@
 #include "vka_skipwarn.h"
 #include "vka_warmnote.h"   // PEANUTS
 #include "vka_bc_dec.h"
+#include "vka_bc_gpu.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1305,34 +1306,90 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
 
         uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(im->d.format);
         size_t dec_span = (size_t)c->r.width * c->r.height * dst_bpp * (size_t)nz;
-        vka_span s_dec;
-        if (!vka_scratch(dec_span, 16, &s_dec)) {
-            free(bc_src);
-            return;
-        }
-
         uint32_t grid_w = (c->r.width + native_bw - 1) / native_bw;
         size_t packed_pitch = (size_t)grid_w * native_bpb;
         size_t packed_slice = packed_pitch * rows;
-        uint8_t *packed_buf = (row == packed_pitch) ? NULL : malloc(packed_slice);
+        size_t packed_total = packed_slice * (size_t)nz;
 
-        uint64_t bc_cpu_t0 = now_ns();
-        for (int z = 0; z < nz; z++) {
-            const uint8_t *slice_src = bc_src + (size_t)z * img;
-            if (packed_buf) {
-                for (size_t y = 0; y < rows; y++) {
-                    memcpy(packed_buf + y * packed_pitch, slice_src + y * row, packed_pitch);
-                }
-                slice_src = packed_buf;
+        int fb_reason = 0;
+        int want_gpu = vka_bc_gpu_want(im, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height, &fb_reason);
+        vka_span s_in = {0}, s_dec = {0};
+        int use_gpu = 0;
+        if (want_gpu) {
+            VkDeviceSize align = V.sb_align ? V.sb_align : 256;
+            if (vka_scratch(packed_total, align, &s_in) && vka_scratch(dec_span, align, &s_dec)) {
+                use_gpu = 1;
+            } else {
+                vka_bc_prof_fb(4); // scratch_fail
             }
-            uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
-            vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
+        } else if (fb_reason > 0) {
+            vka_bc_prof_fb(fb_reason);
         }
-        uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
-        free(packed_buf);
-        free(bc_src);
-        vka_bc_prof_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height,
-                         packed_slice * (uint64_t)nz, dec_span, bc_cpu_ns, bc_rb_ns);
+
+        if (use_gpu) {
+            for (int z = 0; z < nz; z++) {
+                const uint8_t *slice_src = bc_src + (size_t)z * img;
+                uint8_t *in_slice = s_in.ptr + (size_t)z * packed_slice;
+                if (row == packed_pitch) {
+                    memcpy(in_slice, slice_src, packed_slice);
+                } else {
+                    for (size_t y = 0; y < rows; y++) {
+                        memcpy(in_slice + y * packed_pitch, slice_src + y * row, packed_pitch);
+                    }
+                }
+            }
+            free(bc_src);
+
+            int decoded_on_gpu = 0;
+            uint64_t gpu_t0 = now_ns();
+            if (vka_bc_gpu_dispatch(g_cb, im->d.format, s_in.buf, s_in.off, packed_total,
+                                    s_dec.buf, s_dec.off, dec_span,
+                                    (uint32_t)c->r.width, (uint32_t)c->r.height, (uint32_t)nz,
+                                    grid_w, (uint32_t)rows)) {
+                uint64_t gpu_rec_ns = now_ns() - gpu_t0;
+                vka_bc_prof_gpu_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format,
+                                     (uint32_t)c->r.width, (uint32_t)c->r.height,
+                                     packed_total, dec_span, gpu_rec_ns, bc_rb_ns,
+                                     (uint64_t)packed_total + (uint64_t)dec_span, 1);
+                decoded_on_gpu = 1;
+            } else {
+                vka_bc_prof_fb(5); // dispatch_fail
+            }
+            if (!decoded_on_gpu) {
+                uint64_t bc_cpu_t0 = now_ns();
+                for (int z = 0; z < nz; z++) {
+                    const uint8_t *slice_src = s_in.ptr + (size_t)z * packed_slice;
+                    uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
+                    vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
+                }
+                uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+                vka_bc_prof_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height,
+                                 packed_total, dec_span, bc_cpu_ns, bc_rb_ns);
+            }
+        } else {
+            if (!vka_scratch(dec_span, 16, &s_dec)) {
+                free(bc_src);
+                return;
+            }
+            uint8_t *packed_buf = (row == packed_pitch) ? NULL : malloc(packed_slice);
+            uint64_t bc_cpu_t0 = now_ns();
+            for (int z = 0; z < nz; z++) {
+                const uint8_t *slice_src = bc_src + (size_t)z * img;
+                if (packed_buf) {
+                    for (size_t y = 0; y < rows; y++) {
+                        memcpy(packed_buf + y * packed_pitch, slice_src + y * row, packed_pitch);
+                    }
+                    slice_src = packed_buf;
+                }
+                uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
+                vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
+            }
+            uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+            free(packed_buf);
+            free(bc_src);
+            vka_bc_prof_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height,
+                             packed_total, dec_span, bc_cpu_ns, bc_rb_ns);
+        }
 
         VkBufferImageCopy rg[64]; int n = 0;
         for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++) {

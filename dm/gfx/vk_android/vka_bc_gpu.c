@@ -197,19 +197,16 @@ int vka_bc_gpu_dispatch(VkCommandBuffer cb, int nvn_format,
     vk.vkCmdPushConstants(cb, g_bc_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vk.vkCmdDispatch(cb, (width + 7u) / 8u, (height + 7u) / 8u, depth);
 
-    VkBufferMemoryBarrier bmb = {
-        VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
+    // Global memory barrier (COMPUTE -> TRANSFER | HOST) rather than sub-range VkBufferMemoryBarrier:
+    // avoids Mali r49p1 CSF cache-line hazard on small sub-allocated scratch ranges before vkCmdCopyBufferToImage.
+    VkMemoryBarrier mb = {
+        VK_STRUCTURE_TYPE_MEMORY_BARRIER,
         .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_HOST_READ_BIT,
-        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-        .buffer = dst_buf,
-        .offset = dst_off,
-        .size = dst_size,
     };
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
-                            0, 0, NULL, 1, &bmb, 0, NULL);
+                            0, 1, &mb, 0, NULL, 0, NULL);
     return 1;
 }
 
@@ -285,6 +282,60 @@ static int run_gpu_one(VkCommandPool cp, VkFence f, VkQueryPool qp,
     }
     if (p_free_cb) p_free_cb(V.dev, cp, 1, &cb);
     return 1;
+}
+
+// Regression test: consecutive batched dispatches sharing non-zero vka_scratch offsets + mip chain
+static int test_batched_nonzero_offsets(VkCommandPool cp, VkFence f, PFN_vkFreeCommandBuffers p_free_cb) {
+    int fails = 0;
+    uint32_t mips[][2] = {{64, 64}, {32, 32}, {16, 16}, {8, 8}, {4, 4}, {2, 2}, {1, 1}};
+    int fmts[] = {0x42, 0x44, 0x49, 0x4B, 0x4D};
+    VkDeviceSize align = V.sb_align ? V.sb_align : 256;
+    VkCommandBuffer cb = VK_NULL_HANDLE;
+    VkCommandBufferAllocateInfo cai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = cp, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
+    if (vk.vkAllocateCommandBuffers(V.dev, &cai, &cb)) return 1;
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    vk.vkBeginCommandBuffer(cb, &bi);
+
+    typedef struct { int nf; uint32_t w, h; vka_span sin, sout; uint8_t *cpu; size_t osz; } rec_t;
+    rec_t recs[35]; int nr = 0;
+    for (int fi = 0; fi < 5; fi++) {
+        int nf = fmts[fi];
+        int bpb = (nf == 0x42 || nf == 0x49) ? 8 : 16;
+        for (int mi = 0; mi < 7; mi++) {
+            uint32_t w = mips[mi][0], h = mips[mi][1];
+            uint32_t bx = (w + 3u) / 4u, by = (h + 3u) / 4u;
+            size_t ssz = (size_t)bx * by * bpb, osz = (size_t)w * h * 4u;
+            vka_span sin = {0}, sout = {0};
+            if (!vka_scratch(ssz, align, &sin) || !vka_scratch(osz, align, &sout)) { fails++; continue; }
+            for (size_t k = 0; k < ssz; k++) sin.ptr[k] = (uint8_t)((k * 37u + nf * 13u + mi * 5u) & 0xFFu);
+            uint8_t *cpu = malloc(osz);
+            vka_bc_decode(nf, sin.ptr, cpu, w, h);
+            if (!vka_bc_gpu_dispatch(cb, nf, sin.buf, sin.off, ssz, sout.buf, sout.off, osz, w, h, 1, bx, by)) { fails++; free(cpu); continue; }
+            recs[nr++] = (rec_t){nf, w, h, sin, sout, cpu, osz};
+        }
+    }
+    vk.vkEndCommandBuffer(cb);
+    vk.vkResetFences(V.dev, 1, &f);
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+    if (vk.vkQueueSubmit(V.q, 1, &si, f) || vk.vkWaitForFences(V.dev, 1, &f, VK_TRUE, 5000000000ull)) fails++;
+    else {
+        for (int i = 0; i < nr; i++) {
+            int max_diff = 0;
+            for (size_t k = 0; k < recs[i].osz; k++) {
+                int df = abs((int)recs[i].sout.ptr[k] - (int)recs[i].cpu[k]);
+                if (df > max_diff) max_diff = df;
+            }
+            if (max_diff > 2) {
+                VRED("M9B-3 batched offset FAIL fmt=%#x %ux%u off=(%llu,%llu) max_diff=%d",
+                     recs[i].nf, recs[i].w, recs[i].h, (unsigned long long)recs[i].sin.off, (unsigned long long)recs[i].sout.off, max_diff);
+                fails++;
+            }
+        }
+    }
+    for (int i = 0; i < nr; i++) free(recs[i].cpu);
+    if (p_free_cb) p_free_cb(V.dev, cp, 1, &cb);
+    VLOG("M9B-3 batched non-zero offset & mip-chain test: %d dispatches, %d failures", nr, fails);
+    return fails;
 }
 
 // Independent Khronos RGTC SNORM reference decoder for one 4x4 block (avoids CPU RGBA8_UNORM bug)
@@ -418,6 +469,7 @@ int vka_bc_gpu_selftest(void) {
         }
     }
     free(src); free(cpu_ref);
+    fails += test_batched_nonzero_offsets(cp, f, p_free_cb);
 
     // 2) Standalone CPU vs GPU Benchmark across Small (64x64), Medium (512x512), Large (2048x2048)
     static const int b_fmts[] = {0x41, 0x44, 0x49, 0x4B, 0x4D, 0x50}; // BC1, BC3, BC4, BC5, BC7, BC6H

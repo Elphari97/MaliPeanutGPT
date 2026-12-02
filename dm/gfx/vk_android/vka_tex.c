@@ -1795,7 +1795,7 @@ static void copy_bound(vka_img *im, VkCommandBuffer cb, const vka_span *s, uint3
 static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, uint64_t stamp, int all, int bind_only) {
     const nvn_texdesc *d = &im->d; const vka_fmt *f = &im->f; uint64_t mem = (uint64_t)(uintptr_t)im->mem;
     uint8_t *part = NULL, *bst = NULL; uint64_t cap = 0, up = 0, mapped = 0, zeroed = 0; unsigned nsub = 0, nzero = 0; uint32_t bst_cap = 0;
-    int is3d = d->target == NVN_TEXTURE_TARGET_3D;
+    int is3d = d->target == NVN_TEXTURE_TARGET_3D, sparse_batch = 0;
     for (uint32_t i = 0; i < im->levels && cb; i++) {
         uint32_t lv = i + im->base, w = im->w >> i ? im->w >> i : 1, h = im->h >> i ? im->h >> i : 1;
         int native_bw = 4, native_bh = 4, native_bpb = nvn_fmt_bpb(d->format, &native_bw, &native_bh);
@@ -1852,15 +1852,32 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                         zeroed += dec_sz;
                         continue;
                     }
-                    vka_span s;
-                    if (!vka_scratch(dec_sz, 16, &s)) {
-                        VRED("sparse texture serial %llu: no scratch memory for level %u layer %u (%zu bytes)", (unsigned long long)im->serial, lv, ly, dec_sz);
-                        goto out;
-                    }
+                    vka_span s = {0}, s_in = {0};
                     if (st == 1) {
+                        if (!vka_scratch(dec_sz, 16, &s)) {
+                            VRED("sparse texture serial %llu: no scratch memory for level %u layer %u (%zu bytes)", (unsigned long long)im->serial, lv, ly, dec_sz);
+                            goto out;
+                        }
                         memset(s.ptr, 0, dec_sz);
                         zeroed += dec_sz;
                     } else {
+                        int fb_reason = 0;
+                        int want_gpu = vka_bc_gpu_want(im, d->format, w, run_h, &fb_reason);
+                        int use_gpu = 0;
+                        if (want_gpu) {
+                            VkDeviceSize align = V.sb_align ? V.sb_align : 256;
+                            if (vka_scratch(sz, align, &s_in) && vka_scratch(dec_sz, align, &s)) {
+                                use_gpu = 1;
+                            } else {
+                                vka_bc_prof_fb(4); // scratch_fail
+                            }
+                        } else if (fb_reason > 0) {
+                            vka_bc_prof_fb(fb_reason);
+                        }
+                        if (!use_gpu && !vka_scratch(dec_sz, 16, &s)) {
+                            VRED("sparse texture serial %llu: no scratch memory for level %u layer %u (%zu bytes)", (unsigned long long)im->serial, lv, ly, dec_sz);
+                            goto out;
+                        }
                         uint64_t so = off + BAND_OFF(k), sl = band_bytes ? BAND_OFF(k1) - BAND_OFF(k) : len;
                         if (so + sl > off + len) sl = off + len - so;
                         if (sl > cap) {
@@ -1872,26 +1889,42 @@ static void upload_sparse_parts(vka_img *im, VkCommandBuffer cb, uint64_t gen, u
                         }
                         uint64_t bc_rb_t0 = now_ns();
                         mapped += sl - nvn_sparse_copy(im->vpool, part, mem + so, sl);
-                        uint8_t *bc_linear = malloc(sz);
+                        uint8_t *bc_linear = use_gpu ? s_in.ptr : malloc(sz);
                         if (!bc_linear) {
                             VRED("sparse texture serial %llu: malloc failed for %zu bytes", (unsigned long long)im->serial, sz);
                             goto out;
                         }
                         if (nvn_deswizzle_rows(d, lv, ly, (const uint8_t *)((uintptr_t)part - (uintptr_t)so), bc_linear - (size_t)y0 * pitch, pitch, y0, y1)) {
                             VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)im->serial, d->format, d->target);
-                            free(bc_linear);
+                            if (!use_gpu) free(bc_linear);
                             goto out;
                         }
                         uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
-                        uint64_t bc_cpu_t0 = now_ns();
-                        for (uint32_t iz = 0; iz < dz; iz++) {
-                            const uint8_t *src_slice = bc_linear + iz * ((size_t)(y1 - y0) * pitch);
-                            uint8_t *dst_slice = s.ptr + iz * ((size_t)w * run_h * dst_bpp);
-                            vka_bc_decode(d->format, src_slice, dst_slice, w, run_h);
+                        int decoded_on_gpu = 0;
+                        if (use_gpu) {
+                            uint64_t gpu_t0 = now_ns();
+                            if (vka_bc_gpu_dispatch(cb, d->format, s_in.buf, s_in.off, sz,
+                                                    s.buf, s.off, dec_sz, w, run_h, dz, bx, y1 - y0)) {
+                                uint64_t gpu_rec_ns = now_ns() - gpu_t0;
+                                vka_bc_prof_gpu_note(VKA_BC_SITE_SPARSE, im->serial, d->format, w, run_h, sz, dec_sz,
+                                                     gpu_rec_ns, bc_rb_ns, (uint64_t)sz + (uint64_t)dec_sz, !sparse_batch);
+                                sparse_batch = 1;
+                                decoded_on_gpu = 1;
+                            } else {
+                                vka_bc_prof_fb(5); // dispatch_fail
+                            }
                         }
-                        uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
-                        vka_bc_prof_note(VKA_BC_SITE_SPARSE, im->serial, d->format, w, run_h, sz, dec_sz, bc_cpu_ns, bc_rb_ns);
-                        free(bc_linear);
+                        if (!decoded_on_gpu) {
+                            uint64_t bc_cpu_t0 = now_ns();
+                            for (uint32_t iz = 0; iz < dz; iz++) {
+                                const uint8_t *src_slice = bc_linear + iz * ((size_t)(y1 - y0) * pitch);
+                                uint8_t *dst_slice = s.ptr + iz * ((size_t)w * run_h * dst_bpp);
+                                vka_bc_decode(d->format, src_slice, dst_slice, w, run_h);
+                            }
+                            uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+                            vka_bc_prof_note(VKA_BC_SITE_SPARSE, im->serial, d->format, w, run_h, sz, dec_sz, bc_cpu_ns, bc_rb_ns);
+                            if (!use_gpu) free(bc_linear);
+                        }
                         up += dec_sz;
                     }
                     VkBufferImageCopy c = {s.off, 0, 0, {im->aspect, i, ly, 1}, {0, (int32_t)py0, 0}, {w, run_h, dz}};
@@ -2957,9 +2990,6 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
         size_t pitch = (size_t)bx * f->bpb, piece = pitch * by * z;
         for (uint32_t ly = 0; ly < (linear ? 1 : im->layers); ly++) {
             if (im->mali_bc_dec) {
-                extern int vka_bc_gpu_want(const vka_img *im, int nvn_fmt, uint32_t w, uint32_t h, int *fb_reason);
-                extern void vka_bc_prof_gpu_note(uint64_t serial, int nvn_fmt, uint32_t w, uint32_t h, uint64_t in_bytes, uint64_t out_bytes, uint64_t gpu_rec_ns, uint64_t rb_ns, uint64_t temp_bytes, int new_batch);
-                extern void vka_bc_prof_fb(int reason);
                 int bc_bw = 4, bc_bh = 4, bc_bpb = nvn_fmt_bpb(d->format, &bc_bw, &bc_bh);
                 uint32_t bc_bx = (w + bc_bw - 1) / bc_bw, bc_by = (h + bc_bh - 1) / bc_bh;
                 size_t bc_pitch = (size_t)bc_bx * bc_bpb, bc_piece = bc_pitch * bc_by * z;
@@ -2997,7 +3027,7 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                     if (vka_bc_gpu_dispatch(cb, d->format, s_in.buf, s_in.off, bc_piece,
                                             s_out.buf, s_out.off, dec_piece, w, h, z, bc_bx, bc_by)) {
                         uint64_t gpu_rec_ns = now_ns() - gpu_t0;
-                        vka_bc_prof_gpu_note(t->serial, d->format, w, h, bc_piece, dec_piece, gpu_rec_ns, bc_rb_ns,
+                        vka_bc_prof_gpu_note(VKA_BC_SITE_UPLOAD, t->serial, d->format, w, h, bc_piece, dec_piece, gpu_rec_ns, bc_rb_ns,
                                              (uint64_t)bc_piece + (uint64_t)dec_piece, lv == 0 && ly == 0);
                         VkBufferImageCopy c = {s_out.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
                         vk.vkCmdCopyBufferToImage(cb, s_out.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
@@ -4738,7 +4768,10 @@ static uint64_t g_m8b_gw_row_hits, g_m8b_gw_row_misses, g_m8b_gw_row_saved;
 static uint64_t g_m8b_gw_row2_hits, g_m8b_gw_miss_pend_op, g_m8b_gw_miss_pend_kn, g_m8b_gw_miss_pend_seq, g_m8b_gw_miss_full, g_m8b_gw_miss_other;
 
 // M9B-0: Aggregated BCn workload profiling (DM_VK_BC_PROF=1)
-typedef struct { uint64_t calls, in_bytes, out_bytes, cpu_ns, rb_ns, s16, s33, max_ns; } bc_site_stat_t;
+typedef struct {
+    uint64_t calls, in_bytes, out_bytes, cpu_ns, rb_ns, s16, s33, max_ns;
+    uint64_t gpu_calls, gpu_in_bytes, gpu_out_bytes, gpu_rec_ns, gpu_rb_ns;
+} bc_site_stat_t;
 typedef struct { uint64_t calls, in_bytes, out_bytes, cpu_ns; } bc_fmt_stat_t;
 enum { BC_PROF_SER_CAP = 4096 };
 typedef struct { uint64_t serial; uint32_t count; } bc_ser_ent_t;
@@ -4775,10 +4808,18 @@ void vka_bc_prof_fb(int reason) {
     pthread_mutex_unlock(&g_bc_prof_mu);
 }
 
-void vka_bc_prof_gpu_note(uint64_t serial, int nvn_fmt, uint32_t w, uint32_t h, uint64_t in_bytes, uint64_t out_bytes,
+void vka_bc_prof_gpu_note(int site, uint64_t serial, int nvn_fmt, uint32_t w, uint32_t h, uint64_t in_bytes, uint64_t out_bytes,
                           uint64_t gpu_rec_ns, uint64_t rb_ns, uint64_t temp_bytes, int new_batch) {
     if (!VKA_ENV("DM_VK_BC_PROF", 0)) return;
     pthread_mutex_lock(&g_bc_prof_mu);
+    if (site >= 0 && site < 4) {
+        bc_site_stat_t *st = &g_bc_site[site];
+        st->gpu_calls++;
+        st->gpu_in_bytes += in_bytes;
+        st->gpu_out_bytes += out_bytes;
+        st->gpu_rec_ns += gpu_rec_ns;
+        st->gpu_rb_ns += rb_ns;
+    }
     g_bc_gpu_calls++;
     if (new_batch) g_bc_gpu_batches++;
     g_bc_gpu_in += in_bytes;
@@ -4872,13 +4913,13 @@ static void bc_prof_dump(uint64_t prep_n) {
          (unsigned long long)g_bc_dim_s, (unsigned long long)g_bc_dim_m, (unsigned long long)g_bc_dim_l,
          (unsigned long long)g_bc_fb[1], (unsigned long long)g_bc_fb[2], (unsigned long long)g_bc_fb[3],
          (unsigned long long)g_bc_fb[4], (unsigned long long)g_bc_fb[5]);
-    if (tot_c) {
+    if (tot_c || g_bc_gpu_calls) {
         static const char *const snames[4] = {"upload", "sparse", "copy_bt", "alias"};
-        VLOG("M9B bcprof sites: %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms)",
-             snames[0], (unsigned long long)g_bc_site[0].calls, g_bc_site[0].in_bytes/1048576.0, g_bc_site[0].out_bytes/1048576.0, g_bc_site[0].cpu_ns/1e6, g_bc_site[0].rb_ns/1e6, g_bc_site[0].max_ns/1e6,
-             snames[1], (unsigned long long)g_bc_site[1].calls, g_bc_site[1].in_bytes/1048576.0, g_bc_site[1].out_bytes/1048576.0, g_bc_site[1].cpu_ns/1e6, g_bc_site[1].rb_ns/1e6, g_bc_site[1].max_ns/1e6,
-             snames[2], (unsigned long long)g_bc_site[2].calls, g_bc_site[2].in_bytes/1048576.0, g_bc_site[2].out_bytes/1048576.0, g_bc_site[2].cpu_ns/1e6, g_bc_site[2].rb_ns/1e6, g_bc_site[2].max_ns/1e6,
-             snames[3], (unsigned long long)g_bc_site[3].calls, g_bc_site[3].in_bytes/1048576.0, g_bc_site[3].out_bytes/1048576.0, g_bc_site[3].cpu_ns/1e6, g_bc_site[3].rb_ns/1e6, g_bc_site[3].max_ns/1e6);
+        VLOG("M9B bcprof sites: %s(c=%llu g=%llu in=%.1f out=%.1f cpu=%.1f gpu_rec=%.1f rb=%.1f max=%.1fms) %s(c=%llu g=%llu in=%.1f out=%.1f cpu=%.1f gpu_rec=%.1f rb=%.1f max=%.1fms) %s(c=%llu g=%llu in=%.1f out=%.1f cpu=%.1f gpu_rec=%.1f rb=%.1f max=%.1fms) %s(c=%llu g=%llu in=%.1f out=%.1f cpu=%.1f gpu_rec=%.1f rb=%.1f max=%.1fms)",
+             snames[0], (unsigned long long)g_bc_site[0].calls, (unsigned long long)g_bc_site[0].gpu_calls, (g_bc_site[0].in_bytes + g_bc_site[0].gpu_in_bytes)/1048576.0, (g_bc_site[0].out_bytes + g_bc_site[0].gpu_out_bytes)/1048576.0, g_bc_site[0].cpu_ns/1e6, g_bc_site[0].gpu_rec_ns/1e6, (g_bc_site[0].rb_ns + g_bc_site[0].gpu_rb_ns)/1e6, g_bc_site[0].max_ns/1e6,
+             snames[1], (unsigned long long)g_bc_site[1].calls, (unsigned long long)g_bc_site[1].gpu_calls, (g_bc_site[1].in_bytes + g_bc_site[1].gpu_in_bytes)/1048576.0, (g_bc_site[1].out_bytes + g_bc_site[1].gpu_out_bytes)/1048576.0, g_bc_site[1].cpu_ns/1e6, g_bc_site[1].gpu_rec_ns/1e6, (g_bc_site[1].rb_ns + g_bc_site[1].gpu_rb_ns)/1e6, g_bc_site[1].max_ns/1e6,
+             snames[2], (unsigned long long)g_bc_site[2].calls, (unsigned long long)g_bc_site[2].gpu_calls, (g_bc_site[2].in_bytes + g_bc_site[2].gpu_in_bytes)/1048576.0, (g_bc_site[2].out_bytes + g_bc_site[2].gpu_out_bytes)/1048576.0, g_bc_site[2].cpu_ns/1e6, g_bc_site[2].gpu_rec_ns/1e6, (g_bc_site[2].rb_ns + g_bc_site[2].gpu_rb_ns)/1e6, g_bc_site[2].max_ns/1e6,
+             snames[3], (unsigned long long)g_bc_site[3].calls, (unsigned long long)g_bc_site[3].gpu_calls, (g_bc_site[3].in_bytes + g_bc_site[3].gpu_in_bytes)/1048576.0, (g_bc_site[3].out_bytes + g_bc_site[3].gpu_out_bytes)/1048576.0, g_bc_site[3].cpu_ns/1e6, g_bc_site[3].gpu_rec_ns/1e6, (g_bc_site[3].rb_ns + g_bc_site[3].gpu_rb_ns)/1e6, g_bc_site[3].max_ns/1e6);
         char fbuf[512]; int fn = 0;
         for (int i = 0; i < 16 && fn < (int)sizeof(fbuf) - 48; i++) {
             if (!g_bc_fmt[i].calls) continue;

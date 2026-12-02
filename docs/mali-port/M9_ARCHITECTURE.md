@@ -95,4 +95,6 @@ In M9C (**Adaptive Texture Transcoding**), instead of forcing every BCn texture 
 - `DM_VK_MALI_BC_OUT`: `0` = uncompressed (`default`), `1` = ASTC 4x4 (M9C, eligible sampled textures only).
 - `DM_VK_MALI_BC_FMT_EXACT`: `0` = legacy `RGBA8` (`default`), `1` = exact `R8`/`R8G8`/`SNORM` formats.
 - `DM_VK_BC_PROF`: `0` = off (`default`), `1` = aggregated BCn workload counters.
-- **Automatic fallback to CPU**: Unsupported Vulkan format/usage, `w * h < threshold` (e.g. `< 64x64` where dispatch overhead exceeds CPU decode), pipeline creation failure, or non-eligible target flags.
+- **Automatic fallback to CPU**: Unsupported Vulkan format/usage, `w * h < threshold` (e.g. `Auto` `DM_VK_MALI_BC_MIN_PX=65536`), pipeline creation failure, scratch allocation failure, or dispatch failure.
+- **Mali CSF Synchronization Note (M9B-3)**: Between `vkCmdDispatch` and `vkCmdCopyBufferToImage` in `vka_bc_gpu_dispatch()`, a global `VkMemoryBarrier` (`COMPUTE_SHADER_BIT -> TRANSFER_BIT | HOST_BIT`) is required on Mali `v1.r49p1` CSF; sub-range `VkBufferMemoryBarrier` on small sub-allocated `vka_scratch` buffers caused stale cache-line reads on `< 65,536 px` / tail-mip uploads.
+- **Active Call Sites (M9B-3)**: `upload_()`, `upload_sparse_parts()`, and `copy_bt()` (`to_tex` only) are integrated; `mali_bc_alias_sync_locked()` remains on CPU pending dedicated GPU alias work.

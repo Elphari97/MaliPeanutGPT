@@ -880,11 +880,23 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             m.setLength(m.length() - 2);
             // Without placed memory maps the GPU sees none of the game's memory: draws are off (vka_draw.c), so the result is certain, not "may"
             boolean placed = false;
-            for (Readiness.Check c : fails) placed |= "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
+            boolean placedOnly = true;
+            for (Readiness.Check c : fails) {
+                boolean isPlaced = "ext.VK_KHR_map_memory2".equals(c.fact) || "ext.VK_EXT_map_memory_placed".equals(c.fact) || "feature.memoryMapPlaced".equals(c.fact);
+                placed |= isPlaced;
+                if (!isPlaced) placedOnly = false;
+            }
             GpuDriver.Info drv = GpuDriver.selected(this, id);
             boolean custom = Readiness.customDriversFit(f);   // the custom drivers are Adreno drivers: no help on another GPU (its reported vendor ID)
             // PEANUTS: Android 12 (API 31/32): the app runs there, games need Android 13 (Readiness's android.sdk row fails only below 33): said plainly, in place of the rest
             boolean android12 = Build.VERSION.SDK_INT < 33 && Readiness.failed(fails, "android.sdk");
+            if (!android12 && placed && placedOnly && dev.peanuts.ui.MaliDriver.arm(f)) {
+                String maliBody = "This build uses an alternative memory management mechanism to work around the lack of placed memory support on Mali GPUs.\n\n"
+                        + "Mali support is experimental and has primarily been tested on the Mali-G925 (Dimensity 9400+).\n\n"
+                        + "Other Mali devices may experience reduced performance, graphical issues, or incompatibility.";
+                readinessDialog("Experimental Mali Support", maliBody, details(fails, warns, gpu), report, "Continue", true);
+                return;
+            }
             if (android12) m.append(android12Note(custom));   // PEANUTS
             else if (placed && dev.peanuts.ui.MaliDriver.arm(f)) m.append(dev.peanuts.ui.MaliDriver.advice(drv == null ? null : drv.label(), f));   // PEANUTS: on Mali a PanVK build with placed maps, never System (#262)
             else if (placed && drv == null && !custom) m.append(".\n\nThis GPU's own driver has no placed memory maps, so nothing is drawn: the screen stays black while the game runs. "

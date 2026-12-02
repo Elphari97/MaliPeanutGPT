@@ -29,10 +29,14 @@
   - `Auto` (`mode=2`, `115007`): `77` GPU calls (`6` batches), `335` threshold fallbacks, `56.81 FPS`, `7.45 W` — **clean rendering**.
   - `CPU` (`mode=0`, `115211`): `0` GPU calls, `55.63 FPS` *(incoming call)*, `7.31 W` — **clean rendering (protected default)**.
 
-## Phase M9B-3 — Sparse, `copy_bt`, and Alias Integration (Next on Approval)
-1. Isolate and fix the `< 65,536 px` / tail-mip artifact seen in `GPU` (`mode=1`) on FC27.
-2. Integrate `vka_bc_gpu_dispatch()` into `upload_sparse_parts()` (33,826 calls / 2.06 GB on FC27), `copy_bt()` (`to_tex`, 2,231 calls / 306.7 MB), and `mali_bc_alias_sync_locked()` (GPU-to-GPU decode eliminating `vcap_cb_run()`).
-3. Run full-match FC27 A/B (`CPU` vs `Auto`) preserving `m8b-final` (`58.72 FPS`, `5.95 W`, `87/87` profiles).
+## Phase M9B-3 — GPU BCn Correctness, Sparse/`copy_bt` Integration & Mali Notice (Completed, `m9b-3`)
+1. **Phase 0 (`GameActivity.java`)**: Updated missing-placed-memory notice on Mali staging devices to `Experimental Mali Support` / `Continue` while retaining diagnostic logs and failure checks.
+2. **Phase 1 (`vka_bc_gpu.c`)**: Fixed `< 65,536 px` / tail-mip blocky grass artifact in `GPU` mode (`mode=1`). `DM_VK_BC_VERIFY=1` confirmed exact shader output (`0` mismatches); root cause was a Mali `v1.r49p1` CSF sub-range `VkBufferMemoryBarrier` cache-line hazard on small sub-allocated `vka_scratch` ranges before `vkCmdCopyBufferToImage`. Fixed with a global `VkMemoryBarrier` (`COMPUTE_SHADER_BIT` -> `TRANSFER_BIT | HOST_BIT`) and added `test_batched_nonzero_offsets()` (`35` dispatches, `0` failures).
+3. **Phase 2–4 (`vka_tex.c`, `vka_exec.c`, `vka.h`)**: Integrated `vka_bc_gpu_dispatch()` into `upload_sparse_parts()` and `copy_bt()` (`to_tex` only) with `vka_scratch` batching and safe CPU fallback; added per-site CPU/GPU counters to `DM_VK_BC_PROF=1` (`mali_bc_alias_sync_locked()` deferred).
+4. **Device A/B (`0.7-m9b-3`, FC27 `1.0x`, `Balanced`, `60 FPS`, unplugged, `0` visual errors in all 3 modes)**:
+   - `CPU` (`mode=0`, `prep=3600`): `39,309` CPU calls (`4,536.3 ms`), `0` GPU calls, `game` `54.05 FPS`, `1% low` `9.13`, `p99` `60.28 ms`, `>40/50/66/100ms` = `107/66/28/10`.
+   - `GPU` (`mode=1`, `prep=4200`): `0` CPU calls, `37,243` GPU calls (`6,541` batches, `0` fallbacks, `487.9 ms` `gpu_rec`, `s16=0 s33=0`), `game` **`55.14 FPS`**, `1% low` **`9.36`**, `p99` **`42.42 ms`**, `>40/50/66/100ms` = **`46/22/10/8`**.
+   - `Auto` (`mode=2`, `prep=4800`, `min_px=65536`): `31,504` CPU calls (`779.4 ms`) + `3,630` GPU calls (`420.1 ms` `gpu_rec`), `game` `54.49 FPS`, `1% low` `7.87`, `p99` `44.56 ms`, `>40/50/66/100ms` = `67/33/22/13`.
 
 ## Phase M9C — Adaptive Texture Transcoding
 1. Evaluate equal-block-size native Mali compressed targets for **eligible sampled-only** textures:

@@ -372,8 +372,23 @@ static int vl_learn(VkFormat a, VkFormat b, uint32_t w, uint32_t h);
 // list under every driver, and on Qualcomm's driver, which takes no such view, the images lost UBWC and drew in strips (the file is the game's, whichever driver runs it)
 static _Thread_local int t_vl_run;
 static pthread_mutex_t g_vlmu;
+static int nvn_bc_unorm_key(int nf) {
+    switch (nf) {
+    case 0x45: return 0x41; // BC1_RGB sRGB -> UNORM
+    case 0x46: return 0x42; // BC1_RGBA sRGB -> UNORM
+    case 0x47: return 0x43; // BC2 sRGB -> UNORM
+    case 0x48: return 0x44; // BC3 sRGB -> UNORM
+    case 0x4E: return 0x4D; // BC7 sRGB -> UNORM
+    default: return nf;
+    }
+}
 static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int learn) {   // learn = 0: a diagnostic's question (vka_cap_shared), nothing learned or logged
     if (a->mem != t->mem || a->d.target != t->d.target || a->d.width != t->d.width || a->d.height != t->d.height || a->d.depth != t->d.depth || a->d.levels != t->d.levels || a->d.samples != t->d.samples) return 0;
+    int t_mali_bc = V.mali_staging && vka_bc_is_bcn(t->d.format);
+    if (a->mali_bc_dec || t_mali_bc) {
+        if (!a->mali_bc_dec || !t_mali_bc) return 0;
+        if (nvn_bc_unorm_key(a->d.format) != nvn_bc_unorm_key(t->d.format)) return 0;
+    }
     if (a->f.vk == f->vk) return 1;
     if (!(a->f.kind <= 2 && f->kind <= 2 && a->f.bpb == f->bpb && !compressed(&a->f) && !compressed(f))) return 0;
     int lv = img_lists(a, f->vk), lw = img_lists(a, f->view);

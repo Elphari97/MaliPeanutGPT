@@ -6,6 +6,7 @@
 // one object and a present through another meet. Every image stays in VK_IMAGE_LAYOUT_GENERAL after its first use: no layout tracking until the draw path needs it
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_astc_gpu.h"
 #include "vka_capture.h"
 #include "vka_poolslot.h"
 #include "../nvn/nvn_mtl.h"
@@ -98,7 +99,9 @@ static VkFormat srgb_twin(VkFormat f) {
     case VK_FORMAT_R8G8B8A8_UNORM: return VK_FORMAT_R8G8B8A8_SRGB; case VK_FORMAT_B8G8R8A8_UNORM: return VK_FORMAT_B8G8R8A8_SRGB;
     case VK_FORMAT_BC1_RGB_UNORM_BLOCK: return VK_FORMAT_BC1_RGB_SRGB_BLOCK; case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: return VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
     case VK_FORMAT_BC2_UNORM_BLOCK: return VK_FORMAT_BC2_SRGB_BLOCK; case VK_FORMAT_BC3_UNORM_BLOCK: return VK_FORMAT_BC3_SRGB_BLOCK; case VK_FORMAT_BC7_UNORM_BLOCK: return VK_FORMAT_BC7_SRGB_BLOCK;
-    default: return f >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK ? (VkFormat)(f + 1) : f;
+    default:
+        return (f >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK &&
+                ((f - VK_FORMAT_ASTC_4x4_UNORM_BLOCK) & 1) == 0) ? (VkFormat)(f + 1) : f;
     }
 }
 static VkFormat raw_unorm_twin(VkFormat f) {
@@ -106,6 +109,7 @@ static VkFormat raw_unorm_twin(VkFormat f) {
     case VK_FORMAT_R8G8B8A8_SRGB: return VK_FORMAT_R8G8B8A8_UNORM;
     case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;
     case VK_FORMAT_A8B8G8R8_SRGB_PACK32: return VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+    case VK_FORMAT_ASTC_4x4_SRGB_BLOCK: return VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
     default: return f;
     }
 }
@@ -389,6 +393,11 @@ static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int le
         if (!a->mali_bc_dec || !t_mali_bc) return 0;
         if (nvn_bc_unorm_key(a->d.format) != nvn_bc_unorm_key(t->d.format)) return 0;
     }
+    if (a->mali_astc_out) {
+        VkFormat want_astc = vka_bc_is_srgb(t->d.format) ? VK_FORMAT_ASTC_4x4_SRGB_BLOCK : VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+        if (a->f.vk == want_astc) return 1;
+        return (srgb_twin(a->f.vk) == want_astc || raw_unorm_twin(a->f.vk) == want_astc) && img_lists(a, want_astc);
+    }
     if (a->f.vk == f->vk) return 1;
     if (!(a->f.kind <= 2 && f->kind <= 2 && a->f.bpb == f->bpb && !compressed(&a->f) && !compressed(f))) return 0;
     int lv = img_lists(a, f->vk), lw = img_lists(a, f->view);
@@ -619,9 +628,28 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     if (tbuf && !VKA_ENV("DM_VK_TBUF", 1)) { VRED_ONCE("texture buffers are off (DM_VK_TBUF=0; first: serial %llu)", (unsigned long long)t->serial); return NULL; }   // the comparison switch
     if (tbuf && (f->kind >= 3 || compressed(f) || !nvn_tbuf_rows(d->width, f->bpb, 1, &tbw, &tbh, &tbrow) || tbw > V.props.limits.maxImageDimension2D || tbh > V.props.limits.maxImageDimension2D)) {
         VRED_ONCE("buffer texture serial %llu: %u elements of format %#x have no 2D-row image (first case)", (unsigned long long)t->serial, d->width, d->format); return NULL; }
+    vka_fmt f_astc_ovr;
     vka_img *im = calloc(1, sizeof *im);
     im->serial = t->serial; im->mem = t->mem; im->d = *d; im->L = t->L; im->f = *f; im->refs = 1;
-    if (V.mali_staging && vka_bc_is_bcn(d->format)) im->mali_bc_dec = 1;
+    if (V.mali_staging && vka_bc_is_bcn(d->format)) {
+        im->mali_bc_dec = 1;
+        int tex_out = VKA_ENV("DM_VK_MALI_TEX_OUTPUT", 0);
+        if (tex_out > 0) {
+            int astc_fb = M9C_FB_NONE;
+            if (tex_out == 1 && vka_astc_eligible(t, 1, &astc_fb) && vka_astc_gpu_init()) {
+                im->mali_astc_out = 1;
+                f_astc_ovr = *f;
+                f_astc_ovr.vk = vka_bc_is_srgb(d->format) ? VK_FORMAT_ASTC_4x4_SRGB_BLOCK : VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+                f_astc_ovr.view = f_astc_ovr.vk;
+                f_astc_ovr.bw = 4; f_astc_ovr.bh = 4; f_astc_ovr.bpb = 16;
+                f = &f_astc_ovr;
+                im->f = f_astc_ovr;
+            } else {
+                extern void vka_astc_prof_ineligible(int reason);
+                vka_astc_prof_ineligible(astc_fb != M9C_FB_NONE ? astc_fb : M9C_FB_NO_CAP);
+            }
+        }
+    }
     im->last_frame = vka_frame();
     im->last_fence = vka_fence_last();
     int is3d = d->target == NVN_TEXTURE_TARGET_3D, is1d = d->target == NVN_TEXTURE_TARGET_1D || d->target == NVN_TEXTURE_TARGET_1D_ARRAY;
@@ -783,6 +811,10 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     if (im->mali_bc_dec && im->bytes) {
         extern void vka_bc_prof_mem_delta(int64_t delta);
         vka_bc_prof_mem_delta((int64_t)im->bytes);
+        if (im->mali_astc_out) {
+            extern void vka_astc_prof_alloc(uint64_t astc_bytes, uint32_t w, uint32_t h, uint32_t layers, uint32_t levels);
+            vka_astc_prof_alloc(im->bytes, im->w, im->h, im->layers, im->levels);
+        }
     }
     g_img_made_n++; g_img_made_b += im->bytes ? im->bytes : fresh ? mr.size : 0;   // (a zero-shared image's bytes are the shared allocation's: counted once, when it is made)
     if (mr.size >= (VkDeviceSize)(VKA_ENVF("DM_VK_BIGIMG_MB", 64.0) * 1048576.0)) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 32)   // large images, for memory walls
@@ -2568,6 +2600,15 @@ static void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, i
                 if (!dst->inited || img_pool_dead(dst) || !bc_alias_match(src, dst)) continue;
                 if (!any_bc) { vka_barrier(cb); any_bc = 1; }
                 if (dst->mali_bc_dec) {
+                    if (dst->mali_astc_out) {
+                        static _Atomic int _astc_al_fb;
+                        if (!atomic_exchange(&_astc_al_fb, 1))
+                            VLOG("M9C-D: alias sync hit ASTC texture serial=%llu (%ux%u), recreating uncompressed",
+                                 (unsigned long long)dst->serial, dst->w, dst->h);
+                        dst->mali_astc_out = 0;
+                        vka_tex_redo_img(dst);
+                        continue;
+                    }
                     if (ordered) mali_bc_alias_ordered_locked(cb, &ent, dst);
                     else mali_bc_alias_sync_locked(cb, src, dst);
                     continue;
@@ -3357,9 +3398,17 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                         uint64_t gpu_rec_ns = now_ns() - gpu_t0;
                         vka_bc_prof_gpu_note(VKA_BC_SITE_UPLOAD, t->serial, d->format, w, h, bc_piece, dec_piece, gpu_rec_ns, bc_rb_ns,
                                              (uint64_t)bc_piece + (uint64_t)dec_piece, lv == 0 && ly == 0);
-                        VkBufferImageCopy c = {s_out.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
-                        vk.vkCmdCopyBufferToImage(cb, s_out.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-                        bytes += dec_piece;
+                        if (im->mali_astc_out) {
+                            if (!vka_astc_encode_and_copy(cb, im, &s_out, lv, ly, w, h, z, 0, 0, 0, 1, &bytes)) {
+                                static _Atomic int _astc_ug_fb;
+                                if (!atomic_exchange(&_astc_ug_fb, 1))
+                                    VLOG("M9C-D: ASTC encode fallback on upload(gpu) serial=%llu %ux%u", (unsigned long long)t->serial, w, h);
+                            }
+                        } else {
+                            VkBufferImageCopy c = {s_out.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
+                            vk.vkCmdCopyBufferToImage(cb, s_out.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+                            bytes += dec_piece;
+                        }
                         if (!(cb = vka_up_point(cb))) { free(part); *nbytes = bytes; return; }
                         continue;
                     }
@@ -3373,9 +3422,17 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                     }
                     uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
                     vka_bc_prof_note(VKA_BC_SITE_UPLOAD, t->serial, d->format, w, h, bc_piece, dec_piece, bc_cpu_ns, bc_rb_ns);
-                    VkBufferImageCopy c = {s_out.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
-                    vk.vkCmdCopyBufferToImage(cb, s_out.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-                    bytes += dec_piece;
+                    if (im->mali_astc_out) {
+                        if (!vka_astc_encode_and_copy(cb, im, &s_out, lv, ly, w, h, z, 0, 0, 0, 0, &bytes)) {
+                            static _Atomic int _astc_ugf_fb;
+                            if (!atomic_exchange(&_astc_ugf_fb, 1))
+                                VLOG("M9C-D: ASTC encode fallback on upload(gpu-fb) serial=%llu %ux%u", (unsigned long long)t->serial, w, h);
+                        }
+                    } else {
+                        VkBufferImageCopy c = {s_out.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
+                        vk.vkCmdCopyBufferToImage(cb, s_out.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+                        bytes += dec_piece;
+                    }
                     if (!(cb = vka_up_point(cb))) { free(part); *nbytes = bytes; return; }
                     continue;
                 }
@@ -3394,7 +3451,8 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                 }
                 uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
                 vka_span s;
-                if (!vka_scratch(dec_piece, 16, &s)) {
+                VkDeviceSize s_align = im->mali_astc_out ? (V.sb_align ? V.sb_align : 256) : 16;
+                if (!vka_scratch(dec_piece, s_align, &s)) {
                     free(bc_linear); free(part); return;
                 }
                 uint64_t bc_cpu_t0 = now_ns();
@@ -3406,9 +3464,17 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                 uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
                 vka_bc_prof_note(VKA_BC_SITE_UPLOAD, t->serial, d->format, w, h, bc_piece, dec_piece, bc_cpu_ns, bc_rb_ns);
                 free(bc_linear);
-                VkBufferImageCopy c = {s.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
-                vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-                bytes += dec_piece;
+                if (im->mali_astc_out) {
+                    if (!vka_astc_encode_and_copy(cb, im, &s, lv, ly, w, h, z, 0, 0, 0, 0, &bytes)) {
+                        static _Atomic int _astc_uc_fb;
+                        if (!atomic_exchange(&_astc_uc_fb, 1))
+                            VLOG("M9C-D: ASTC encode fallback on upload(cpu) serial=%llu %ux%u", (unsigned long long)t->serial, w, h);
+                    }
+                } else {
+                    VkBufferImageCopy c = {s.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
+                    vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+                    bytes += dec_piece;
+                }
                 if (!(cb = vka_up_point(cb))) { free(part); *nbytes = bytes; return; }
             } else {
                 vka_span s; if (!vka_scratch(piece, 16, &s)) { free(part); return; }
@@ -5779,24 +5845,41 @@ static void mali_bc_alias_sync_locked(VkCommandBuffer cb, vka_img *src, vka_img 
     vcap_hbuf hb = {0};
     if (!vcap_hbuf_make(&hb, total)) return;
     uint64_t bc_rb_t0 = now_ns();
-    VkCommandBuffer ocb = vcap_cb_begin();
-    if (!ocb) { vcap_hbuf_free(&hb); return; }
-    vk.vkCmdCopyImageToBuffer(ocb, src->img, VK_IMAGE_LAYOUT_GENERAL, hb.b, nreg, creg);
-    if (!vcap_cb_run(ocb)) { vcap_hbuf_free(&hb); return; }
+    vk.vkCmdCopyImageToBuffer(cb, src->img, VK_IMAGE_LAYOUT_GENERAL, hb.b, nreg, creg);
+    VkResult rb_res = vka_rp_bc_alias_readback(cb);
+    if (rb_res != VK_SUCCESS) {
+        // Fallback when cb is not the active replay CB
+        VkCommandBuffer ocb = vcap_cb_begin();
+        if (!ocb) { vcap_hbuf_free(&hb); return; }
+        vk.vkCmdCopyImageToBuffer(ocb, src->img, VK_IMAGE_LAYOUT_GENERAL, hb.b, nreg, creg);
+        if (!vcap_cb_run(ocb)) { vcap_hbuf_free(&hb); return; }
+    }
     uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
     uint64_t bc_cpu_t0 = now_ns(), bc_in_total = 0, bc_out_total = 0;
+    int dst_snorm = (dst->f.kind == 1);
     for (uint32_t l = 0; l < nreg; l++) {
         size_t slice_src_sz = (size_t)msw[l] * msh[l] * src->f.bpb;
-        size_t slice_dst_sz = (size_t)mw[l] * mh[l] * (size_t)dst_bpp;
+        size_t row_dst_sz = (size_t)mw[l] * (size_t)dst_bpp;
+        uint32_t band_blk_rows = (uint32_t)((16u * 1024u * 1024u) / (row_dst_sz * (size_t)dst_bh));
+        if (!band_blk_rows) band_blk_rows = 1u;
+        if (band_blk_rows > msh[l]) band_blk_rows = msh[l];
         for (uint32_t ly = 0; ly < dst->layers; ly++) {
-            vka_span s;
-            if (!vka_scratch(slice_dst_sz, 16, &s)) break;
-            const uint8_t *src_ptr = hb.p + off[l] + (size_t)ly * slice_src_sz;
-            vka_bc_decode(dst->d.format, src_ptr, s.ptr, mw[l], mh[l]);
-            bc_in_total += slice_src_sz;
-            bc_out_total += slice_dst_sz;
-            VkBufferImageCopy bic = {s.off, 0, 0, {dst->aspect, l, ly, 1}, {0, 0, 0}, {mw[l], mh[l], 1}};
-            vk.vkCmdCopyBufferToImage(cb, s.buf, dst->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bic);
+            const uint8_t *src_base = hb.p + off[l] + (size_t)ly * slice_src_sz;
+            for (uint32_t by0 = 0; by0 < msh[l]; by0 += band_blk_rows) {
+                uint32_t b_rows = (by0 + band_blk_rows <= msh[l]) ? band_blk_rows : (msh[l] - by0);
+                uint32_t py0 = by0 * (uint32_t)dst_bh;
+                uint32_t ph = b_rows * (uint32_t)dst_bh;
+                if (py0 + ph > mh[l]) ph = mh[l] - py0;
+                size_t band_src_sz = (size_t)msw[l] * b_rows * src->f.bpb;
+                size_t band_dst_sz = (size_t)mw[l] * ph * (size_t)dst_bpp;
+                vka_span s;
+                if (!vka_scratch(band_dst_sz, 16, &s)) break;
+                vka_bc_decode_alias(dst->d.format, src_base + (size_t)by0 * msw[l] * src->f.bpb, s.ptr, mw[l], ph, dst_snorm);
+                bc_in_total += band_src_sz;
+                bc_out_total += band_dst_sz;
+                VkBufferImageCopy bic = {s.off, 0, 0, {dst->aspect, l, ly, 1}, {0, (int32_t)py0, 0}, {mw[l], ph, 1}};
+                vk.vkCmdCopyBufferToImage(cb, s.buf, dst->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bic);
+            }
         }
     }
     uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
@@ -5943,6 +6026,7 @@ void vka_bc_prof_note(int site, uint64_t serial, int nvn_fmt, uint32_t w, uint32
     pthread_mutex_unlock(&g_bc_prof_mu);
 }
 
+static void m9c_prof_dump(void);
 static void bc_prof_dump(uint64_t prep_n) {
     if (!VKA_ENV("DM_VK_BC_PROF", 0)) return;
     pthread_mutex_lock(&g_bc_prof_mu);
@@ -6006,6 +6090,7 @@ static void bc_prof_dump(uint64_t prep_n) {
              (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_LIMITS], memory_order_relaxed),
              (unsigned long long)atomic_load_explicit(&g_bc_alias.fallback[BC_ALIAS_MEMORY], memory_order_relaxed));
     }
+    m9c_prof_dump();
 }
 
 void vka_tex_bc_prof_dump(void) { bc_prof_dump(g_m5c_prep_n); }
@@ -6018,7 +6103,129 @@ void vka_tex_bc_alias_stats(uint64_t *cpu_calls, uint64_t *gpu_calls, uint64_t *
     if (failures) *failures = atomic_load_explicit(&g_bc_alias.failures, memory_order_relaxed);
 }
 
-static _Atomic uint64_t g_m9c_fb[9];
+static _Atomic uint64_t g_m9c_fb[M9C_FB_COUNT];
+static struct {
+    _Atomic uint64_t eligible, ineligible, transcodes, repeated;
+    _Atomic uint64_t rec_ns, sync_ns;
+    _Atomic uint64_t interm_bytes, interm_peak, out_bytes;
+    _Atomic uint64_t alloc_bytes, uncomp_bytes;
+} g_m9c_prof;
+
+void vka_astc_prof_ineligible(int reason) {
+    atomic_fetch_add_explicit(&g_m9c_prof.ineligible, 1, memory_order_relaxed);
+    if (reason > M9C_FB_NONE && reason < M9C_FB_COUNT) {
+        atomic_fetch_add_explicit(&g_m9c_fb[reason], 1, memory_order_relaxed);
+    }
+}
+
+void vka_astc_prof_alloc(uint64_t astc_bytes, uint32_t w, uint32_t h, uint32_t layers, uint32_t levels) {
+    atomic_fetch_add_explicit(&g_m9c_prof.eligible, 1, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_m9c_prof.alloc_bytes, astc_bytes, memory_order_relaxed);
+    uint64_t uncomp = 0;
+    for (uint32_t lv = 0; lv < levels; lv++) {
+        uint32_t mw = (w >> lv) ? (w >> lv) : 1u;
+        uint32_t mh = (h >> lv) ? (h >> lv) : 1u;
+        uncomp += (uint64_t)mw * mh * 4u * layers;
+    }
+    atomic_fetch_add_explicit(&g_m9c_prof.uncomp_bytes, uncomp, memory_order_relaxed);
+}
+
+static void m9c_peak_interm(uint64_t bytes) {
+    uint64_t cur = atomic_load_explicit(&g_m9c_prof.interm_peak, memory_order_relaxed);
+    while (bytes > cur &&
+           !atomic_compare_exchange_weak_explicit(&g_m9c_prof.interm_peak, &cur, bytes,
+                                                  memory_order_relaxed, memory_order_relaxed)) {}
+}
+
+int vka_astc_encode_and_copy(VkCommandBuffer cb, vka_img *im,
+                             const vka_span *s_rgba, uint32_t lv, uint32_t ly,
+                             uint32_t w, uint32_t h, uint32_t z,
+                             int32_t ox, int32_t oy, int32_t oz,
+                             int gpu_src, uint64_t *bytes_out) {
+    if (!cb || !im || !im->mali_astc_out || !s_rgba || !s_rgba->buf || !w || !h || !z) return 0;
+    if ((ox & 3) || (oy & 3)) {
+        atomic_fetch_add_explicit(&g_m9c_fb[M9C_FB_USAGE], 1, memory_order_relaxed);
+        return 0;
+    }
+    uint32_t bx = (w + 3u) >> 2u, by = (h + 3u) >> 2u;
+    size_t astc_slice = (size_t)bx * by * 16u;
+    size_t astc_total = astc_slice * z;
+    size_t rgba_slice = (size_t)w * h * 4u;
+    VkDeviceSize align = V.sb_align ? V.sb_align : 256u;
+    vka_span s_astc = {0};
+    if (!vka_scratch(astc_total, align, &s_astc)) {
+        atomic_fetch_add_explicit(&g_m9c_fb[M9C_FB_SCRATCH], 1, memory_order_relaxed);
+        return 0;
+    }
+    if (gpu_src) {
+        uint64_t st0 = now_ns();
+        VkMemoryBarrier mb = {
+            VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+        };
+        vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                0, 1, &mb, 0, NULL, 0, NULL);
+        atomic_fetch_add_explicit(&g_m9c_prof.sync_ns, now_ns() - st0, memory_order_relaxed);
+    }
+    uint64_t rt0 = now_ns();
+    for (uint32_t iz = 0; iz < z; iz++) {
+        if (!vka_astc_gpu_encode_4x4(cb, s_rgba->buf, s_rgba->off + (VkDeviceSize)iz * rgba_slice, rgba_slice,
+                                     s_astc.buf, s_astc.off + (VkDeviceSize)iz * astc_slice, astc_slice,
+                                     w, h, w)) {
+            atomic_fetch_add_explicit(&g_m9c_fb[M9C_FB_DISPATCH], 1, memory_order_relaxed);
+            return 0;
+        }
+    }
+    atomic_fetch_add_explicit(&g_m9c_prof.rec_ns, now_ns() - rt0, memory_order_relaxed);
+
+    VkBufferImageCopy c = {s_astc.off, 0, 0, {im->aspect, lv, ly, 1}, {ox, oy, oz}, {w, h, z}};
+    vk.vkCmdCopyBufferToImage(cb, s_astc.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    if (bytes_out) *bytes_out += astc_total;
+
+    atomic_fetch_add_explicit(&g_m9c_prof.transcodes, 1, memory_order_relaxed);
+    if (im->track && im->stamp) {
+        atomic_fetch_add_explicit(&g_m9c_prof.repeated, 1, memory_order_relaxed);
+    }
+    uint64_t interm = (uint64_t)rgba_slice * z + (uint64_t)astc_total;
+    atomic_fetch_add_explicit(&g_m9c_prof.interm_bytes, interm, memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_m9c_prof.out_bytes, astc_total, memory_order_relaxed);
+    m9c_peak_interm(interm);
+    return 1;
+}
+
+static void m9c_prof_dump(void) {
+    int out_mode = VKA_ENV("DM_VK_MALI_TEX_OUTPUT", 0);
+    if (!VKA_ENV("DM_VK_BC_PROF", 0) && out_mode == 0) return;
+    uint64_t elig = atomic_load_explicit(&g_m9c_prof.eligible, memory_order_relaxed);
+    uint64_t inel = atomic_load_explicit(&g_m9c_prof.ineligible, memory_order_relaxed);
+    uint64_t tr = atomic_load_explicit(&g_m9c_prof.transcodes, memory_order_relaxed);
+    if (!elig && !inel && !tr) return;
+    uint64_t alloc_b = atomic_load_explicit(&g_m9c_prof.alloc_bytes, memory_order_relaxed);
+    uint64_t uncomp_b = atomic_load_explicit(&g_m9c_prof.uncomp_bytes, memory_order_relaxed);
+    double saved_mb = (uncomp_b > alloc_b) ? ((double)(uncomp_b - alloc_b) / 1048576.0) : 0.0;
+    VLOG("M9C-D astc_prof (tex_out=%d): elig=%llu inel=%llu transcodes=%llu rep=%llu rec=%.2fms sync=%.2fms interm=%.2fMB(peak=%.2fMB) out=%.2fMB alloc=%.2fMB uncomp_est=%.2fMB saved=%.2fMB fb(dis=%llu cap=%llu tgt=%llu use=%llu hdr=%llu snorm=%llu nonbc=%llu alias=%llu scr=%llu disp=%llu)",
+         out_mode, (unsigned long long)elig, (unsigned long long)inel, (unsigned long long)tr,
+         (unsigned long long)atomic_load_explicit(&g_m9c_prof.repeated, memory_order_relaxed),
+         atomic_load_explicit(&g_m9c_prof.rec_ns, memory_order_relaxed) / 1e6,
+         atomic_load_explicit(&g_m9c_prof.sync_ns, memory_order_relaxed) / 1e6,
+         atomic_load_explicit(&g_m9c_prof.interm_bytes, memory_order_relaxed) / 1048576.0,
+         atomic_load_explicit(&g_m9c_prof.interm_peak, memory_order_relaxed) / 1048576.0,
+         atomic_load_explicit(&g_m9c_prof.out_bytes, memory_order_relaxed) / 1048576.0,
+         alloc_b / 1048576.0, uncomp_b / 1048576.0, saved_mb,
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_DISABLED], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_NO_CAP], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_TARGET], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_USAGE], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_HDR], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_DATA_SNORM], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_NON_BCN], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_ALIASED], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_SCRATCH], memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m9c_fb[M9C_FB_DISPATCH], memory_order_relaxed));
+}
+
 int vka_astc_eligible(const tex_t *t, int out_mode, int *fb_reason) {
     int r = M9C_FB_NONE;
     if (out_mode <= 0 || out_mode > 3 || !V.mali_staging) { r = M9C_FB_DISABLED; goto no; }
@@ -6028,9 +6235,10 @@ int vka_astc_eligible(const tex_t *t, int out_mode, int *fb_reason) {
     if ((d->target != NVN_TEXTURE_TARGET_2D && d->target != NVN_TEXTURE_TARGET_2D_ARRAY &&
          d->target != NVN_TEXTURE_TARGET_CUBEMAP && d->target != NVN_TEXTURE_TARGET_CUBEMAP_ARRAY) ||
         d->samples > 1) { r = M9C_FB_TARGET; goto no; }
-    if (d->flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_IMAGE |
-                    NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
-                    NVN_TEXTURE_FLAGS_SPARSE)) { r = M9C_FB_USAGE; goto no; }
+    if ((d->flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_IMAGE |
+                     NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
+                     NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)) ||
+        (t->pool && pool_sparse(t->pool))) { r = M9C_FB_USAGE; goto no; }
     int nf = d->format;
     if (nf == 0x4F || nf == 0x50) { r = M9C_FB_HDR; goto no; }
     if (nf >= 0x49 && nf <= 0x4C) { r = M9C_FB_DATA_SNORM; goto no; }

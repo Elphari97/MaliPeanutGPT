@@ -312,6 +312,7 @@ typedef struct vka_img {
     int refs, inited, gpu_owned, cpu_dirty;
     int is_video;
     uint8_t mali_bc_dec;     // decoded from BCn to RGBA8 on CPU/GPU when Mali staging is active
+    uint8_t mali_astc_out;   // M9C-D: transcoded to ASTC 4x4 LDR when DM_VK_MALI_TEX_OUTPUT=1
     uint8_t gl_ahb;          // PEANUTS: the image of a GL texture's AHardwareBuffer, imported (vka_tex.c img_create_gl, vka_gl.c): GL draws its content
     uint64_t last_frame;
     uint64_t linger;         // PEANUTS: the frame a GPU-drawn image's last texture object was finalized in, kept for one of the same storage and shape (vka_tex.c linger_*); 0 = not lingering
@@ -444,8 +445,16 @@ enum {
     M9C_FB_DATA_SNORM,
     M9C_FB_NON_BCN,
     M9C_FB_ALIASED,
+    M9C_FB_SCRATCH,
+    M9C_FB_DISPATCH,
+    M9C_FB_COUNT
 };
 int vka_astc_eligible(const tex_t *t, int out_mode, int *fb_reason);
+int vka_astc_encode_and_copy(VkCommandBuffer cb, vka_img *im,
+                             const vka_span *s_rgba, uint32_t lv, uint32_t ly,
+                             uint32_t w, uint32_t h, uint32_t z,
+                             int32_t ox, int32_t oy, int32_t oz,
+                             int gpu_src, uint64_t *bytes_out);
 #define vka_img_written(im) vka_img_written_at(im, -1, __FILE_NAME__, __LINE__)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
 #define vka_img_written_rect(im, lv, l0, nl, x, y, w, h) vka_img_written_rect_at(im, -1, lv, l0, nl, x, y, w, h, __FILE_NAME__, __LINE__)   // PEANUTS
 #define vka_img_color_written(im, lv) vka_img_written_at(im, (int)(lv), __FILE_NAME__, __LINE__)

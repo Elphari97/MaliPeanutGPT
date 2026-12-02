@@ -1,5 +1,10 @@
 # Changelog (Mali-G925 Port)
 
+## `m9c-d-astc4x4-smoke-validated` — M9C-D Experimental ASTC 4x4 Runtime Integration (Gate 3)
+- **Experimental ASTC 4x4 Pipeline (`vka_tex.c`, `vka_exec.c`, `vka.h`, `DM_VK_MALI_TEX_OUTPUT=0` default)**: Integrated `vka_astc_encode_and_copy()` into `upload_()` and `copy_bt()`, preserving `CPU/GPU/Auto` BCn decoder independence, zero CPU readback on GPU decode, `srgb_twin()`/`raw_unorm_twin()` ASTC support, and `M9C-B` eligibility exclusions.
+- **Legacy Alias OFF Correctness Fix (`vka_tex.c` `mali_bc_alias_sync_locked`)**: Switched readback from separate `vcap_cb_begin()` to in-order `cb` + `vka_rp_bc_alias_readback(cb)` with `<= 16 MiB` row-band chunking and `vka_bc_decode_alias()` (**7/7 PASS** on `DM_VK_BC_ALIAS_TEST=1` with `DM_VK_MALI_BC_ALIAS=0`).
+- **Instrumentation & Smoke Validation (`M9C-D astc_prof`, `0.8-m9c-d-test`, `FE5DE197...`, `153/153`)**: FC27 smoke test on Xiaomi 15T Pro reduced peak BCn VRAM by **`-73.6%`** (`286.7 -> 75.6 MB`), `1,467` ASTC transcodes (`169.39 MB` saved, `3.79 ms` CPU rec, `0` fallbacks, `60.01 FPS`, `0` crashes).
+
 ## `m9c-c-astc4x4-validated` — M9C-C Standalone GPU ASTC 4x4 Encoder (Gate 2)
 - **Portable ASTC 4x4 Compute Shader (`dm/gfx/vk_android/astc_spv/astc_4x4.comp`, `astc_4x4_spv.h`)**: Adapted Lee Gao's MIT `bcn_layer` v3 AABB + `QUANT_16` + BISE trit packing to portable GLSL 450 (`OpCapability Shader` only) with non-4-aligned edge clamping and `src_stride_px` support (`glslc` + `spirv-opt` + `spirv-val` verified).
 - **Standalone Encoder & Hardware/Software Selftest (`vka_astc_gpu.c/.h`, `astc_ref_dec.c/.h`, `astc_sample_test.comp`, `DM_VK_ASTC_TEST=1`)**: Added `vka_astc_gpu_encode_4x4()` and `vka_astc_gpu_selftest()` verifying independent software ASTC decode (`astc_decode_ldr`), Mali hardware ASTC TMU sampling (`texelFetch`), and GPU timestamp benchmarks (`64x64..4096x4096`).

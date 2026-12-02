@@ -1466,7 +1466,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         int fb_reason = 0;
         int want_gpu = vka_bc_gpu_want(im, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height, &fb_reason);
         vka_span s_in = {0}, s_dec = {0};
-        int use_gpu = 0;
+        int use_gpu = 0, used_gpu_dec = 0;
         if (want_gpu) {
             VkDeviceSize align = V.sb_align ? V.sb_align : 256;
             if (vka_scratch(packed_total, align, &s_in) && vka_scratch(dec_span, align, &s_dec)) {
@@ -1504,6 +1504,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
                                      packed_total, dec_span, gpu_rec_ns, bc_rb_ns,
                                      (uint64_t)packed_total + (uint64_t)dec_span, 1);
                 decoded_on_gpu = 1;
+                used_gpu_dec = 1;
             } else {
                 vka_bc_prof_fb(5); // dispatch_fail
             }
@@ -1519,7 +1520,8 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
                                  packed_total, dec_span, bc_cpu_ns, bc_rb_ns);
             }
         } else {
-            if (!vka_scratch(dec_span, 16, &s_dec)) {
+            VkDeviceSize dec_align = im->mali_astc_out ? (V.sb_align ? V.sb_align : 256) : 16;
+            if (!vka_scratch(dec_span, dec_align, &s_dec)) {
                 free(bc_src);
                 return;
             }
@@ -1543,17 +1545,37 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
                              packed_total, dec_span, bc_cpu_ns, bc_rb_ns);
         }
 
-        VkBufferImageCopy rg[64]; int n = 0;
-        for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++) {
-            VkDeviceSize off = s_dec.off + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
-            rg[n++] = (VkBufferImageCopy){
-                off, 0, 0,
-                {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1},
-                {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0},
-                {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}
-            };
+        if (im->mali_astc_out && !is3d) {
+            for (int z = 0; z < nz; z++) {
+                vka_span s_slice = s_dec;
+                s_slice.off = s_dec.off + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
+                s_slice.ptr = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
+                if (!vka_astc_encode_and_copy(g_cb, im, &s_slice, lv,
+                                              l0 + (uint32_t)c->r.zoffset + (uint32_t)z,
+                                              (uint32_t)c->r.width, (uint32_t)c->r.height, 1,
+                                              c->r.xoffset, c->r.yoffset, 0,
+                                              used_gpu_dec && z == 0, NULL)) {
+                    static _Atomic int _astc_cbt_fb;
+                    if (!atomic_exchange(&_astc_cbt_fb, 1))
+                        VLOG("M9C-D: copy_bt ASTC fallback serial=%llu %ux%u", (unsigned long long)im->serial, c->r.width, c->r.height);
+                    im->mali_astc_out = 0;
+                    vka_tex_redo_img(im);
+                    break;
+                }
+            }
+        } else {
+            VkBufferImageCopy rg[64]; int n = 0;
+            for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++) {
+                VkDeviceSize off = s_dec.off + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
+                rg[n++] = (VkBufferImageCopy){
+                    off, 0, 0,
+                    {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1},
+                    {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0},
+                    {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}
+                };
+            }
+            vk.vkCmdCopyBufferToImage(g_cb, s_dec.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg);
         }
-        vk.vkCmdCopyBufferToImage(g_cb, s_dec.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)n, rg);
         vka_img_written(im);
         g_stat_ops++;
         mali_xfer_barrier(g_cb);

@@ -276,12 +276,22 @@ static void fill_pattern(uint8_t *rgba, uint32_t w, uint32_t h, uint32_t stride,
                 p[3] = (x == y) ? 0 : 255;
                 break;
             }
-            default: { // deterministic pseudo-natural texture
+            case 6: { // deterministic uncorrelated noise texture
                 uint32_t h32 = (x * 73856093u) ^ (y * 19349663u) ^ 0x9e3779b9u;
                 p[0] = (uint8_t)(64 + ((x * 127u) / (w ? w : 1u)) + (h32 & 31u));
                 p[1] = (uint8_t)(48 + ((y * 159u) / (h ? h : 1u)) + ((h32 >> 8) & 31u));
                 p[2] = (uint8_t)(80 + (((x + y) * 95u) / (w + h ? w + h : 1u)) + ((h32 >> 16) & 31u));
                 p[3] = ((h32 >> 24) & 3u) ? 255 : (uint8_t)(64 + ((h32 >> 20) & 127u));
+                break;
+            }
+            default: { // correlated natural-like surface (smooth shading + macro/micro detail)
+                float fx = (float)x / (float)(w > 1u ? w - 1u : 1u);
+                float fy = (float)y / (float)(h > 1u ? h - 1u : 1u);
+                float wave = 0.5f + 0.35f * sinf(fx * 18.0f + fy * 12.0f) + 0.15f * cosf(fx * 42.0f - fy * 31.0f);
+                p[0] = (uint8_t)(40.0f + 170.0f * wave * (0.4f + 0.6f * fx));
+                p[1] = (uint8_t)(60.0f + 165.0f * wave * (0.3f + 0.7f * fy));
+                p[2] = (uint8_t)(30.0f + 140.0f * (1.0f - 0.5f * wave));
+                p[3] = 255;
                 break;
             }
             }
@@ -296,20 +306,33 @@ typedef struct {
     VkSampler samp;
 } hw_samp_ctx_t;
 
+static uint8_t srgb_to_lin_u8(uint8_t v) {
+    float s = (float)v / 255.0f;
+    float l = (s <= 0.04045f) ? (s / 12.92f) : powf((s + 0.055f) / 1.055f, 2.4f);
+    int out = (int)lroundf(l * 255.0f);
+    return (uint8_t)(out < 0 ? 0 : (out > 255 ? 255 : out));
+}
+
+static int cmp_dbl(const void *a, const void *b) {
+    double da = *(const double *)a, db = *(const double *)b;
+    return (da > db) - (da < db);
+}
+
 static int hw_sample_astc_verify(VkCommandPool cp, VkFence f, PFN_vkFreeCommandBuffers p_free_cb,
                                  hw_samp_ctx_t *hs, VkBuffer astc_buf, VkDeviceSize astc_sz,
-                                 uint32_t w, uint32_t h, const uint8_t *sw_dec, int *max_diff_out) {
+                                 uint32_t w, uint32_t h, int srgb, const uint8_t *sw_dec, int *max_diff_out) {
     *max_diff_out = -1;
     VkImage img = VK_NULL_HANDLE;
     VkDeviceMemory imem = VK_NULL_HANDLE;
     VkImageView iv = VK_NULL_HANDLE;
     astc_test_buf_t out_b = {0};
     int ok = 0;
+    VkFormat vk_fmt = srgb ? VK_FORMAT_ASTC_4x4_SRGB_BLOCK : VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
 
     VkImageCreateInfo ici = {
         VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_2D,
-        .format = VK_FORMAT_ASTC_4x4_UNORM_BLOCK,
+        .format = vk_fmt,
         .extent = {w, h, 1},
         .mipLevels = 1,
         .arrayLayers = 1,
@@ -333,7 +356,7 @@ static int hw_sample_astc_verify(VkCommandPool cp, VkFence f, PFN_vkFreeCommandB
         VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = img,
         .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = VK_FORMAT_ASTC_4x4_UNORM_BLOCK,
+        .format = vk_fmt,
         .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
     };
     if (vk.vkCreateImageView(V.dev, &ivci, NULL, &iv)) goto done;
@@ -409,11 +432,12 @@ static int hw_sample_astc_verify(VkCommandPool cp, VkFence f, PFN_vkFreeCommandB
         int max_d = 0;
         size_t n_bytes = (size_t)w * h * 4u;
         for (size_t i = 0; i < n_bytes; i++) {
-            int d = abs((int)out_b.ptr[i] - (int)sw_dec[i]);
+            uint8_t ref_v = (srgb && (i & 3u) != 3u) ? srgb_to_lin_u8(sw_dec[i]) : sw_dec[i];
+            int d = abs((int)out_b.ptr[i] - (int)ref_v);
             if (d > max_d) max_d = d;
         }
         *max_diff_out = max_d;
-        ok = (max_d <= 1);
+        ok = (max_d <= (srgb ? 2 : 1));
     }
     if (p_free_cb) p_free_cb(V.dev, cp, 1, &cb);
 
@@ -452,10 +476,25 @@ int vka_astc_gpu_selftest(void) {
     if (vk.vkCreateFence(V.dev, &fi, NULL, &f)) { p_destroy_cp(V.dev, cp, NULL); return 4; }
 
     VkQueryPool qp = VK_NULL_HANDLE;
-    if (p_create_qp && V.props.limits.timestampPeriod > 0.0f) {
+    uint32_t ts_valid_bits = 0;
+    if (vk.vkGetPhysicalDeviceQueueFamilyProperties) {
+        uint32_t qfc = 0;
+        vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &qfc, NULL);
+        if (qfc > 0 && V.qf < qfc) {
+            VkQueueFamilyProperties *qfp = (VkQueueFamilyProperties *)calloc(qfc, sizeof *qfp);
+            if (qfp) {
+                vk.vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &qfc, qfp);
+                ts_valid_bits = qfp[V.qf].timestampValidBits;
+                free(qfp);
+            }
+        }
+    }
+    if (p_create_qp && V.props.limits.timestampPeriod > 0.0f && ts_valid_bits > 0) {
         VkQueryPoolCreateInfo qpi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2};
         p_create_qp(V.dev, &qpi, NULL, &qp);
     }
+    VLOG("M9C-D ASTC_TIMER: timestampPeriod=%.4fns timestampValidBits=%u queryPool=%d",
+         V.props.limits.timestampPeriod, ts_valid_bits, qp != VK_NULL_HANDLE);
 
     // Initialize hardware ASTC sampler pipeline
     hw_samp_ctx_t hs = {0};
@@ -496,7 +535,8 @@ int vka_astc_gpu_selftest(void) {
         {"grad_rgba_128",   128, 128, 128, 4, 0, 1},
         {"checker_128",     128, 128, 128, 5, 0, 1},
         {"natural_256",     256, 256, 256, 6, 0, 1},
-        {"srgb_grad_64",    64,  64,  64,  3, 1, 0},
+        {"corr_natural_256",256, 256, 256, 7, 0, 1},
+        {"srgb_grad_64",    64,  64,  64,  3, 1, 1},
         {"odd_1x1",         1,   1,   1,   6, 0, 1},
         {"odd_2x2",         2,   2,   2,   4, 0, 1},
         {"odd_3x3",         3,   3,   3,   5, 0, 1},
@@ -556,7 +596,7 @@ int vka_astc_gpu_selftest(void) {
         int hw_diff = -1;
         int hw_pass = 1;
         if (tc->hw_verify && hs_ok) {
-            hw_pass = hw_sample_astc_verify(cp, f, p_free_cb, &hs, out_b.buf, dst_sz, tc->w, tc->h, sw_dec, &hw_diff);
+            hw_pass = hw_sample_astc_verify(cp, f, p_free_cb, &hs, out_b.buf, dst_sz, tc->w, tc->h, tc->srgb, sw_dec, &hw_diff);
         }
 
         int pass = (invalid == 0) && hw_pass;
@@ -605,7 +645,7 @@ int vka_astc_gpu_selftest(void) {
                 astc_metrics_t m = {0};
                 compute_metrics(in_b.ptr, sw_dec, w, h, &m);
                 int hw_diff = -1;
-                int hw_ok = hs_ok ? hw_sample_astc_verify(cp, f, p_free_cb, &hs, out_b.buf, dst_sz, w, h, sw_dec, &hw_diff) : 1;
+                int hw_ok = hs_ok ? hw_sample_astc_verify(cp, f, p_free_cb, &hs, out_b.buf, dst_sz, w, h, 0, sw_dec, &hw_diff) : 1;
                 if (inv || !hw_ok) fails++;
                 VLOG("M9C-C ASTC_SELFTEST [bcn_%s->ASTC4x4] 64x64: %s invalid=%d PSNR=%.2fdB SSIM=%.4f MAE=%.2f maxErr=%d hwDiff=%d",
                      bc_names[bi], (inv == 0 && hw_ok) ? "PASS" : "FAIL", inv, m.psnr_db, m.ssim, m.mae, m.max_err, hw_diff);
@@ -635,11 +675,13 @@ int vka_astc_gpu_selftest(void) {
             tbuf_free(&in_b); tbuf_free(&out_b);
             continue;
         }
-        fill_pattern(in_b.ptr, dim, dim, dim, 6);
+        fill_pattern(in_b.ptr, dim, dim, dim, 7);
 
-        double cpu_rec_sum_ms = 0.0, gpu_sum_ms = 0.0, gpu_min_ms = 1e9;
-        const int iters = 3;
-        for (int it = -1; it < iters; it++) {
+        enum { BENCH_ITERS = 11 };
+        double rec_ms[BENCH_ITERS], gpu_ms_arr[BENCH_ITERS], e2e_ms_arr[BENCH_ITERS];
+        int ts_ok_cnt = 0;
+        for (int it = -1; it < BENCH_ITERS; it++) {
+            memset(out_b.ptr, 0, (size_t)dst_sz);
             VkCommandBuffer cb = VK_NULL_HANDLE;
             VkCommandBufferAllocateInfo cai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = cp, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
             vk.vkAllocateCommandBuffers(V.dev, &cai, &cb);
@@ -662,27 +704,51 @@ int vka_astc_gpu_selftest(void) {
             vk.vkWaitForFences(V.dev, 1, &f, VK_TRUE, 5000000000ull);
             uint64_t w1 = astc_now_ns();
 
+            double e2e_ms = (double)(w1 - r0) / 1e6;
             double gpu_ms = (double)(w1 - w0) / 1e6;
             if (qp && p_get_qp) {
                 uint64_t ts[2] = {0, 0};
                 if (!p_get_qp(V.dev, qp, 0, 2, sizeof ts, ts, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT)) {
-                    gpu_ms = ((double)(ts[1] - ts[0]) * (double)V.props.limits.timestampPeriod) / 1e6;
+                    uint64_t mask = (ts_valid_bits >= 64) ? ~0ull : ((1ull << ts_valid_bits) - 1ull);
+                    uint64_t dt = (ts[1] - ts[0]) & mask;
+                    gpu_ms = ((double)dt * (double)V.props.limits.timestampPeriod) / 1e6;
+                    if (it >= 0) ts_ok_cnt++;
                 }
             }
             if (it >= 0) {
-                cpu_rec_sum_ms += (double)(r1 - r0) / 1e6;
-                gpu_sum_ms += gpu_ms;
-                if (gpu_ms < gpu_min_ms) gpu_min_ms = gpu_ms;
+                rec_ms[it] = (double)(r1 - r0) / 1e6;
+                gpu_ms_arr[it] = gpu_ms;
+                e2e_ms_arr[it] = e2e_ms;
             }
             if (p_free_cb) p_free_cb(V.dev, cp, 1, &cb);
         }
-        double gpu_avg_ms = gpu_sum_ms / iters;
-        double cpu_rec_ms = cpu_rec_sum_ms / iters;
-        double mpix_s = (gpu_avg_ms > 0.0) ? (((double)dim * dim / 1e6) / (gpu_avg_ms / 1000.0)) : 0.0;
-        double in_mbs = (gpu_avg_ms > 0.0) ? (((double)src_sz / (1024.0 * 1024.0)) / (gpu_avg_ms / 1000.0)) : 0.0;
-        VLOG("M9C-C ASTC_BENCH %ux%u: cpuRec=%.3fms gpuAvg=%.3fms gpuMin=%.3fms %.1fMPix/s %.1fMB/s(in) tempBuf=%.2fMB(in)+%.2fMB(out)",
-             dim, dim, cpu_rec_ms, gpu_avg_ms, gpu_min_ms, mpix_s, in_mbs,
-             (double)src_sz / (1024.0 * 1024.0), (double)dst_sz / (1024.0 * 1024.0));
+        // Verify all output blocks were actually written & are valid ASTC blocks
+        uint32_t total_blks = (dim / 4u) * (dim / 4u);
+        uint32_t inv_blks = 0, zero_blks = 0;
+        uint8_t blk_rgba[64];
+        for (uint32_t k = 0; k < total_blks; k++) {
+            const uint8_t *bp = out_b.ptr + (size_t)k * 16u;
+            uint64_t lo = *(const uint64_t *)bp, hi = *(const uint64_t *)(bp + 8);
+            if (lo == 0 && hi == 0) zero_blks++;
+            if (!astc_decode_block(bp, 4, 4, false, blk_rgba)) inv_blks++;
+        }
+        if (inv_blks || zero_blks) fails++;
+
+        qsort(rec_ms, BENCH_ITERS, sizeof(double), cmp_dbl);
+        qsort(gpu_ms_arr, BENCH_ITERS, sizeof(double), cmp_dbl);
+        qsort(e2e_ms_arr, BENCH_ITERS, sizeof(double), cmp_dbl);
+        double gpu_med = gpu_ms_arr[BENCH_ITERS / 2];
+        double gpu_p95 = gpu_ms_arr[BENCH_ITERS - 1]; // 11 samples: max ~ p95+
+        double gpu_max = gpu_ms_arr[BENCH_ITERS - 1];
+        double rec_med = rec_ms[BENCH_ITERS / 2];
+        double e2e_med = e2e_ms_arr[BENCH_ITERS / 2];
+        double mib_in = (double)src_sz / (1024.0 * 1024.0);
+        double gpu_mibs = (gpu_med > 0.0) ? (mib_in / (gpu_med / 1000.0)) : 0.0;
+        double e2e_mibs = (e2e_med > 0.0) ? (mib_in / (e2e_med / 1000.0)) : 0.0;
+        VLOG("M9C-D ASTC_BENCH %ux%u (ts=%d/%d blks=%u inv=%u zero=%u): cpuRecMed=%.3fms gpuMed=%.3fms gpuP95=%.3fms gpuMax=%.3fms e2eMed=%.3fms gpu=%.1fMiB/s e2e=%.1fMiB/s temp=%.2f+%.2fMiB",
+             dim, dim, ts_ok_cnt, BENCH_ITERS, total_blks, inv_blks, zero_blks,
+             rec_med, gpu_med, gpu_p95, gpu_max, e2e_med, gpu_mibs, e2e_mibs,
+             mib_in, (double)dst_sz / (1024.0 * 1024.0));
         tbuf_free(&in_b);
         tbuf_free(&out_b);
     }

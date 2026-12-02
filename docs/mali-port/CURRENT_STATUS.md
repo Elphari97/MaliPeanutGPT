@@ -1,6 +1,9 @@
 # Current Status
 
 - **Branch**: `m9b4-gemini-rework` (cleanly reimplemented from `m9u-0110-validated` / `d1f6faef`; Codex RC2 archived on `m9b4-operation-alias` / `archive-m9b4-codex-rc2`; `m8b-final` preserved at `e4ae538e`)
+- **M9B-4 Internal Release (`0.7-alias-testing`, `v0.7-alias-testing`)**: **Completed & Uploaded**
+  - Added per-game **BCn Alias (Experimental)** setting immediately below **BCn Decoder** (`Prefs.java`, `GameSettings.java`, `GameActivity.java`, default `OFF` -> `DM_VK_MALI_BC_ALIAS=0`, `ON` -> `DM_VK_MALI_BC_ALIAS=1`, preserving `env.txt` overrides and decoder independence).
+  - Built & verified [MaliPeanutGPT-0.7 - Alias Testing.apk](file:///d:/malipeanutgpt/.mali-dev/artifacts/MaliPeanutGPT-0.7%20-%20Alias%20Testing.apk) (`dev.nxnative.peanutmali.m7a.fullstack`, `114,917,497` B, SHA-256 `A193AD9DA002170B71F939B4CAE28D51DDC41B558E7AC921B66E0557C8B42743`, `153/153` profiles/seeds, `verify_apk.py PASS`), uploaded to Google Drive `debug` (`1mEnyHhEPvRGTxKjxiGYJqIFYuEVhsF-9`, file ID `1zsmoad4Z5F0egfI5EcZ3kKuW7L0jBzNI`).
 - **M9B-4 Operation Alias (GPU BCn Alias Synchronization — Gemini Native)**: **Completed & Device-Verified (`0.7-m9b4-gemini-rc1`, `153/153` profiles, SHA-256 `49028D6D...`)**
   - Implemented ordered same-CB copy-decode-copy GPU/CPU/Auto alias synchronization (`mali_bc_alias_ordered_locked()` in `vka_tex.c`, `vka_bc_alias.h`, `vka_bc_decode_alias()` in `vka_bc_dec.cpp`, `vka_rp_bc_alias_readback()` in `vka_exec.c`, bindless pool matching in `vka_draw.c`), gated behind `DM_VK_MALI_BC_ALIAS=0` (default OFF).
   - Fixed genuine Mali texture-cache bug caught by `bc7_32x32`: added `nvn_bc_unorm_key()` to `same_shape()` (`vka_tex.c`) so distinct BCn formats mapping to `RGBA8_UNORM` (`BC3` vs `BC7`) cannot alias over shared guest memory.

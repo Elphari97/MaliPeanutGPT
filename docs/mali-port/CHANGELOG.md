@@ -1,5 +1,9 @@
 # Changelog (Mali-G925 Port)
 
+## `0.7-alias-testing` — M9B-4 Internal Release: Alias Testing (`v0.7-alias-testing`)
+- **Per-Game Settings UI (`Prefs.java`, `GameSettings.java`, `GameActivity.java`)**: Added **BCn Alias (Experimental)** (`OFF (Default)` -> `DM_VK_MALI_BC_ALIAS=0`, `ON` -> `DM_VK_MALI_BC_ALIAS=1`) immediately below **BCn Decoder**, preserving decoder independence and `env.txt` override priority.
+- **Internal APK & Upload**: Built `MaliPeanutGPT-0.7 - Alias Testing.apk` (`dev.nxnative.peanutmali.m7a.fullstack`, `114,917,497` B, SHA-256 `A193AD9DA002170B71F939B4CAE28D51DDC41B558E7AC921B66E0557C8B42743`, `153/153` profiles/seeds, `verify_apk.py PASS`), uploaded to Google Drive `debug` (`1zsmoad4Z5F0egfI5EcZ3kKuW7L0jBzNI`).
+
 ## `0.7-m9b4-gemini-rc1` — M9B-4 Operation Alias: GPU BCn Alias Synchronization (`m9b4-gemini-validated`)
 - **Ordered GPU/CPU/Auto Alias Sync (`vka_tex.c`, `vka_bc_alias.h`, `vka_bc_dec.cpp`, `vka_exec.c`, `vka_draw.c`)**: Added `mali_bc_alias_ordered_locked()` behind `DM_VK_MALI_BC_ALIAS=0` (default OFF) with `vka_bc_alias_clip()` dirty-rect geometry, `vka_bc_gpu_dispatch()` batching, WAW overlap barriers, explicit `TRANSFER_WRITE -> HOST_READ` fallback (`vka_rp_bc_alias_readback`), and bindless pool matching.
 - **Mali Texture-Cache Aliasing Guard (`vka_tex.c`)**: Added `nvn_bc_unorm_key()` to `same_shape()` preventing cross-format reuse (`BC3` vs `BC7` over shared guest memory).

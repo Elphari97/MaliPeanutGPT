@@ -654,6 +654,14 @@ final class Prefs {
         of(c).edit().putInt(gameKey("bcn_decoder", titleId), v).commit();
     }
 
+    // M9B-4: Per-game BCn Alias (Experimental) (false=OFF default, true=ON ordered alias sync)
+    static boolean bcnAlias(Context c, String titleId) {
+        return of(c).getBoolean(gameKey("bcn_alias", titleId), false);
+    }
+    static void bcnAlias(Context c, String titleId, boolean on) {
+        of(c).edit().putBoolean(gameKey("bcn_alias", titleId), on).commit();
+    }
+
     /** Whether the launcher takes the adb control commands of the intents that start it (AdbControl: add a game, start Prepare, install or pick a GPU driver, export or
      *  import a pack; android/TESTING.md): a test build always; a play or release build only while Settings › Help › ADB control (debug) is on, off by default */
     // PEANUTS: the Peanuts Native release counts as a release here too. It is built with -PnxApp=peanuts, which made it a "test build" for this gate: its exported

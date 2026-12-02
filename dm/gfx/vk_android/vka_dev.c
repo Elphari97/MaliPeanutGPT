@@ -341,6 +341,34 @@ static int init_once(void) {
       else V.mali_staging = (!V.placed && !V.fd_alias && pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY);
       if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (%s)", (mali_env && *mali_env) ? "DM_VK_MALI_STAGING=1" : "default for ARM Mali");
       if (f2.features.robustBufferAccess) VLOG("Mali robustBufferAccess enabled (DM_VK_MALI_ROBUST_ACCESS=1)"); }
+    V.astc_ldr = f2.features.textureCompressionASTC_LDR ? 1 : 0;
+    V.astc_caps = 0;
+    if (V.astc_ldr && vk.vkGetPhysicalDeviceFormatProperties && vk.vkGetPhysicalDeviceImageFormatProperties) {
+        static const struct { uint32_t bit; VkFormat u, s; } k_astc[3] = {
+            {VKA_ASTC_4X4, VK_FORMAT_ASTC_4x4_UNORM_BLOCK, VK_FORMAT_ASTC_4x4_SRGB_BLOCK},
+            {VKA_ASTC_6X6, VK_FORMAT_ASTC_6x6_UNORM_BLOCK, VK_FORMAT_ASTC_6x6_SRGB_BLOCK},
+            {VKA_ASTC_8X8, VK_FORMAT_ASTC_8x8_UNORM_BLOCK, VK_FORMAT_ASTC_8x8_SRGB_BLOCK},
+        };
+        const VkFormatFeatureFlags req = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                         VK_FORMAT_FEATURE_TRANSFER_DST_BIT |
+                                         VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        for (int i = 0; i < 3; i++) {
+            VkFormatProperties p0 = {0}, p1 = {0};
+            VkImageFormatProperties i0 = {0}, i1 = {0};
+            vk.vkGetPhysicalDeviceFormatProperties(V.pd, k_astc[i].u, &p0);
+            vk.vkGetPhysicalDeviceFormatProperties(V.pd, k_astc[i].s, &p1);
+            if ((p0.optimalTilingFeatures & req) == req && (p1.optimalTilingFeatures & req) == req &&
+                vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, k_astc[i].u, VK_IMAGE_TYPE_2D,
+                    VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 0, &i0) == VK_SUCCESS &&
+                vk.vkGetPhysicalDeviceImageFormatProperties(V.pd, k_astc[i].s, VK_IMAGE_TYPE_2D,
+                    VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, 0, &i1) == VK_SUCCESS) {
+                V.astc_caps |= k_astc[i].bit;
+            }
+        }
+        if (V.mali_staging)
+            VLOG("Mali ASTC LDR capabilities: feature=%d 4x4=%d 6x6=%d 8x8=%d",
+                 V.astc_ldr, !!(V.astc_caps & VKA_ASTC_4X4), !!(V.astc_caps & VKA_ASTC_6X6), !!(V.astc_caps & VKA_ASTC_8X8));
+    }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
     VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");

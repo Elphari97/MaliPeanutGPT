@@ -6018,6 +6018,39 @@ void vka_tex_bc_alias_stats(uint64_t *cpu_calls, uint64_t *gpu_calls, uint64_t *
     if (failures) *failures = atomic_load_explicit(&g_bc_alias.failures, memory_order_relaxed);
 }
 
+static _Atomic uint64_t g_m9c_fb[9];
+int vka_astc_eligible(const tex_t *t, int out_mode, int *fb_reason) {
+    int r = M9C_FB_NONE;
+    if (out_mode <= 0 || out_mode > 3 || !V.mali_staging) { r = M9C_FB_DISABLED; goto no; }
+    if (!t) { r = M9C_FB_TARGET; goto no; }
+    if (!(V.astc_caps & (1u << (out_mode - 1)))) { r = M9C_FB_NO_CAP; goto no; }
+    const nvn_texdesc *d = &t->d;
+    if ((d->target != NVN_TEXTURE_TARGET_2D && d->target != NVN_TEXTURE_TARGET_2D_ARRAY &&
+         d->target != NVN_TEXTURE_TARGET_CUBEMAP && d->target != NVN_TEXTURE_TARGET_CUBEMAP_ARRAY) ||
+        d->samples > 1) { r = M9C_FB_TARGET; goto no; }
+    if (d->flags & (NVN_TEXTURE_FLAGS_DISPLAY | NVN_TEXTURE_FLAGS_IMAGE |
+                    NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET |
+                    NVN_TEXTURE_FLAGS_SPARSE)) { r = M9C_FB_USAGE; goto no; }
+    int nf = d->format;
+    if (nf == 0x4F || nf == 0x50) { r = M9C_FB_HDR; goto no; }
+    if (nf >= 0x49 && nf <= 0x4C) { r = M9C_FB_DATA_SNORM; goto no; }
+    if (!vka_bc_is_bcn(nf)) { r = M9C_FB_NON_BCN; goto no; }
+    if (t->mem) {
+        int lk;
+        for (vka_img *o = live_first(t->mem, &lk); o; o = live_next(o, t->mem, &lk)) {
+            if (!o->mali_bc_dec && !compressed(&o->f) && (o->gpu_owned || o->w == (d->width + 3u) / 4u)) {
+                r = M9C_FB_ALIASED; goto no;
+            }
+        }
+    }
+    if (fb_reason) *fb_reason = M9C_FB_NONE;
+    return 1;
+no:
+    if (r > 0 && r < 9) atomic_fetch_add_explicit(&g_m9c_fb[r], 1, memory_order_relaxed);
+    if (fb_reason) *fb_reason = r;
+    return 0;
+}
+
 static void m5c_tstat_note(const vka_img *im, uint64_t bytes, int is_gw) {
     if (!V.mali_staging || !im) return;
     int slot = -1;

@@ -121,6 +121,7 @@ typedef struct {
     // feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (android/README.md "Custom GPU drivers")
     int driver_id;
     int qcom_old;                                   // Qualcomm's own driver before 512.800 (512.676 on the Adreno 740): per-driver defaults key on it (vka_dev.c DM_VK_VIN_DYN, vka_pso.c DM_VK_PREWARM)
+    int astc_ldr; uint32_t astc_caps;               // M9C-B: textureCompressionASTC_LDR and VKA_ASTC_{4X4,6X6,8X8} format support bitmask
     VkDeviceSize ub_align, sb_align, ub_range, sb_range;
     VkDeviceSize placed_align, max_alloc;
     uint32_t guest_type, local_type, upload_type;   // guest RAM (DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT|HOST_CACHED, or the nearest), images, upload arenas
@@ -427,6 +428,24 @@ void vka_tex_bc_sync_queue_rect(vka_img *im, uint32_t lv, uint32_t l0, uint32_t 
 void vka_tex_bc_sync_queue_full(vka_img *im);   // PEANUTS
 void vka_tex_bc_prof_dump(void);
 void vka_tex_bc_alias_stats(uint64_t *cpu_calls, uint64_t *gpu_calls, uint64_t *full, uint64_t *partial, uint64_t *failures);
+
+enum {
+    VKA_ASTC_4X4 = 1u << 0,
+    VKA_ASTC_6X6 = 1u << 1,
+    VKA_ASTC_8X8 = 1u << 2,
+};
+enum {
+    M9C_FB_NONE = 0,
+    M9C_FB_DISABLED,
+    M9C_FB_NO_CAP,
+    M9C_FB_TARGET,
+    M9C_FB_USAGE,
+    M9C_FB_HDR,
+    M9C_FB_DATA_SNORM,
+    M9C_FB_NON_BCN,
+    M9C_FB_ALIASED,
+};
+int vka_astc_eligible(const tex_t *t, int out_mode, int *fb_reason);
 #define vka_img_written(im) vka_img_written_at(im, -1, __FILE_NAME__, __LINE__)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
 #define vka_img_written_rect(im, lv, l0, nl, x, y, w, h) vka_img_written_rect_at(im, -1, lv, l0, nl, x, y, w, h, __FILE_NAME__, __LINE__)   // PEANUTS
 #define vka_img_color_written(im, lv) vka_img_written_at(im, (int)(lv), __FILE_NAME__, __LINE__)

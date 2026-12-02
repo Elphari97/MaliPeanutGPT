@@ -1,5 +1,10 @@
 # Changelog (Mali-G925 Port)
 
+## `0.7-m9u-0110` — M9U Upstream Peanuts Native `v0.1.10-1` Integration (`m9u-0110-validated`)
+- **Full Upstream `v0.1.10-1` (`ee7947e0`)**: Integrated all `153/153` game profiles/seeds, `NspDirect` stage 2, `vka_ub_defer.h`, `gwf` bloom filter, `zrt_attach`, `vka_imgdecl.h`, `vka_sparse_plain.h`, `bc_sync_flush_locked()` dirty-rect BC alias sync, `PN_LOCK_SPIN` (off by default), and rebuilt native packer libraries (`libdmsh_spvn.so`, `libdmsh_rwspin.so`, `libunoodle.so`, `DMSH_VK_CHAIN` `67daf7a35f16`).
+- **Mali & M9B-3 Preservation**: Preserved all M5–M8B Mali optimizations, `Experimental Mali Support` dialog, `CPU/GPU/Auto` BCn decoder, `upload_()` / `upload_sparse_parts()` / `copy_bt()` GPU BCn, and M9B-3 global `VkMemoryBarrier`.
+- **Verified Full Match (`593.1s`, `GPU` mode, `1.0x`, `Balanced`, unplugged, `153/153` profiles)**: `58.95 FPS` gameplay (`46.84` 1% low), `56.02 FPS` session (`p99` `32.53 ms`), GPU busy `11.95 ms` p50, `5.93 W` (`100.6 mJ/frame`), `39,288` GPU BCn calls (`362.6 ms` `gpu_rec`, `0` fallbacks), `0` crashes.
+
 ## `0.6-m8b-final` — M8B Final Mali GPU Bandwidth & Barrier Optimization (`DM_VK_MALI_BAR_OPT=1`, `DM_VK_MALI_TBDR_OPT=1`)
 - **Barrier Deduplication & Scoping (`vka_exec.c`, `vka_draw.c`, `DM_VK_MALI_BAR_OPT=1`)**: Eliminated redundant post-pass `OP_BARRIER` full barriers (`bar_dedup = 90,914`), scoped transfer post-barriers (`OP_CLEAR_BUF`, `OP_COPY_B2B`, `copy_bt`, `copy_t2t`) to `VK_PIPELINE_STAGE_TRANSFER_BIT -> ALL_COMMANDS`, and omitted spurious `COLOR_ATTACHMENT_OUTPUT` stages on depth-only pass ends.
 - **TBDR Clear-Ahead `STORE_OP_DONT_CARE` (`vka_exec.c`, `vka_draw.c`, `DM_VK_MALI_TBDR_OPT=1`)**: Added bounded lookahead to mark attachments `STORE_OP_DONT_CARE` when whole-target cleared immediately after a dynamic pass (`0` hits on FC27, zero regressions).

@@ -38,6 +38,14 @@
    - `GPU` (`mode=1`, `prep=4200`): `0` CPU calls, `37,243` GPU calls (`6,541` batches, `0` fallbacks, `487.9 ms` `gpu_rec`, `s16=0 s33=0`), `game` **`55.14 FPS`**, `1% low` **`9.36`**, `p99` **`42.42 ms`**, `>40/50/66/100ms` = **`46/22/10/8`**.
    - `Auto` (`mode=2`, `prep=4800`, `min_px=65536`): `31,504` CPU calls (`779.4 ms`) + `3,630` GPU calls (`420.1 ms` `gpu_rec`), `game` `54.49 FPS`, `1% low` `7.87`, `p99` `44.56 ms`, `>40/50/66/100ms` = `67/33/22/13`.
 
+## Phase M9U — Upstream `v0.1.10-1` Integration (Completed, `m9u-0110-validated`)
+- Integrated `v0.1.10-1` (`ee7947e0`, `153/153` profiles) with all M5–M8B Mali optimizations and M9B-1/2/3 GPU BCn preserved (`M9U_UPSTREAM_AUDIT.md`, `M9U_INTEGRATION_REPORT.md`).
+- Full-match FC27 (`GPU` mode, `593.1s`): `58.95 FPS` gameplay (`46.84` 1% low), `5.93 W` (`100.6 mJ/frame`), `39,288` GPU BCn calls (`362.6 ms` `gpu_rec`, `0` fallbacks).
+
+## Phase M9B-4 — Alias GPU Decoding & `Auto` Refinement (Next on Approval)
+- Integrate GPU BCn compute decoding into `mali_bc_alias_sync_locked()` (leveraging `bc_sync_flush_locked()` dirty-rect `bc_ent` regions) to eliminate `vcap_cb_run()` waits.
+- Re-evaluate `Auto` mode (`DM_VK_MALI_BC_MIN_PX`) and batched small-run dispatch policy before M9C.
+
 ## Phase M9C — Adaptive Texture Transcoding
 1. Evaluate equal-block-size native Mali compressed targets for **eligible sampled-only** textures:
    - `BC1 RGB` -> `ETC2_R8G8B8`, `BC1 RGBA` -> `ETC2_R8G8B8A1`

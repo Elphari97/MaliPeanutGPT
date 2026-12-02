@@ -34,5 +34,9 @@ Only execute the currently assigned milestone. Do not advance automatically with
 ## Milestone 5 — Complete Graphics Verification & Adreno Regression Audit
 - **Goal**: Verify full match rendering on Xiaomi 15T Pro (menus, intro, banners, pitch, players, stadium, HUD) and verify Adreno/Turnip code paths remain clean and unaffected (`git diff` audit + unit tests).
 
+## Milestone 9U — Upstream `v0.1.10-1` Integration (DONE, `m9u-0110-validated`)
+- **Goal**: Integrate complete Peanuts Native `v0.1.10-1` (`ee7947e0`, `153/153` profiles, `libdmsh_spvn.so`, `libdmsh_rwspin.so`, `libunoodle.so`) while preserving all Mali optimizations and M9B-1/2/3 GPU BCn decoding.
+- **Status**: Complete (`0.7-m9u-0110`, `E7C120F9...`).
+
 ## Milestone 6 — Performance & Memory Optimization
 - **Goal**: Only after complete graphics are restored: optimize memory type selection (`HOST_CACHED`), incremental/dirty-tracked sync instead of redundant `memcpy`, BCn decode caching/threading, and frame pacing on Dimensity 9400+ / Mali-G925.

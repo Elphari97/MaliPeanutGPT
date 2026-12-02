@@ -82,6 +82,9 @@ def verify_apk(apk: Path, manifest: Path = RELEASE_TITLES, pack_engine: str = 'n
                 'lib/arm64-v8a/libzbicdec.so',
                 'lib/arm64-v8a/libcra.so',
                 'lib/arm64-v8a/libdmsh_xlate.so',
+                'lib/arm64-v8a/libdmsh_spvn.so',
+                'lib/arm64-v8a/libdmsh_rwspin.so',
+                'lib/arm64-v8a/libunoodle.so',
                 'lib/arm64-v8a/libSPIRV-Tools-shared.so',
             ]
             for pl in req_pack_libs:

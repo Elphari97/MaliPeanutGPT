@@ -71,19 +71,21 @@ NVN Texture (d->format in 0x41..0x50)
 
 ---
 
-## 4. Format Semantics & ASTC Restrictions
+## 4. Format Semantics & Compressed Output Restrictions (M9C)
 
-| NVN Format | Uncompressed Target (M9B Exact) | ASTC 4x4 Eligible (M9C)? | Notes |
-|---|---|---|---|
-| `BC1` (`0x41,0x42,0x45,0x46`) | `R8G8B8A8_UNORM` / `SRGB` | **Yes** (if sampled-only) | `bc1_astc.c` lossless path or GPU |
-| `BC2` (`0x43,0x47`) | `R8G8B8A8_UNORM` / `SRGB` | **Yes** (if sampled-only) | Explicit 4-bit alpha |
-| `BC3` (`0x44,0x48`) | `R8G8B8A8_UNORM` / `SRGB` | **Yes** (if sampled-only) | Interpolated alpha |
-| `BC4_UNORM` (`0x49`) | `R8_UNORM` | Optional (quality check) | Single channel |
-| `BC4_SNORM` (`0x4A`) | `R8_SNORM` | **No** (UNORM ASTC breaks sign) | Keep uncompressed `R8_SNORM` |
-| `BC5_UNORM` (`0x4B`) | `R8G8_UNORM` | Optional (normal-map check) | Two-channel RG; watch Z reconstruction |
-| `BC5_SNORM` (`0x4C`) | `R8G8_SNORM` | **No** (UNORM ASTC breaks sign) | Keep uncompressed `R8G8_SNORM` |
-| `BC6H` (`0x4F,0x50`) | `R16G16B16A16_SFLOAT` | **No** (LDR ASTC clips HDR) | Keep `RGBA16_SFLOAT` |
-| `BC7` (`0x4D,0x4E`) | `R8G8B8A8_UNORM` / `SRGB` | **Yes** (if sampled-only) | High-quality color/alpha |
+In addition to **ASTC 4x4** (`leegao/bcn_layer` & `BOTWRecompAndroid/bc1_astc.c`), expanded research (`WinlatorMali` `leegao_bcn.tzst` / `BCNConfigDialog.java:18`) confirms that **equal-block-size native Mali compressed formats** (`ETC2_R8G8B8` 8 B/block for BC1, `EAC_R11` 8 B/block for BC4, `EAC_R11G11` 16 B/block for BC5, `ASTC_4x4` / `ETC2_RGBA8` 16 B/block for BC2/3/7) achieve true 1:1 native-BCn memory footprint without `RGBA8` 4x–8x expansion. These remain **sampled-only** candidates for M9C/M9E once validated.
+
+| NVN Format | Uncompressed Target (M9B Exact) | ASTC 4x4 Eligible (M9C)? | Equal-Size Native Mali Target (Future M9C Eval) | Notes |
+|---|---|---|---|---|
+| `BC1` (`0x41,0x42,0x45,0x46`) | `R8G8B8A8_UNORM` / `SRGB` | **Yes** (if sampled-only) | `ETC2_R8G8B8` / `A1` (8 B/blk) or `ASTC_4x4` | `bc1_astc.c` lossless path or GPU |
+| `BC2` (`0x43,0x47`) | `R8G8B8A8_UNORM` / `SRGB` | **Yes** (if sampled-only) | `ASTC_4x4` / `ETC2_R8G8B8A8` (16 B/blk) | Explicit 4-bit alpha |
+| `BC3` (`0x44,0x48`) | `R8G8B8A8_UNORM` / `SRGB` | **Yes** (if sampled-only) | `ASTC_4x4` / `ETC2_R8G8B8A8` (16 B/blk) | Interpolated alpha |
+| `BC4_UNORM` (`0x49`) | `R8_UNORM` | Optional (quality check) | `EAC_R11_UNORM` (8 B/blk) | Single channel |
+| `BC4_SNORM` (`0x4A`) | `R8_SNORM` | **No** (UNORM ASTC breaks sign) | `EAC_R11_SNORM` (8 B/blk) | Keep `R8_SNORM` until EAC evaluated |
+| `BC5_UNORM` (`0x4B`) | `R8G8_UNORM` | Optional (normal-map check) | `EAC_R11G11_UNORM` (16 B/blk) | Two-channel RG; watch Z reconstruction |
+| `BC5_SNORM` (`0x4C`) | `R8G8_SNORM` | **No** (UNORM ASTC breaks sign) | `EAC_R11G11_SNORM` (16 B/blk) | Keep `R8G8_SNORM` until EAC evaluated |
+| `BC6H` (`0x4F,0x50`) | `R16G16B16A16_SFLOAT` | **No** (LDR ASTC clips HDR) | `ASTC_4x4_SFLOAT_BLOCK` (if `ASTC_HDR` supported) | Keep `RGBA16_SFLOAT` by default |
+| `BC7` (`0x4D,0x4E`) | `R8G8B8A8_UNORM` / `SRGB` | **Yes** (if sampled-only) | `ASTC_4x4` (16 B/blk) | High-quality color/alpha |
 
 **ASTC hard exclusions**: Render targets (`bcrt_attach`), `NVN_TEXTURE_FLAGS_IMAGE` (`STORAGE_BIT`), `bc_alias_match` targets, 3D textures (unless `ASTC` 3D verified), and any format requiring `SNORM` or `SFLOAT` range.
 

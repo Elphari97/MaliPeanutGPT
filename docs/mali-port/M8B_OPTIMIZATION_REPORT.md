@@ -26,6 +26,24 @@
 
 ---
 
+## M8B-1e: Memory Traffic & Readback Optimization (`DM_DIRTY_CHUNK=1` + `DM_VK_MALI_HOST_CACHED=1` on M6G)
+
+- **Root Cause (`M8B-1d` full match)**:
+  - `dirty_scan` (`47.5s`) scanned every 4 KiB page of tracked textures sharing the 512 MB `app_pool`.
+  - `gw_sync` (`38.7s`, `30.88 GB` `bytes_from_gpu`) and `gw_up` (`22.6s`) read uncached `HOST_COHERENT` shadow memory (`s.mali_mapped`) via CPU `memcpy`.
+- **Change (`nvn_dirty.c`, `Prefs.java`, `docs/env_switches.tsv`)**:
+  - Added 64-page chunk generation summary (`cgen` in `nvn_dirty.c`, `DM_DIRTY_CHUNK=1`, reversible via `DM_DIRTY_CHUNK=0`) for O(1) clean-chunk skip in `nvn_dirty_since_span()` / `nvn_dirty_bounds_since()`.
+  - Enabled `DM_VK_MALI_HOST_CACHED=1` for `MALI_BACKEND_M6G` in `Prefs.java` (preserving `0` for `FlowState` / `Basic Mali`, and reversible via `env.txt`), using existing `mali_flush_range()` / `mali_inval_range()` / `mali_inval_boundary_atoms()` in `vka_mem.c`.
+- **Measured Results (`0.6-m8b-1e`, Native `1.0x`, `Balanced`)**:
+  - **2-min `Test 1` (`DM_DIRTY_CHUNK=1`, `HOST_CACHED=0`)**: `scan_only` dropped **`1,009.8 -> 606.4 ms / 1k prepares`** (**`-40.0%`**), `rec_p50 10.20 ms`, `59.21 FPS` (`48.5` 1% low), `5.95 W` (`100.5 mJ/frame`).
+  - **Full Match (`595s`, `33,000` prepares, `DM_DIRTY_CHUNK=1` + `DM_VK_MALI_HOST_CACHED=1`)**:
+    - `gw_sync`: **`38,690.7 ms -> 3,711.8 ms`** (**`10.4x` faster, `-90.4%`**).
+    - `gw_up`: **`22,561.8 ms -> 2,325.2 ms`** (**`9.7x` faster, `-89.7%`**).
+    - `bytes_to_gpu`: **`606.86 -> 300.98 GB`** (**`-50.4%`**); `bytes_from_gpu`: **`30.89 -> 9.95 GB`** (**`-67.8%`**).
+    - CPU `recording` p50: **`15.80 -> 13.90 ms`**; sustained FPS: **`58.99 FPS`** (`46.1` 1% low); Gameplay Power: **`5.93 W`** (**`100.5 mJ/frame`**); `0` crashes / `0` rendering regressions.
+
+---
+
 ## M8B-1d: Dirty Scan & GPU-Write Sync Optimization (`nvn_dirty max_gen` + `DM_VK_MALI_PREP_OPT=1`)
 
 - **Phase 1 Counter Audit (`573.8 GB` in `M8B-1c`)**:

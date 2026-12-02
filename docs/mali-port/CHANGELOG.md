@@ -1,5 +1,9 @@
 # Changelog (Mali-G925 Port)
 
+## `0.6-m8b-1e` — M8B-1e Memory Traffic & Readback Optimization (`DM_DIRTY_CHUNK=1` + `M6G HOST_CACHED=1`)
+- **64-Page Chunk Dirty Summary (`nvn_dirty.c`, `DM_DIRTY_CHUNK=1`)**: Added per-64-page `cgen` array on `range_t` for O(1) clean-chunk skips inside large shared pools (`app_pool`), cutting `dirty_scan` `scan_only` by `-40.0%` (`1,009.8 -> 606.4 ms / 1k prepares`).
+- **M6G `HOST_CACHED` Default (`Prefs.java`)**: Enabled `DM_VK_MALI_HOST_CACHED=1` for `MALI_BACKEND_M6G` (leaving `FlowState` / `Basic Mali` at `0`), cutting full-match (`595s`) `gw_sync` by **`-90.4%`** (`38.7s -> 3.7s`), `gw_up` by **`-89.7%`** (`22.6s -> 2.3s`), `bytes_to_gpu` by **`-50.4%`**, `bytes_from_gpu` by **`-67.8%`**, CPU `recording` p50 to **`13.90 ms`**, and achieving **`58.99 FPS`** (`46.1` 1% low, **`5.93 W`**, **`100.5 mJ/frame`**, `0` crashes).
+
 ## `0.6-m8b-1d` — M8B-1d Dirty Scan & GPU-Write Sync Optimization (`DM_VK_MALI_PREP_OPT=1`)
 - **`nvn_dirty.c` `max_gen` + `vka_tex.c` `DM_VK_MALI_PREP_OPT=1`**: Added per-`range_t` atomic `max_gen` early exit in `nvn_dirty_since_span()` / `nvn_dirty_bounds_since()`, skipped redundant `vka_mali_sync_to_gpu()` / `mprotect` in `from_gw` row-slice uploads, and filtered non-tracked static images before `img_pool_dead()` in `dirty_scan`.
 - **Verified Full Match (`705s`, Native `1.0x`, `Balanced`, `87/87` profiles)**: `dirty_scan` `-8.8%` per 1k prepares (`1,435 -> 1,309 ms`), gameplay power **`6.36 -> 6.01 W`** (`5.73 W` session, **`104.9 mJ/frame`**), `57.27 FPS` (`46.7` 1% low, `15.80 ms` rec p50, `0` crashes).

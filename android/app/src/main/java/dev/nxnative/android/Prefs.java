@@ -629,7 +629,7 @@ final class Prefs {
         out.add("DM_VK_MALI_READBACK_OPT=" + (mode >= MALI_BACKEND_FLOWSTATE ? "1" : "0"));
         out.add("DM_VK_MALI_UPLOAD_OPT=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));
         out.add("DM_VK_MALI_ARCH_OPT=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));
-        out.add("DM_VK_MALI_HOST_CACHED=0");
+        out.add("DM_VK_MALI_HOST_CACHED=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));
         return out;
     }
 

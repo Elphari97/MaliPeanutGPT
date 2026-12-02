@@ -1,9 +1,9 @@
 # Current Status
 
-- **Branch**: `m7a-upstream-019-fullstack` (`0.6-m8b-1d`)
-- **M8B-1d Dirty Scan & GPU-Write Sync Optimization**: **Completed & Full-Match Verified (`6.01 W`, `57.27 FPS` over `705s` at `1.0x`)**
-  - `nvn_dirty.c` (`range_t.max_gen`) + `DM_VK_MALI_PREP_OPT=1` (`vka_tex.c`) reduced `dirty_scan` per 1k prepares by **`-8.8%`** (`1,435 -> 1,309 ms`), skipped redundant `from_gw` `vka_mali_sync_to_gpu` / `mprotect` calls, and lowered full-match gameplay power from `6.36 W` (`109.4 mJ/frame`) to **`6.01 W`** (`5.73 W` session, **`104.9 mJ/frame`**, `46.7` 1% low, `0` crashes over `705s`).
-  - Archived & installed `MaliPeanutGPT-0.6-m8b-1d-debug.apk` (`94,794,002` B, SHA-256 `E4F43170...`, `87/87` profiles, `libnxhost.so`).
+- **Branch**: `m7a-upstream-019-fullstack` (`0.6-m8b-1e`)
+- **M8B-1e Memory Traffic & Readback Optimization**: **Completed & Full-Match Verified (`58.99 FPS`, `5.93 W`, `100.5 mJ/frame` over `595s` at `1.0x`)**
+  - `DM_DIRTY_CHUNK=1` (`nvn_dirty.c` 64-page `cgen` summary) + `DM_VK_MALI_HOST_CACHED=1` on `MALI_BACKEND_M6G` (`Prefs.java`) cut `gw_sync` by **`-90.4%`** (`38.7s -> 3.7s`), `gw_up` by **`-89.7%`** (`22.6s -> 2.3s`), `bytes_to_gpu` by **`-50.4%`**, `bytes_from_gpu` by **`-67.8%`**, CPU `recording` p50 to **`13.90 ms`**, and sustained **`58.99 FPS`** (`46.1` 1% low, `5.93 W`, `100.5 mJ/frame`, `0` crashes).
+  - Archived & verified `MaliPeanutGPT-0.6-m8b-1e-debug.apk` (`87/87` profiles, `libnxhost.so`, native packer).
 - **M8B-2b Stage Writes Optimization**: **Completed & Verified (`-23.3%` `stage_writes`)**
   - `DM_VK_MALI_SW_CACHE=1` (`vka_draw.c`, `vka_tex.c`, `vka_mem.c`) caches UBO/SSBO descriptors per submission (`65%` hit rate, `806,218 / 1,246,188`), reducing matched Kick Off `stage_writes` from `6.05 us` to **`4.64 us/draw`** (`-23.3%`) and `draw path` from `14.78 us` to **`12.26 us/draw`** (`-17.1%`) at native `1.0x` (`59.10 FPS` avg, `47.3` 1% low, `6.57 W`, `0` crashes).
   - Archived & installed `MaliPeanutGPT-0.6-m8b-2b-debug.apk` (`94,793,842` B, SHA-256 `735BF1D6...`, `87/87` profiles, `libnxhost.so`).

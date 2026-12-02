@@ -904,7 +904,9 @@ static void st_alias_make_block(int nvn_fmt, uint32_t bx, uint32_t by, uint32_t 
         out[1] = (uint8_t)(0x20 | ((h >> 5) & 0x3F));
         uint32_t h2 = h ^ 0x9E3779B9u;
         for (int i = 2; i < 8; i++) out[i] = (uint8_t)((h2 >> ((i - 2) * 4)) & 0xFF);
-        st_alias_make_block(NVN_FORMAT_RGBA_DXT1, bx, by, lv, ly, salt ^ 0x5555u, out + 8);
+        uint8_t cblk[16];
+        st_alias_make_block(NVN_FORMAT_RGBA_DXT1, bx, by, lv, ly, salt ^ 0x5555u, cblk);
+        memcpy(out + 8, cblk, 8);
     } else {
         // Valid Mode 6 BC7 block (7-bit mode prefix bit6=1 -> byte[0] low 7 bits = 0x40).
         out[0] = (uint8_t)(0x40 | (h & 0x80u));
@@ -1041,6 +1043,34 @@ static uint8_t *st_alias_add_copy_t2t(uint8_t *p, uint8_t *stage_base, size_t *s
     return rec(p, OP_COPY_T2T, &c, sizeof c);
 }
 
+static uint8_t *st_alias_emit_draw(uint8_t *p, const tex_t *rt, const prog_t *gp,
+                                   uint8_t *vbuf, uint8_t *ubo, uint8_t *rb, int tex_id) {
+    p_set_rt srt; memset(&srt, 0, sizeof srt); srt.n = 1; srt.color[0] = rt;
+    p_scissor all = {0, 0, 1 << 16, 1 << 16};
+    p_clear_color cc = {0, 0xf, {0, 0, 0, 1}};
+    p_bind_program bp = {gp, 0x3};
+    p_bind_state cs_; memset(&cs_, 0, sizeof cs_); cs_.kind = 1;
+    color_st col = {0, NVN_LOGIC_OP_COPY, NVN_ALPHA_FUNC_GREATER}; memcpy(cs_.bytes, &col, sizeof col);
+    p_alpha_ref ar = {0.5f};
+    p_bind_vattr va; memset(&va, 0, sizeof va); va.first = 0; va.n = 2;
+    va_st a0 = {0x16, 0, 0}, a1 = {0x16, 8, 0}; memcpy(&va.st[0], &a0, 4); memcpy(&va.st[1], &a1, 4);
+    p_bind_vstream vs; memset(&vs, 0, sizeof vs); vs.first = 0; vs.n = 1; vs.st[0] = (vs_st){16, 0};
+    p_bind_vbuf vb; memset(&vb, 0, sizeof vb); vb.first = 0; vb.n = 1; vb.r[0] = (NVNbufferRange){(uintptr_t)vbuf, 48};
+    p_bind_buf ub = {0, 0, (uintptr_t)ubo, 256};
+    p_bind_handles th; memset(&th, 0, sizeof th); th.stage = 1; th.first = 0; th.n = 1; th.h[0] = (uint64_t)tex_id | (6ull << 20);
+    p_viewports vp; memset(&vp, 0, sizeof vp); vp.first = 0; vp.n = 1; vp.v[0][2] = 64; vp.v[0][3] = 64; vp.v[0][5] = 1;
+    p_draw dr; memset(&dr, 0, sizeof dr); dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
+    p = rec(p, OP_SET_RT, &srt, sizeof srt); p = rec(p, OP_SCISSOR, &all, sizeof all); p = rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
+    p = rec(p, OP_BIND_PROGRAM, &bp, sizeof bp); p = rec(p, OP_BIND_VATTR, &va, sizeof va); p = rec(p, OP_BIND_VSTREAM, &vs, sizeof vs); p = rec(p, OP_BIND_VBUF, &vb, sizeof vb);
+    p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col); p = rec(p, OP_ALPHA_REF, &ar, sizeof ar); p = rec(p, OP_BIND_UBO, &ub, sizeof ub);
+    p = rec(p, OP_BIND_TEX, &th, sizeof th); p = rec(p, OP_VIEWPORTS, &vp, sizeof vp); p = rec(p, OP_DRAW, &dr, sizeof dr);
+    if (rb) {
+        p_copy_b2t rb_px; memset(&rb_px, 0, sizeof rb_px); rb_px.src = (uintptr_t)rb; rb_px.tex = rt; rb_px.r = (NVNcopyRegion){32, 32, 0, 1, 1, 1};
+        p = rec(p, OP_COPY_T2B, &rb_px, sizeof rb_px);
+    }
+    return p;
+}
+
 static int mali_bc_alias_selftest(ANativeWindow *w) {
     (void)w;
     int bad = 0;
@@ -1124,47 +1154,37 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
         mtl_tex_cpu_written(&src); mtl_tex_cpu_written(&dst);
         mtl_reg_tex(310, &dst, NULL);
 
-        uint8_t *p = cmd;
-        for (uint32_t lv = 0; lv < 3; lv++) {
-            p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
-                                      NVN_FORMAT_RG32UI, &src, lv, 0, 0, 0, sw[lv], sh[lv],
-                                      NVN_FORMAT_RGBA_DXT1, 8, 100u + lv, refs[lv], sw[lv]);
-        }
-        p = rec(p, OP_END, NULL, 0);
-        mtl_sub_begin(); mtl_exec(cmd);
-        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
-
-        // Same-CB partial edge update at (bx=3, by=0) to opaque white + OP_DRAW sampling pixel (12, 1) -> magenta.
         float u_edge = 12.5f / 13.0f, v_edge = 1.5f / 7.0f;
         float tri[3][4] = {{-1.0f, -1.0f, u_edge, v_edge}, {3.0f, -1.0f, u_edge, v_edge}, {-1.0f, 3.0f, u_edge, v_edge}};
         memcpy(vbuf, tri, sizeof tri);
         float uval[8] = {1, 0, 0, 0, 1, 1, 0, 0};
         memcpy(ubo, uval, sizeof uval);
 
+        // Materialize dst first, then fill all 3 mips and flush.
+        uint8_t *p = cmd;
+        p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 310);
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+
+        p = cmd;
+        for (uint32_t lv = 0; lv < 3; lv++) {
+            p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
+                                      NVN_FORMAT_RG32UI, &src, lv, 0, 0, 0, sw[lv], sh[lv],
+                                      NVN_FORMAT_RGBA_DXT1, 8, 100u + lv, refs[lv], sw[lv]);
+        }
+        p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 310);
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+
+        // Same-CB partial edge update at (bx=3, by=0) to opaque white + OP_DRAW sampling pixel (12, 1) -> magenta.
         p = cmd;
         p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
                                   NVN_FORMAT_RG32UI, &src, 0, 0, 3, 0, 1, 1,
                                   NVN_FORMAT_RGBA_DXT1, 8, 0xFFFFFFFFu, refs[0], sw[0]);
-        p_set_rt srt; memset(&srt, 0, sizeof srt); srt.n = 1; srt.color[0] = &rt;
-        p_scissor all = {0, 0, 1 << 16, 1 << 16};
-        p_clear_color cc = {0, 0xf, {0, 0, 0, 1}};
-        p_bind_program bp = {&gp, 0x3};
-        p_bind_state cs_; memset(&cs_, 0, sizeof cs_); cs_.kind = 1; color_st col = {0, NVN_LOGIC_OP_COPY, NVN_ALPHA_FUNC_GREATER}; memcpy(cs_.bytes, &col, sizeof col);
-        p_alpha_ref ar = {0.5f};
-        p_bind_vattr va; memset(&va, 0, sizeof va); va.first = 0; va.n = 2;
-        va_st a0 = {0x16, 0, 0}, a1 = {0x16, 8, 0}; memcpy(&va.st[0], &a0, 4); memcpy(&va.st[1], &a1, 4);
-        p_bind_vstream vs; memset(&vs, 0, sizeof vs); vs.first = 0; vs.n = 1; vs.st[0] = (vs_st){16, 0};
-        p_bind_vbuf vb; memset(&vb, 0, sizeof vb); vb.first = 0; vb.n = 1; vb.r[0] = (NVNbufferRange){(uintptr_t)vbuf, 48};
-        p_bind_buf ub = {0, 0, (uintptr_t)ubo, 256};
-        p_bind_handles th; memset(&th, 0, sizeof th); th.stage = 1; th.first = 0; th.n = 1; th.h[0] = 310 | (6ull << 20);
-        p_viewports vp; memset(&vp, 0, sizeof vp); vp.first = 0; vp.n = 1; vp.v[0][2] = 64; vp.v[0][3] = 64; vp.v[0][5] = 1;
-        p_draw dr; memset(&dr, 0, sizeof dr); dr.prim = NVN_DRAW_PRIMITIVE_TRIANGLES; dr.count = 3; dr.instances = 1;
-        p_copy_b2t rb_px; memset(&rb_px, 0, sizeof rb_px); rb_px.src = (uintptr_t)rb; rb_px.tex = &rt; rb_px.r = (NVNcopyRegion){32, 32, 0, 1, 1, 1};
-        p = rec(p, OP_SET_RT, &srt, sizeof srt); p = rec(p, OP_SCISSOR, &all, sizeof all); p = rec(p, OP_CLEAR_COLOR, &cc, sizeof cc);
-        p = rec(p, OP_BIND_PROGRAM, &bp, sizeof bp); p = rec(p, OP_BIND_VATTR, &va, sizeof va); p = rec(p, OP_BIND_VSTREAM, &vs, sizeof vs); p = rec(p, OP_BIND_VBUF, &vb, sizeof vb);
-        p = rec(p, OP_BIND_STATE, &cs_, 4 + sizeof col); p = rec(p, OP_ALPHA_REF, &ar, sizeof ar); p = rec(p, OP_BIND_UBO, &ub, sizeof ub);
-        p = rec(p, OP_BIND_TEX, &th, sizeof th); p = rec(p, OP_VIEWPORTS, &vp, sizeof vp); p = rec(p, OP_DRAW, &dr, sizeof dr);
-        p = rec(p, OP_COPY_T2B, &rb_px, sizeof rb_px); p = rec(p, OP_END, NULL, 0);
+        p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, rb, 310);
+        p = rec(p, OP_END, NULL, 0);
         mtl_sub_begin(); mtl_exec(cmd);
         if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
 
@@ -1180,6 +1200,7 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
         VLOG("selftest: bc_alias 13x7 3-mip 2D pixel check: %s", s1_bad ? "FAIL" : "PASS");
         bad += s1_bad;
 
+        mtl_reg_tex(310, NULL, NULL);
         mtl_tex_release(&src); mtl_tex_release(&dst);
         for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
         nstg = 0; stg_off = 0;
@@ -1203,10 +1224,20 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
         memset(alias_mem, 0, dst.L.size > src.L.size ? dst.L.size : src.L.size);
         mtl_tex_init(&src); mtl_tex_init(&dst);
         mtl_tex_cpu_written(&src); mtl_tex_cpu_written(&dst);
-        mtl_reg_tex(311, &dst, NULL);
+        view_t v2d; memset(&v2d, 0, sizeof v2d);
+        v2d.set_target = 1; v2d.target = NVN_TEXTURE_TARGET_2D;
+        v2d.set_layers = 1; v2d.min_layer = 0; v2d.nlayers = 1;
+        mtl_reg_tex(311, &dst, &v2d);
+
+        // Materialize 2D_ARRAY dst via layer-0 2D view draw before alias copies.
+        uint8_t *p = cmd;
+        p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 311);
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
 
         // Initial fill all mips & layers.
-        uint8_t *p = cmd;
+        p = cmd;
         for (uint32_t lv = 0; lv < 3; lv++) {
             for (uint32_t ly = 0; ly < 2; ly++) {
                 p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
@@ -1216,6 +1247,8 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
         }
         p = rec(p, OP_END, NULL, 0);
         mtl_sub_begin(); mtl_exec(cmd);
+        if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+        p = rec(cmd, OP_END, NULL, 0); mtl_sub_begin(); mtl_exec(cmd);
         if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
         for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
         nstg = 0; stg_off = 0;
@@ -1283,6 +1316,7 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
         VLOG("selftest: bc_alias 13x7 >8 dirty rect full escalation: %s", s2b_bad ? "FAIL" : "PASS");
         bad += s2b_bad;
 
+        mtl_reg_tex(311, NULL, NULL);
         mtl_tex_release(&src); mtl_tex_release(&dst);
         for (uint32_t lv = 0; lv < 3; lv++) for (uint32_t ly = 0; ly < 2; ly++) free(refs[lv][ly]);
     }
@@ -1304,11 +1338,18 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
             memset(alias_mem, 0, dst.L.size > src.L.size ? dst.L.size : src.L.size);
             mtl_tex_init(&src); mtl_tex_init(&dst);
             mtl_tex_cpu_written(&src); mtl_tex_cpu_written(&dst);
+            mtl_reg_tex(312, &dst, NULL);
 
             uint8_t *p = cmd;
+            p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 312);
+            p = rec(p, OP_END, NULL, 0);
+            mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
+
+            p = cmd;
             p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
                                       NVN_FORMAT_RGBA32UI, &src, 0, 0, 0, 0, 8, 8,
                                       fmts[fi], 16, 500u + (uint32_t)fi, ref, 8);
+            p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 312);
             p = rec(p, OP_END, NULL, 0);
             mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
 
@@ -1316,14 +1357,15 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
             p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
                                       NVN_FORMAT_RGBA32UI, &src, 0, 0, 2, 1, 4, 4,
                                       fmts[fi], 16, 600u + (uint32_t)fi, ref, 8);
+            p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 312);
             p = rec(p, OP_END, NULL, 0);
             mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
-            p = rec(cmd, OP_END, NULL, 0); mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 2000000000ull)) bad++;
 
             int fb = st_alias_check_roi(fnames[fi], dst.serial, fmts[fi], ref, 32, 32, 0, 0, 0, 0, 32, 32);
             VLOG("selftest: bc_alias %s (16bpb partial+sentinel): %s", fnames[fi], fb ? "FAIL" : "PASS");
             bad += fb;
 
+            mtl_reg_tex(312, NULL, NULL);
             mtl_tex_release(&src); mtl_tex_release(&dst);
             for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
             nstg = 0; stg_off = 0;
@@ -1346,11 +1388,18 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
         memset(alias_mem, 0, dst.L.size > src.L.size ? dst.L.size : src.L.size);
         mtl_tex_init(&src); mtl_tex_init(&dst);
         mtl_tex_cpu_written(&src); mtl_tex_cpu_written(&dst);
+        mtl_reg_tex(313, &dst, NULL);
 
         uint8_t *p = cmd;
+        p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 313);
+        p = rec(p, OP_END, NULL, 0);
+        mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 10000000000ull)) bad++;
+
+        p = cmd;
         p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
                                   NVN_FORMAT_RG32UI, &src, 0, 0, 0, 0, sw, sh,
                                   NVN_FORMAT_RGBA_DXT1, 8, 700u, ref, sw);
+        p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 313);
         p = rec(p, OP_END, NULL, 0);
         mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 10000000000ull)) bad++;
         for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
@@ -1364,10 +1413,9 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
         p = st_alias_add_copy_t2t(p, stage_mem, &stg_off, stages, &nstg, 24,
                                   NVN_FORMAT_RG32UI, &src, 0, 0, 160, 160, 80, 80,
                                   NVN_FORMAT_RGBA_DXT1, 8, 702u, ref, sw);
+        p = st_alias_emit_draw(p, &rt, &gp, vbuf, ubo, NULL, 313);
         p = rec(p, OP_END, NULL, 0);
         mtl_sub_begin(); mtl_exec(cmd); if (!mtl_wait(mtl_sub_commit(), 10000000000ull)) bad++;
-        p = rec(cmd, OP_END, NULL, 0); mtl_sub_begin(); mtl_exec(cmd);
-        if (!mtl_wait(mtl_sub_commit(), 10000000000ull)) bad++;
 
         int s4_bad = 0;
         s4_bad += st_alias_check_roi("4488_tl", dst.serial, NVN_FORMAT_RGBA_DXT1, ref, dw, dh, 0, 0, 0, 0, 64, 64);
@@ -1377,6 +1425,7 @@ static int mali_bc_alias_selftest(ANativeWindow *w) {
         VLOG("selftest: bc_alias 4488x4488 synthetic atlas (full+small+large tiles): %s", s4_bad ? "FAIL" : "PASS");
         bad += s4_bad;
 
+        mtl_reg_tex(313, NULL, NULL);
         mtl_tex_release(&src); mtl_tex_release(&dst);
         for (int i = 0; i < nstg; i++) mtl_tex_release(&stages[i]);
         nstg = 0; stg_off = 0;

@@ -1,6 +1,10 @@
 # Current Status
 
 - **Branch**: `m9-operation-texture` (branched from `m8b-final` / `e4ae538e`; `m7a-upstream-019-fullstack` preserved at `m8b-final`)
+- **M9B-2 Production `upload_()` GPU BCn Integration & User Setting**: **Completed & Device-Verified (`0.7-m9b-2`, `87/87` profiles, SHA-256 `091EEB1F...`)**
+  - Added per-game `BCn Decoder` setting (`CPU=0` default, `GPU=1`, `Auto=2` `>=65,536 px`) in `Prefs.java` / `GameSettings.java` / `GameActivity.java`.
+  - Integrated `vka_bc_gpu_dispatch()` into `upload_()` (`vka_tex.c`) using `vka_scratch` + `vka_up_point()` batching (no per-texture fence waits) and extended `DM_VK_BC_PROF=1` diagnostics.
+  - FC27 A/B on Xiaomi 15T Pro (`1.0x`, `Balanced`, `60 FPS`, `0` new `RED`): `Auto` (`mode=2`, `77` GPU calls, `335` CPU threshold fallbacks, `56.81 FPS`, `7.45 W`) rendered **100% cleanly**; `GPU` (`mode=1`, `399` GPU calls, `57.75 FPS`, `6.38 W`) showed a blocky grass pitch artifact on `< 65,536 px` textures/tail mips; `CPU` (`mode=0`, `0` GPU calls, `55.63 FPS` with incoming call, `7.31 W`) remains the protected default.
 - **M9B-0 / M9B-1 BCn Profiling & Isolated GPU Decoder**: **Completed & Device-Verified (`0.7-m9b-diag1`, `87/87` profiles, `AAB71976...`)**
   - `DM_VK_BC_PROF=1` measured FC27's actual BCn workload on Xiaomi 15T Pro: `36,614` decodes (`473.80 MB -> 2,451.39 MB`, `4,150.2 ms` CPU, **`1,429.5 MB` peak BCn VRAM**), dominated by `upload_sparse_parts()` (`33,826` calls) and `copy_bt()` (`2,231` calls).
   - Isolated `vka_bc_gpu.c/.h` + `bcn_spv/*_spv.h` (MIT Granite compute shaders + Khronos RGTC SNORM fix) validated across `BC1..BC7` (`64x64` CPU faster `0.007–0.065 ms`; `512x512` GPU `1.6x–3.7x` faster; `2048x2048` GPU `2.4x–7.5x` faster, up to `6,239 MB/s` kernel). Default production BCn behavior unchanged.

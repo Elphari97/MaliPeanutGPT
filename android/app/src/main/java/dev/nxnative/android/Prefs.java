@@ -633,6 +633,18 @@ final class Prefs {
         return out;
     }
 
+    // M9B-2: Per-game BCn Decoder (0=CPU default, 1=GPU compute, 2=Auto thresholded)
+    static final int BCN_DECODE_CPU = 0, BCN_DECODE_GPU = 1, BCN_DECODE_AUTO = 2;
+    static final String[] BCN_DECODERS = {"CPU", "GPU", "Auto"};
+    static int bcnDecoder(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("bcn_decoder", titleId), BCN_DECODE_CPU);
+        return v >= 0 && v < BCN_DECODERS.length ? v : BCN_DECODE_CPU;
+    }
+    static void bcnDecoder(Context c, String titleId, int mode) {
+        int v = mode >= 0 && mode < BCN_DECODERS.length ? mode : BCN_DECODE_CPU;
+        of(c).edit().putInt(gameKey("bcn_decoder", titleId), v).commit();
+    }
+
     /** Whether the launcher takes the adb control commands of the intents that start it (AdbControl: add a game, start Prepare, install or pick a GPU driver, export or
      *  import a pack; android/TESTING.md): a test build always; a play or release build only while Settings › Help › ADB control (debug) is on, off by default */
     // PEANUTS: the Peanuts Native release counts as a release here too. It is built with -PnxApp=peanuts, which made it a "test build" for this gate: its exported

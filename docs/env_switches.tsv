@@ -606,6 +606,8 @@ DM_VK_MALI_PREP_OPT	switch	`0|1` (Android, live; default 1 when Mali staging act
 DM_VK_MALI_BAR_OPT	switch	`0|1` (Android, live; default 1 when Mali staging active) M8B-3b deduplicates redundant post-pass OP_BARRIER full barriers and scopes transfer post-barriers to TRANSFER_BIT (0 to disable)
 DM_VK_BC_PROF	switch	`0|1` (Android, live; default 0) M9B-0 aggregated BCn decode workload profiling across upload_(), upload_sparse_parts(), copy_bt(), and mali_bc_alias_sync_locked()
 DM_VK_BC_GPU_TEST	switch	`0|1` (Android, restart; default 0) M9B-1 runs standalone GPU BCn decoder validation and CPU vs GPU benchmark at startup
+DM_VK_MALI_BC_DECODE	switch	`0|1|2` (Android, live; default 0) M9B-2 BCn decoder mode in upload_(): 0=CPU (default), 1=GPU compute, 2=Auto (>=DM_VK_MALI_BC_MIN_PX on GPU)
+DM_VK_MALI_BC_MIN_PX	number	`pixels` (Android, live; default 65536) M9B-2 Auto mode crossover threshold (width * height) for GPU BCn decode in upload_()
 DM_VK_MALI_TBDR_OPT	switch	`0|1` (Android, live; default 1 when Mali staging active) M8B-4b uses bounded lookahead to set STORE_OP_DONT_CARE on attachments cleared whole-target immediately after a dynamic pass (0 to disable)
 DM_DIRTY_CHUNK	switch	`0|1` (Android, startup; default 1) M8B-1e 64-page chunk generation summary in nvn_dirty for O(1) clean-chunk skip inside large pools (0 to disable)
 DM_VK_MAPS	switch	`0` (Android, restart, on) the memory maps thread is not started: no count of /proc/self/maps, no `memory maps:` lines, no coarser write-protection blocks near vm.max_map_count, no compaction

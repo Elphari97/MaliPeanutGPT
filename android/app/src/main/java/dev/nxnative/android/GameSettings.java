@@ -295,6 +295,9 @@ final class GameSettings {
         advanced.add(new Ui.Setting(a, "🧪", "Mali backend profile", v -> maliBackend(a, g, again))
                 .value(Prefs.MALI_BACKENDS[Prefs.maliBackend(a, id)])
                 .note("Select Basic Mali, FlowState, or M6G optimization profile").chevron(a));
+        advanced.add(new Ui.Setting(a, "🧱", "BCn Decoder", v -> bcnDecoder(a, g, again))
+                .value(Prefs.BCN_DECODERS[Prefs.bcnDecoder(a, id)])
+                .note("CPU (default), GPU compute, or Auto (size-thresholded) for BC1–BC7 textures").chevron(a));
         advanced.add(new Ui.Setting(a, "⏲️", "GPU timing", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("What the game's GPU timestamps measure: per segment lets its dynamic resolution see the real GPU time").chevron(a));
         // Speed-ups that pay off most on Qualcomm's driver (fewer draws for the GPU, less CPU a render pass); off by default (with either on, a tester lost the GPU on Adreno 830
         // with Turnip in 1-2 of 5 starts: open), each one can be turned on alone
@@ -605,6 +608,33 @@ final class GameSettings {
         });
         Ui.add(box, rg, 8);
         d[0] = Ui.sheet(a, "Mali backend profile · " + g.name, box).setNegativeButton("Cancel", null).show();
+    }
+
+    private static void bcnDecoder(MainActivity a, Game g, Runnable done) {
+        String[] labels = {
+            "CPU (Default — legacy software decoder)",
+            "GPU (Compute shader for all supported BCn)",
+            "Auto (GPU for >= 65,536 px, CPU for smaller)"
+        };
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        AlertDialog[] d = new AlertDialog[1];
+        box.addView(Ui.small(a, "Select BCn texture decoder for " + g.name + " (DM_VK_MALI_BC_DECODE). Takes effect on next launch."));
+        android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
+        for (int k = 0; k < labels.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText(labels[k]);
+            rb.setId(k + 1);
+            rg.addView(rb);
+        }
+        rg.check(Prefs.bcnDecoder(a, g.titleId) + 1);
+        rg.setOnCheckedChangeListener((x, w) -> {
+            Prefs.bcnDecoder(a, g.titleId, w - 1);
+            d[0].dismiss();
+            done.run();
+        });
+        Ui.add(box, rg, 8);
+        d[0] = Ui.sheet(a, "BCn Decoder · " + g.name, box).setNegativeButton("Cancel", null).show();
     }
 
     /** The pack's scene_res rows (Pack.scenes), empty without a pack or from one that cannot be read */

@@ -31,6 +31,7 @@
 #include "vka_texcontent.h"   // PEANUTS: which first-sampled textures take their content from their storage, NVN2 and NVN1 (dm/host/tests/t_android_texcontent.c)
 #include "vka_wbfollow.h"
 #include "vka_bc_dec.h"
+#include "vka_bc_gpu.h"
 #include "vka_block_linear_spv.h"   // PEANUTS: the block-linear write-back shader (block_linear.comp)
 #include "../nvn/nvn_tex.h"
 
@@ -137,7 +138,16 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
                 *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, 8, 1, 1};
                 static _Atomic int logged_bc6;
                 if (!atomic_exchange(&logged_bc6, 1))
-                    VLOG("Mali: BC6H format %#x mapped to RGBA16_SFLOAT with CPU software decompression fallback", nf);
+                    VLOG("Mali: BC6H format %#x mapped to RGBA16_SFLOAT with software/compute decompression fallback", nf);
+                return 1;
+            }
+            if ((nf == 0x4A || nf == 0x4C) && VKA_ENV("DM_VK_MALI_BC_DECODE", 0) != 0 &&
+                (feats(VK_FORMAT_R8G8B8A8_SNORM) & (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) ==
+                    (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) {
+                *o = (vka_fmt){VK_FORMAT_R8G8B8A8_SNORM, VK_FORMAT_R8G8B8A8_SNORM, 0, 0, 4, 1, 1};
+                static _Atomic int logged_bcs;
+                if (!atomic_exchange(&logged_bcs, 1))
+                    VLOG("Mali: BCn SNORM format %#x mapped to RGBA8_SNORM", nf);
                 return 1;
             }
             int srgb = vka_bc_is_srgb(nf);
@@ -2947,9 +2957,71 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
         size_t pitch = (size_t)bx * f->bpb, piece = pitch * by * z;
         for (uint32_t ly = 0; ly < (linear ? 1 : im->layers); ly++) {
             if (im->mali_bc_dec) {
+                extern int vka_bc_gpu_want(const vka_img *im, int nvn_fmt, uint32_t w, uint32_t h, int *fb_reason);
+                extern void vka_bc_prof_gpu_note(uint64_t serial, int nvn_fmt, uint32_t w, uint32_t h, uint64_t in_bytes, uint64_t out_bytes, uint64_t gpu_rec_ns, uint64_t rb_ns, uint64_t temp_bytes, int new_batch);
+                extern void vka_bc_prof_fb(int reason);
                 int bc_bw = 4, bc_bh = 4, bc_bpb = nvn_fmt_bpb(d->format, &bc_bw, &bc_bh);
                 uint32_t bc_bx = (w + bc_bw - 1) / bc_bw, bc_by = (h + bc_bh - 1) / bc_bh;
                 size_t bc_pitch = (size_t)bc_bx * bc_bpb, bc_piece = bc_pitch * bc_by * z;
+                uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(d->format);
+                size_t dec_piece = (size_t)w * h * dst_bpp * z;
+
+                int fb_reason = 0;
+                int want_gpu = vka_bc_gpu_want(im, d->format, w, h, &fb_reason);
+                vka_span s_in = {0}, s_out = {0};
+                int use_gpu = 0;
+                if (want_gpu) {
+                    VkDeviceSize align = V.sb_align ? V.sb_align : 256;
+                    if (vka_scratch(bc_piece, align, &s_in) && vka_scratch(dec_piece, align, &s_out)) {
+                        use_gpu = 1;
+                    } else {
+                        vka_bc_prof_fb(4); // scratch_fail
+                    }
+                } else if (fb_reason > 0) {
+                    vka_bc_prof_fb(fb_reason);
+                }
+
+                if (use_gpu) {
+                    uint64_t bc_rb_t0 = now_ns();
+                    if (linear) {
+                        size_t align = (d->flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET) ? 128 : 32;
+                        size_t default_st = (bc_pitch + align - 1) & ~(align - 1);
+                        size_t st = im->d.stride ? im->d.stride : d->stride ? d->stride : default_st;
+                        for (uint32_t y = 0; y < bc_by; y++) memcpy(s_in.ptr + y * bc_pitch, src + y * st, bc_pitch);
+                    } else if (nvn_deswizzle(d, lv + im->base, ly, src, s_in.ptr, bc_pitch)) {
+                        VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
+                        free(part); return;
+                    }
+                    uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
+                    uint64_t gpu_t0 = now_ns();
+                    if (vka_bc_gpu_dispatch(cb, d->format, s_in.buf, s_in.off, bc_piece,
+                                            s_out.buf, s_out.off, dec_piece, w, h, z, bc_bx, bc_by)) {
+                        uint64_t gpu_rec_ns = now_ns() - gpu_t0;
+                        vka_bc_prof_gpu_note(t->serial, d->format, w, h, bc_piece, dec_piece, gpu_rec_ns, bc_rb_ns,
+                                             (uint64_t)bc_piece + (uint64_t)dec_piece, lv == 0 && ly == 0);
+                        VkBufferImageCopy c = {s_out.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
+                        vk.vkCmdCopyBufferToImage(cb, s_out.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+                        bytes += dec_piece;
+                        if (!(cb = vka_up_point(cb))) { free(part); *nbytes = bytes; return; }
+                        continue;
+                    }
+                    // Safe CPU fallback using already-deswizzled s_in.ptr
+                    vka_bc_prof_fb(5); // dispatch_fail
+                    uint64_t bc_cpu_t0 = now_ns();
+                    for (uint32_t iz = 0; iz < z; iz++) {
+                        const uint8_t *src_slice = s_in.ptr + iz * (bc_pitch * bc_by);
+                        uint8_t *dst_slice = s_out.ptr + iz * ((size_t)w * h * dst_bpp);
+                        vka_bc_decode(d->format, src_slice, dst_slice, w, h);
+                    }
+                    uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+                    vka_bc_prof_note(VKA_BC_SITE_UPLOAD, t->serial, d->format, w, h, bc_piece, dec_piece, bc_cpu_ns, bc_rb_ns);
+                    VkBufferImageCopy c = {s_out.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
+                    vk.vkCmdCopyBufferToImage(cb, s_out.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+                    bytes += dec_piece;
+                    if (!(cb = vka_up_point(cb))) { free(part); *nbytes = bytes; return; }
+                    continue;
+                }
+
                 uint8_t *bc_linear = malloc(bc_piece);
                 if (!bc_linear) { free(part); return; }
                 uint64_t bc_rb_t0 = now_ns();
@@ -2963,8 +3035,6 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                     free(bc_linear); free(part); return;
                 }
                 uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
-                uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(d->format);
-                size_t dec_piece = (size_t)w * h * dst_bpp * z;
                 vka_span s;
                 if (!vka_scratch(dec_piece, 16, &s)) {
                     free(bc_linear); free(part); return;
@@ -4677,8 +4747,66 @@ static bc_site_stat_t g_bc_site[4];
 static bc_fmt_stat_t g_bc_fmt[16];
 static bc_ser_ent_t g_bc_ser[BC_PROF_SER_CAP];
 static uint64_t g_bc_uniq, g_bc_rep, g_bc_dim_s, g_bc_dim_m, g_bc_dim_l, g_bc_max_out;
+static uint64_t g_bc_gpu_calls, g_bc_gpu_batches, g_bc_gpu_in, g_bc_gpu_out, g_bc_gpu_rec_ns, g_bc_gpu_rb_ns, g_bc_temp_peak;
+static uint64_t g_bc_fb[6]; // 1=unsup, 2=fmt_mismatch, 3=threshold, 4=scratch, 5=dispatch
 static uint32_t g_bc_max_w, g_bc_max_h;
 static _Atomic int64_t g_bc_mem_cur, g_bc_mem_peak;
+
+int vka_bc_gpu_want(const vka_img *im, int nvn_fmt, uint32_t w, uint32_t h, int *fb_reason) {
+    int mode = VKA_ENV("DM_VK_MALI_BC_DECODE", 0);
+    static _Atomic int logged_mode;
+    if (!atomic_exchange(&logged_mode, 1)) {
+        static const char *const mnames[3] = {"CPU", "GPU", "Auto"};
+        int mi = (mode >= 0 && mode <= 2) ? mode : 0;
+        VLOG("M9B-2 bc-decode: mode=%d (%s), min_px=%d", mode, mnames[mi], VKA_ENV("DM_VK_MALI_BC_MIN_PX", 65536));
+    }
+    if (mode <= 0) { if (fb_reason) *fb_reason = 0; return 0; }
+    if (!vka_bc_gpu_supported(nvn_fmt)) { if (fb_reason) *fb_reason = 1; return 0; }
+    if ((nvn_fmt == 0x4A || nvn_fmt == 0x4C) && im && im->f.vk != VK_FORMAT_R8G8B8A8_SNORM) { if (fb_reason) *fb_reason = 2; return 0; }
+    if (mode == 2 && (uint64_t)w * (uint64_t)h < (uint64_t)VKA_ENV("DM_VK_MALI_BC_MIN_PX", 65536)) { if (fb_reason) *fb_reason = 3; return 0; }
+    if (fb_reason) *fb_reason = 0;
+    return 1;
+}
+
+void vka_bc_prof_fb(int reason) {
+    if (!VKA_ENV("DM_VK_BC_PROF", 0) || reason < 1 || reason >= 6) return;
+    pthread_mutex_lock(&g_bc_prof_mu);
+    g_bc_fb[reason]++;
+    pthread_mutex_unlock(&g_bc_prof_mu);
+}
+
+void vka_bc_prof_gpu_note(uint64_t serial, int nvn_fmt, uint32_t w, uint32_t h, uint64_t in_bytes, uint64_t out_bytes,
+                          uint64_t gpu_rec_ns, uint64_t rb_ns, uint64_t temp_bytes, int new_batch) {
+    if (!VKA_ENV("DM_VK_BC_PROF", 0)) return;
+    pthread_mutex_lock(&g_bc_prof_mu);
+    g_bc_gpu_calls++;
+    if (new_batch) g_bc_gpu_batches++;
+    g_bc_gpu_in += in_bytes;
+    g_bc_gpu_out += out_bytes;
+    g_bc_gpu_rec_ns += gpu_rec_ns;
+    g_bc_gpu_rb_ns += rb_ns;
+    if (temp_bytes > g_bc_temp_peak) g_bc_temp_peak = temp_bytes;
+    if (nvn_fmt >= 0x41 && nvn_fmt <= 0x50) {
+        bc_fmt_stat_t *fs = &g_bc_fmt[nvn_fmt - 0x41];
+        fs->calls++; fs->in_bytes += in_bytes; fs->out_bytes += out_bytes; fs->cpu_ns += gpu_rec_ns;
+    }
+    uint64_t px = (uint64_t)w * h;
+    if (px <= 128ull * 128ull) g_bc_dim_s++;
+    else if (px <= 512ull * 512ull) g_bc_dim_m++;
+    else g_bc_dim_l++;
+    if (w > g_bc_max_w) g_bc_max_w = w;
+    if (h > g_bc_max_h) g_bc_max_h = h;
+    if (out_bytes > g_bc_max_out) g_bc_max_out = out_bytes;
+    if (serial) {
+        uint32_t idx = (uint32_t)(serial * 11400714819323198485ull >> 52) & (BC_PROF_SER_CAP - 1);
+        for (uint32_t p = 0; p < BC_PROF_SER_CAP; p++) {
+            uint32_t slot = (idx + p) & (BC_PROF_SER_CAP - 1);
+            if (!g_bc_ser[slot].serial) { g_bc_ser[slot].serial = serial; g_bc_ser[slot].count = 1; g_bc_uniq++; break; }
+            if (g_bc_ser[slot].serial == serial) { g_bc_ser[slot].count++; g_bc_rep++; break; }
+        }
+    }
+    pthread_mutex_unlock(&g_bc_prof_mu);
+}
 
 void vka_bc_prof_mem_delta(int64_t delta) {
     if (!VKA_ENV("DM_VK_BC_PROF", 0)) return;
@@ -4733,12 +4861,17 @@ static void bc_prof_dump(uint64_t prep_n) {
     }
     int64_t mcur = atomic_load_explicit(&g_bc_mem_cur, memory_order_relaxed);
     int64_t mpk = atomic_load_explicit(&g_bc_mem_peak, memory_order_relaxed);
-    VLOG("M9B bcprof (prep=%llu): calls=%llu uniq=%llu rep=%llu in=%.2fMB out=%.2fMB cpu=%.1fms rb=%.1fms s16=%llu s33=%llu mem_cur=%.1fMB mem_peak=%.1fMB max=%ux%u(%.2fMB) dims(S/M/L)=%llu/%llu/%llu",
-         (unsigned long long)prep_n, (unsigned long long)tot_c, (unsigned long long)g_bc_uniq, (unsigned long long)g_bc_rep,
-         tot_in / 1048576.0, tot_out / 1048576.0, tot_cpu / 1e6, tot_rb / 1e6,
+    VLOG("M9B bcprof (prep=%llu, mode=%d): cpu_calls=%llu gpu_calls=%llu (batches=%llu) uniq=%llu rep=%llu in=%.2fMB out=%.2fMB cpu=%.1fms gpu_rec=%.1fms rb=%.1fms s16=%llu s33=%llu mem_cur=%.1fMB mem_peak=%.1fMB temp_peak=%.2fMB max=%ux%u(%.2fMB) dims(S/M/L)=%llu/%llu/%llu fb(unsup=%llu fmt=%llu thresh=%llu scr=%llu disp=%llu)",
+         (unsigned long long)prep_n, VKA_ENV("DM_VK_MALI_BC_DECODE", 0),
+         (unsigned long long)tot_c, (unsigned long long)g_bc_gpu_calls, (unsigned long long)g_bc_gpu_batches,
+         (unsigned long long)g_bc_uniq, (unsigned long long)g_bc_rep,
+         (tot_in + g_bc_gpu_in) / 1048576.0, (tot_out + g_bc_gpu_out) / 1048576.0,
+         tot_cpu / 1e6, g_bc_gpu_rec_ns / 1e6, (tot_rb + g_bc_gpu_rb_ns) / 1e6,
          (unsigned long long)tot_s16, (unsigned long long)tot_s33, mcur / 1048576.0, mpk / 1048576.0,
-         g_bc_max_w, g_bc_max_h, g_bc_max_out / 1048576.0,
-         (unsigned long long)g_bc_dim_s, (unsigned long long)g_bc_dim_m, (unsigned long long)g_bc_dim_l);
+         g_bc_temp_peak / 1048576.0, g_bc_max_w, g_bc_max_h, g_bc_max_out / 1048576.0,
+         (unsigned long long)g_bc_dim_s, (unsigned long long)g_bc_dim_m, (unsigned long long)g_bc_dim_l,
+         (unsigned long long)g_bc_fb[1], (unsigned long long)g_bc_fb[2], (unsigned long long)g_bc_fb[3],
+         (unsigned long long)g_bc_fb[4], (unsigned long long)g_bc_fb[5]);
     if (tot_c) {
         static const char *const snames[4] = {"upload", "sparse", "copy_bt", "alias"};
         VLOG("M9B bcprof sites: %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms) %s(c=%llu in=%.1f out=%.1f cpu=%.1f rb=%.1f max=%.1fms)",

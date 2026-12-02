@@ -21,11 +21,18 @@
     - `512x512`: CPU `1.54–5.48 ms` vs GPU_kernel `0.16–0.51 ms` / GPU_wall `0.80–1.49 ms` (**GPU wins 1.6x–3.7x**).
     - `2048x2048`: CPU `10.52–52.35 ms` vs GPU_kernel `2.57–6.91 ms` / GPU_wall `4.03–8.95 ms` (**GPU wins 2.4x–7.5x**, up to `6,239 MB/s` kernel).
 
-## Phase M9B-2 — Production Upload Integration (Next on Approval)
-1. Gate behind `DM_VK_MALI_BC_DECODE` (`0=CPU` default, `1=GPU`, `2=Auto` with `>= 256x256` / `>= 65536 px` crossover threshold so 32k+ small `<=128x128` sparse runs stay on fast CPU).
-2. Batch compute dispatches onto `vka_tex_uploads()` / `g_cb` (no per-texture `vkWaitForFences`).
-3. Hook `upload_()`, `upload_sparse_parts()`, `copy_bt()` (`to_tex`), and `mali_bc_alias_sync_locked()`.
-4. Run full-match FC27 A/B (`CPU` vs `Auto/GPU`) preserving `m8b-final` (`58.72 FPS`, `5.95 W`, `87/87` profiles).
+## Phase M9B-2 — `upload_()` Integration & User Setting (Completed, `m9b-2`)
+- **UI & Config (`Prefs.java`, `GameSettings.java`, `GameActivity.java`)**: Added per-game `BCn Decoder` (`CPU=0` default, `GPU=1`, `Auto=2` with `DM_VK_MALI_BC_MIN_PX=65536`).
+- **Integration (`vka_tex.c`)**: Integrated `vka_bc_gpu_dispatch()` into `upload_()` only, using `vka_scratch` + `vka_up_point()` batching and safe CPU fallback; extended `DM_VK_BC_PROF=1`.
+- **Device A/B (`0.7-m9b-2`, FC27 `1.0x`, `Balanced`, `60 FPS`, `0` new `RED`)**:
+  - `GPU` (`mode=1`, `114705`): `399` GPU calls (`8` batches), `0` fallbacks, `57.75 FPS`, `6.38 W` — blocky grass pitch artifact on `< 65,536 px` textures/tail mips.
+  - `Auto` (`mode=2`, `115007`): `77` GPU calls (`6` batches), `335` threshold fallbacks, `56.81 FPS`, `7.45 W` — **clean rendering**.
+  - `CPU` (`mode=0`, `115211`): `0` GPU calls, `55.63 FPS` *(incoming call)*, `7.31 W` — **clean rendering (protected default)**.
+
+## Phase M9B-3 — Sparse, `copy_bt`, and Alias Integration (Next on Approval)
+1. Isolate and fix the `< 65,536 px` / tail-mip artifact seen in `GPU` (`mode=1`) on FC27.
+2. Integrate `vka_bc_gpu_dispatch()` into `upload_sparse_parts()` (33,826 calls / 2.06 GB on FC27), `copy_bt()` (`to_tex`, 2,231 calls / 306.7 MB), and `mali_bc_alias_sync_locked()` (GPU-to-GPU decode eliminating `vcap_cb_run()`).
+3. Run full-match FC27 A/B (`CPU` vs `Auto`) preserving `m8b-final` (`58.72 FPS`, `5.95 W`, `87/87` profiles).
 
 ## Phase M9C — Adaptive Texture Transcoding
 1. Evaluate equal-block-size native Mali compressed targets for **eligible sampled-only** textures:

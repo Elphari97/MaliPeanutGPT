@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-11-26` (Milestone 5C — Full 3D Kick Off match, menus, pitch, players, stadium, and audio verified on Xiaomi 15T Pro; `DM_VK_MALI_TEX_SHADOW_SYNC=1` defaulted; `vka_nan_pass` format-alias filter fixed; temporary flash-diag removed).
+Last verified: `2026-12-03` (Milestone 11C — `DM_VK_MALI_PASS_DUP_NULL=0/1` implemented behind default `0` in `vka_draw.c`; BOTW Shrine & Great Plateau 3D restored on Xiaomi 15T Pro with localized cyan/red overexposure remaining for M11D; FC27 Kick Off quick regression clean at `59.9–60.0 fps`).
 
 ## 1. Git & Workspace Verification
 

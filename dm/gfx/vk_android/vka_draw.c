@@ -88,6 +88,8 @@ int nvn_dpool_base_first(const void *pool, int tex, int *first);   // PEANUTS(up
 static int prog_ps(const prog_t *p, vka_progsh *ps);   // PEANUTS: a program's shaders by its serial (below, beside resolve)
 static _Atomic uint64_t g_m11_def_calls, g_m11_def_cpugpu, g_m11_def_plat, g_m11_def_fail, g_m11_def_h0, g_m11_def_hnz;
 static _Atomic uint64_t g_m11_desc_tot, g_m11_desc_tid0, g_m11_desc_noview, g_m11_desc_ph;
+static _Atomic uint64_t g_m11c_dup_passes, g_m11c_dup_slots, g_m11c_dup_dropped, g_m11c_dup_both_active, g_m11c_dup_neither_active, g_m11c_dup_split;
+static int mali_pass_dup_null_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_PASS_DUP_NULL", 0); }
 int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     if (!d->inited) vka_dstate_reset(d);
     if (op != OP_BIND_UBO && op != OP_BIND_UBO_SMALL) { d->bind_gen++; }
@@ -237,7 +239,7 @@ static VkDescriptorSet set_alloc(VkDescriptorSetLayout l) {
 // ---------- The render pass ----------
 static struct {
     int on, classic; VkRect2D area; uint32_t full_w, full_h, layers, samples; int area_cut;   // classic: begun as a VkRenderPass (DM_VK_CLASSIC_RP); area_cut: area narrowed by DM_VK_RP_AREA
-    uint32_t ncolor; VkFormat cf[8]; uint8_t ckind[8]; VkFormat df, sf;
+    uint32_t ncolor; VkFormat cf[8]; uint8_t ckind[8]; VkFormat df, sf; uint32_t dup_null;
     vka_img *cim[8]; uint32_t clv[8], cl0[8], cnl_ci[8]; int nci;   // the colour attachments (DM_VK_NANSCAN); PEANUTS: cnl_ci for subregion BC alias sync
     int bc_full; uint32_t bc_x0, bc_y0, bc_x1, bc_y1;   // PEANUTS: union of draw write rects in this pass for BC alias sync
     p_set_rt rt; int has_rt;                             // the targets it was opened for: a later SET_RT of the same targets keeps it open
@@ -777,7 +779,7 @@ static inline void rs_sc(const p_scissor *sc, int rsc, int64_t *x0, int64_t *y0,
 }
 // PEANUTS end
 // Opens the pass over the bound targets: 0 = it cannot (no target can be an attachment), logged
-static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const vka_dstate *d, int same_targets) {   // PEANUTS(upstream-candidate): share the draw's target comparison
+static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const vka_dstate *d, int same_targets, uint32_t fout_mask) {   // PEANUTS(upstream-candidate): share the draw's target comparison
     if (R.on) { if (!g_pass_keep || (same_targets && rp_area_fits(sc, has_sc, d, rt, has_rt))) return 1; vka_rp_end(); }   // PEANUTS(upstream-candidate): different targets end the pass at their first draw
     if (PC.n && !rt_same(rt, has_rt, &PC.rt, 1)) pc_flush();                             // clears of other targets: done before
     // PEANUTS begin: the targets at one scale before the pass is laid out over them (DM_RES_SCALE)
@@ -835,6 +837,56 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         vka_img_color_written_nobc(im, lv);   // PEANUTS: BC alias sync queued at vka_rp_end with the pass's dirty write rect
     }
     R.ncolor = (uint32_t)n;
+    // M11C: Detect duplicate VkImageView across color slots (e.g., BOTW G-buffer binding albedo/normals to paired slots with masked writes).
+    // Adapted from BOTWRecompAndroid exec.c:2674-2687 (MIT). Under DM_VK_MALI_PASS_DUP_NULL=1 on Mali, drop only the non-written slot;
+    // if both or neither slot has an active write mask/output, keep both conservatively.
+    {
+        int dup_pass_counted = 0, dup_on = mali_pass_dup_null_on(), diag_all = VKA_ENV("DM_VK_MALI_DUP_DIAG", 0);
+        static _Atomic uint64_t s_dup_log_n;
+        for (int i = 1; i < n; i++) {
+            if (!ca[i].imageView) continue;
+            for (int j = 0; j < i; j++) {
+                if (!ca[j].imageView || ca[j].imageView != ca[i].imageView) continue;
+                if (!dup_pass_counted) { atomic_fetch_add_explicit(&g_m11c_dup_passes, 1, memory_order_relaxed); dup_pass_counted = 1; }
+                atomic_fetch_add_explicit(&g_m11c_dup_slots, 1, memory_order_relaxed);
+                uint32_t mi = (d->chmask.mask >> (4 * i)) & 0xfu, mj = (d->chmask.mask >> (4 * j)) & 0xfu;
+                uint32_t wi = mi && ((fout_mask >> i) & 1u), wj = mj && ((fout_mask >> j) & 1u);
+                int drop = -1, cand = -1;
+                const char *act = "diag-only";
+                if (wi && wj) {
+                    atomic_fetch_add_explicit(&g_m11c_dup_both_active, 1, memory_order_relaxed);
+                    act = "kept-both-active";
+                } else {
+                    if (!wi && !wj) atomic_fetch_add_explicit(&g_m11c_dup_neither_active, 1, memory_order_relaxed);
+                    // When neither slot writes in the opening draw (e.g., depth-only draw with chmask=0), drop the higher slot i conservatively;
+                    // if a later draw in the same pass writes i, vka_draw() splits the pass via R.dup_null.
+                    cand = wj ? i : (!wi && !wj ? i : j);
+                    if (dup_on) {
+                        drop = cand;
+                        ca[drop].imageView = VK_NULL_HANDLE;
+                        R.cf[drop] = VK_FORMAT_UNDEFINED;
+                        R.ckind[drop] = 0;
+                        R.dup_null |= 1u << drop;
+                        atomic_fetch_add_explicit(&g_m11c_dup_dropped, 1, memory_order_relaxed);
+                        act = (!wi && !wj) ? "dropped-neither" : "dropped";
+                    } else if (!wi && !wj) {
+                        act = "diag-neither";
+                    }
+                }
+                uint64_t ln = atomic_fetch_add_explicit(&s_dup_log_n, 1, memory_order_relaxed);
+                if (diag_all ? (ln < 128) : (ln < 16)) {
+                    const tex_t *ti = has_rt ? rt->color[i] : NULL;
+                    vka_img *im_j = s_im[j];
+                    VLOG("M11C dup_attach: pass=%llu mode=%s ncolor=%d slots=(%d,%d) serial=%llu nvn=%#x vk=(%d,%d) lv=%u l0=%u nl=%u chmask=%#010x m=(%#x,%#x) fout=%#04x w=(%u,%u) cand=%d act=%s",
+                         (unsigned long long)vka_n_rp + 1, vka_classic_rp() ? "classic" : "dynamic", n, j, i,
+                         ti ? (unsigned long long)ti->serial : (im_j ? (unsigned long long)im_j->serial : 0ull),
+                         ti ? ti->d.format : 0u, (int)R.cf[j], (int)R.cf[i], s_lv[j], im_j ? im_j->levels : 0u, s_nl[j],
+                         d->chmask.mask, mj, mi, fout_mask, wj, wi, cand, act);
+                }
+                if (drop == i) break;
+            }
+        }
+    }
     VkRenderingAttachmentInfo *dp = NULL, *sp = NULL;
     if (has_rt && rt->depth) {
         vka_img *im = vka_tex_get(rt->depth, g_cb);
@@ -2193,6 +2245,14 @@ void vka_drv_memo_stats(char *b, size_t n) {
          (unsigned long long)atomic_load_explicit(&g_m11_desc_tid0, memory_order_relaxed),
          (unsigned long long)atomic_load_explicit(&g_m11_desc_noview, memory_order_relaxed),
          (unsigned long long)atomic_load_explicit(&g_m11_desc_ph, memory_order_relaxed));
+    VLOG("M11C dup_diag: passes=%llu slots=%llu dropped=%llu both_active=%llu neither=%llu split=%llu on=%d",
+         (unsigned long long)atomic_load_explicit(&g_m11c_dup_passes, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11c_dup_slots, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11c_dup_dropped, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11c_dup_both_active, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11c_dup_neither_active, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11c_dup_split, memory_order_relaxed),
+         mali_pass_dup_null_on());
 }
 static VkWriteDescriptorSet g_dw[VKA_DESC_MAX] /* PEANUTS */; static uint32_t g_dwn;   // the writes that changed (push_same returns 2)
 static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout) {
@@ -3413,6 +3473,17 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     if (R.on && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) vka_rp_end();   // PEANUTS: bounded draw ranges
     // PEANUTS(upstream-candidate) begin: reuse the attachment comparison and depth scan if the pass stays open
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
+    const vka_shader *fs_pre = d->rast_discard ? NULL : sh[1];
+    uint32_t fout_mask = fs_pre ? fs_pre->e->fout_mask : 0xffu;
+    if (same_targets && R.dup_null && !d->rast_discard) {
+        for (uint32_t i = 0; i < R.ncolor; i++) {
+            if (!((R.dup_null >> i) & 1u)) continue;
+            if (((d->chmask.mask >> (4 * i)) & 0xfu) && ((fout_mask >> i) & 1u)) {
+                atomic_fetch_add_explicit(&g_m11c_dup_split, 1, memory_order_relaxed);
+                vka_rp_end(); same_targets = 0; break;
+            }
+        }
+    }
     uint64_t depth_checked_pass = UINT64_MAX;
     if (same_targets && (R.df || R.sf)) {
         int ds = 0;
@@ -3445,7 +3516,7 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         int on = R.on; vka_rp_end(); (void)on;
         vka_nan_inputs(g_cb, ims, bs, ts, m, tstats);
     }
-    if (!rp_begin(rt, has_rt, sc, has_sc, d, same_targets)) { g_skipped++; return; }   // PEANUTS(upstream-candidate): reuse the target comparison
+    if (!rp_begin(rt, has_rt, sc, has_sc, d, same_targets, fout_mask)) { g_skipped++; return; }   // PEANUTS(upstream-candidate): reuse the target comparison
     if ((R.df || R.sf) && !R.dread && depth_checked_pass != vka_n_rp && depth_sampled(sh, d)) {   // PEANUTS(upstream-candidate): a new pass needs its own scan
         vka_dread_act act = vka_dloop_action(1, depth_writes_d(d), V.fb_loop, VKA_ENV("DM_VK_DLOOP_KEEP", 0));   // PEANUTS: R.dloop / DM_VK_DLOOP_KEEP
         if (act == VKA_DREAD_KEEP) { if (V.fb_loop) R.dloop = 1; dloop_keep_note(sh[1]); }

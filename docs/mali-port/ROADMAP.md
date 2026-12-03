@@ -56,8 +56,8 @@ Only execute the currently assigned milestone. Do not advance automatically with
 ## Milestone 11 — Operation Hyrule: Shared Renderer Correctness (IN PROGRESS on `m11-operation-hyrule`)
 - **M11A (DONE)**: Diagnostic baseline & root-cause isolation for BOTW (`01007EF00011E000`) and Stray (`010075101EF84000`), preserving FC27 (`m9c-dpp-validated`). See [M11A_BASELINE_REPORT.md](M11A_BASELINE_REPORT.md).
 - **M11B (`m11b-bcrt-validated`, DONE)**: Fixed `bcrt_attach()` / `bcrt_flush()` for Mali-decoded BCn render targets (`addr_fail` `4 -> 0`, `sh->img -> im->img` via `vka_bc_gpu_dispatch`); ruled out GPU BCn decode (`BC_DECODE=0` identical) and `tid == 0` placeholders; FC27 short regression clean (full match pending); BOTW dark 3D scene remains open ([M11B_BCRT_REPORT.md](M11B_BCRT_REPORT.md)).
-- **M11R (NEXT)**: External Mali Architecture Research (`BOTWRecompAndroid` and `TOTKDroid`) before M11C.
-- **M11C..G (PENDING)**: Deferred texture handle resolution / G-buffer / `format 0x25` / composite pass correctness, shader correctness, lighting/shadow, HDR/post-process, cross-game regression (BOTW + Stray + FC27), and performance recovery.
+- **M11R (DONE)**: External Mali Architecture Research (`BOTWRecompAndroid` @ `f148bf57`, `TOTKDroid` @ `a6a30458`, `xendroid-mali` @ `79439d17`). Identified **P0** `pass_dup_null` duplicate color-attachment deduplication for BOTW G-buffer black silhouettes, **P1** LSFG 1x1 `c->blank` (`!null_desc`) and `slin` software linear filter, and **P2** Operation 4W TBDR/cache candidates. See [M11R_RESEARCH_REPORT.md](M11R_RESEARCH_REPORT.md) and [M11R_HANDOVER.md](M11R_HANDOVER.md).
+- **M11C..G (PENDING)**: Implement `pass_dup_null` (`M11C`), verify deferred texture handles / non-BCn RT loads / `slin` / `format 0x25`, shader correctness, lighting/shadow, cross-game regression (BOTW + Stray + FC27), and performance recovery.
 
 ## Milestone 6 — Performance & Memory Optimization
 - **Goal**: Only after complete graphics are restored: optimize memory type selection (`HOST_CACHED`), incremental/dirty-tracked sync instead of redundant `memcpy`, BCn decode caching/threading, and frame pacing on Dimensity 9400+ / Mali-G925.

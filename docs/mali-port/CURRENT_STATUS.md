@@ -1,6 +1,9 @@
 # Current Status
 
 - **Branch**: `m9c-operation-texture-compression` (branched cleanly from `v0.7-alias-testing` / `06454afb`; `m9b4-gemini-rework` preserved at `06454afb`; Codex RC2 archived on `m9b4-operation-alias` / `archive-m9b4-codex-rc2`; `m8b-final` preserved at `e4ae538e`)
+- **M9C-D+ Extended ASTC 4x4 Validation (`m9c-d-extended-validated`)**: **Completed on Xiaomi 15T Pro**
+  - **M9B-4 Alias Suite**: Legacy OFF (`DM_VK_MALI_BC_ALIAS=0`) **7/7 PASS**; Alias ON (`CPU/GPU/Auto`) **6/7 PASS** (`4488x4488` pre-existing `FAIL`). ASTC 4x4 verified independent across `CPU`, `GPU`, and `Auto` BCn modes (`1,332` transcodes, `0` fallbacks).
+  - **FC27 60-Min In-Game A/B (`045825` vs `051141`)**: Peak BCn VRAM `-266.9 MB` (`1,436.1 -> 1,169.2 MB`, `-18.6%`), process footprint `-358 MiB` (`3,777 -> 3,419 MiB`, `-9.5%`), `267.70 MB` saved on `1,771` dense textures (`4,378` sparse textures excluded). Gameplay FPS neutral (`58.55` vs `58.59 FPS`), GPU busy neutral (`12.49` vs `12.54 ms`), power `5.25 W` (`34.4->38.4°C`) vs `5.51 W` (`37.2->40.9°C`, `+2.8°C` warmer start). Found 3 `[RED]` ASTC view/`copy_t2t` edge cases. See [M9C_D_EXTENDED_VALIDATION_REPORT.md](M9C_D_EXTENDED_VALIDATION_REPORT.md).
 - **M9C-D Experimental ASTC 4x4 Runtime Integration (`m9c-d-astc4x4-smoke-validated`, Gate 3)**: **Completed & Smoke-Verified on Xiaomi 15T Pro**
   - **Phase D0**: Verified `timestampPeriod=76.9231ns`, `timestampValidBits=64`, 11-iter `4096x4096` (`1,048,576` valid non-zero blocks, `6,997.5 MiB/s` GPU), `srgb_grad_64` hardware TMU (`hwDiff=1`, 21/21 PASS), and `corr_natural_256` (`40.95 dB` PSNR).
   - **Phase D1–D3**: Integrated `DM_VK_MALI_TEX_OUTPUT=1` (default `0`) into `vka_tex.c` & `vka_exec.c` (`vka_astc_encode_and_copy()`, `M9C-D astc_prof`), preserving `CPU/GPU/Auto` BCn decoder independence and zero CPU readback. Fixed Legacy Alias OFF (`DM_VK_MALI_BC_ALIAS=0`) in `mali_bc_alias_sync_locked()` (**7/7 PASS**, including `same-CB` & `4488x4488`).

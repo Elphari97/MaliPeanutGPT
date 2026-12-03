@@ -1,5 +1,9 @@
 # Changelog (Mali-G925 Port)
 
+## `m9c-d-extended-validated` — M9C-D+ Extended ASTC 4x4 Validation
+- **Regression & Decoder Matrix**: Verified `Legacy OFF` (`7/7 PASS`), `Alias ON` (`6/7 PASS`, pre-existing `4488x4488` `FAIL`), and `ASTC 4x4` across `CPU` (`1,332` calls), `GPU` (`1,332` calls), and `Auto` (`1,006 CPU + 326 GPU`) with `0` fallbacks.
+- **FC27 60-Min In-Game A/B (`045825` vs `051141`, [M9C_D_EXTENDED_VALIDATION_REPORT.md](M9C_D_EXTENDED_VALIDATION_REPORT.md))**: Peak BCn VRAM `-266.9 MB` (`-18.6%`), process footprint `-358 MiB` (`-9.5%`), `267.70 MB` saved on `1,771` dense textures (`4,378` sparse excluded), neutral FPS (`58.55` vs `58.59 FPS`), `5.25 W` (`34.4->38.4°C`) vs `5.51 W` (`37.2->40.9°C`), `0` crashes, and 3 `[RED]` ASTC view/`copy_t2t` edge cases logged for `M9C-E`.
+
 ## `m9c-d-astc4x4-smoke-validated` — M9C-D Experimental ASTC 4x4 Runtime Integration (Gate 3)
 - **Experimental ASTC 4x4 Pipeline (`vka_tex.c`, `vka_exec.c`, `vka.h`, `DM_VK_MALI_TEX_OUTPUT=0` default)**: Integrated `vka_astc_encode_and_copy()` into `upload_()` and `copy_bt()`, preserving `CPU/GPU/Auto` BCn decoder independence, zero CPU readback on GPU decode, `srgb_twin()`/`raw_unorm_twin()` ASTC support, and `M9C-B` eligibility exclusions.
 - **Legacy Alias OFF Correctness Fix (`vka_tex.c` `mali_bc_alias_sync_locked`)**: Switched readback from separate `vcap_cb_begin()` to in-order `cb` + `vka_rp_bc_alias_readback(cb)` with `<= 16 MiB` row-band chunking and `vka_bc_decode_alias()` (**7/7 PASS** on `DM_VK_BC_ALIAS_TEST=1` with `DM_VK_MALI_BC_ALIAS=0`).

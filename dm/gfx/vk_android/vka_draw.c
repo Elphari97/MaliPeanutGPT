@@ -14,7 +14,9 @@ static void fbl_pass_begin(void);   // PEANUTS: feedback loops (below, beside DY
 #include "vka_gmem.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/nvn_tex.h"
+#include "../tex/nvn_deswizzle.h"
 #include "vka_bc_dec.h"
+#include "vka_bc_gpu.h"
 #include "../../host/plat/plat.h"
 #include "vka_gml.h"
 #include "game_profile.h"
@@ -84,6 +86,8 @@ uint64_t vka_stamp(void) { return atomic_fetch_add_explicit(&g_stamp, 1, memory_
 int nvn_dpool_base(const void *pool, int tex);   // hle_nvn.c: where a descriptor pool's IDs start in the host table
 int nvn_dpool_base_first(const void *pool, int tex, int *first);   // PEANUTS(upstream-candidate): hle_nvn.c: the base and the first ID with host entries (256 for a small pool), under one lock
 static int prog_ps(const prog_t *p, vka_progsh *ps);   // PEANUTS: a program's shaders by its serial (below, beside resolve)
+static _Atomic uint64_t g_m11_def_calls, g_m11_def_cpugpu, g_m11_def_plat, g_m11_def_fail, g_m11_def_h0, g_m11_def_hnz;
+static _Atomic uint64_t g_m11_desc_tot, g_m11_desc_tid0, g_m11_desc_noview, g_m11_desc_ph;
 int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     if (!d->inited) vka_dstate_reset(d);
     if (op != OP_BIND_UBO && op != OP_BIND_UBO_SMALL) { d->bind_gen++; }
@@ -127,9 +131,11 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
         uint64_t h[32]; memcpy(h, b->h, 8 * (size_t)b->n);
         if (b->defer && b->src && b->n) {   // BindTexturesDeferred: the handles as memory holds them now (nvn_mtl.m bh_fresh); placed guest memory read directly, else word by word through the fault-safe read
             uint32_t w[32];
-            if (vka_cpu_read_gpu(b->src, 4u * (uint64_t)b->n, w)) { for (int k = 0; k < b->n; k++) h[k] = w[k]; }   // PEANUTS: resolve virtual-pool deferred texture handles
-            else if (!plat_mem_read(b->src, w, 4 * (size_t)b->n)) for (int k = 0; k < b->n; k++) h[k] = w[k];   // one read for the run (they are in the game's heap; profile p2: 3.4 % in process_vm_readv)
-            else for (int k = 0; k < b->n; k++) if (!plat_mem_read(b->src + 4u * k, &w[k], 4)) h[k] = w[k];   // a run across an unreadable page: word by word
+            atomic_fetch_add_explicit(&g_m11_def_calls, 1, memory_order_relaxed);
+            if (vka_cpu_read_gpu(b->src, 4u * (uint64_t)b->n, w)) { atomic_fetch_add_explicit(&g_m11_def_cpugpu, 1, memory_order_relaxed); for (int k = 0; k < b->n; k++) h[k] = w[k]; }   // PEANUTS: resolve virtual-pool deferred texture handles
+            else if (!plat_mem_read(b->src, w, 4 * (size_t)b->n)) { atomic_fetch_add_explicit(&g_m11_def_plat, 1, memory_order_relaxed); for (int k = 0; k < b->n; k++) h[k] = w[k]; }   // one read for the run (they are in the game's heap; profile p2: 3.4 % in process_vm_readv)
+            else for (int k = 0; k < b->n; k++) { if (!plat_mem_read(b->src + 4u * k, &w[k], 4)) h[k] = w[k]; else atomic_fetch_add_explicit(&g_m11_def_fail, 1, memory_order_relaxed); }   // a run across an unreadable page: word by word
+            for (int k = 0; k < b->n; k++) atomic_fetch_add_explicit(h[k] ? &g_m11_def_hnz : &g_m11_def_h0, 1, memory_order_relaxed);
         }
         if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->first >= 0 && b->first + b->n <= VKA_NTEX) { memcpy(&d->b.tex[b->stage][b->first], h, 8 * (size_t)b->n); d->s_tex[b->stage] = vka_stamp(); }
         break; }
@@ -530,11 +536,16 @@ static VkImageCopy bcrt_region(const vka_img *im, uint32_t lv, uint32_t l0, uint
     return back ? (VkImageCopy){sh, so, bc, bo, ex} : (VkImageCopy){bc, bo, sh, so, ex};
 }
 // The shadow's view for colour target i of a pass, or VK_NULL_HANDLE (not this case, or it cannot: logged); *f the view's format, *shp the shadow
+static _Atomic uint64_t g_bcrt_att_n, g_bcrt_fl_mali_n, g_bcrt_fl_nomali_n, g_bcrt_addr_ok, g_bcrt_addr_fail, g_bcrt_skip_n;
+
 static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka_fmt *f, uint32_t *w, uint32_t *h, uint32_t *nlo, vka_img **shp) {
     int is_bc = bc_fmt(&im->f) || (im->mali_bc_dec && vka_bc_is_bcn(im->d.format));
     int native_bw = im->f.bw, native_bh = im->f.bh, native_bpb = im->f.bpb;
     if (im->mali_bc_dec) native_bpb = nvn_fmt_bpb(im->d.format, &native_bw, &native_bh);
-    if (!VKA_ENV("DM_VK_BC_RT", 1) || !(rt->has_cview[i] && rt->cview[i].set_format) || !is_bc || f->kind >= 3 || bc_fmt(f) || f->bpb != native_bpb) return VK_NULL_HANDLE;
+    if (!VKA_ENV("DM_VK_BC_RT", 1) || !(rt->has_cview[i] && rt->cview[i].set_format) || !is_bc || f->kind >= 3 || bc_fmt(f) || f->bpb != native_bpb) {
+        if (is_bc) atomic_fetch_add_explicit(&g_bcrt_skip_n, 1, memory_order_relaxed);
+        return VK_NULL_HANDLE;
+    }
     uint32_t lv, l0, nl; rt_range(im, &rt->cview[i], rt->has_cview[i], &lv, &l0, &nl);
     if (lv >= im->levels || !nl || R.nbc == 8) return VK_NULL_HANDLE;
     uint32_t mw = im->w >> lv ? im->w >> lv : 1, mh = im->h >> lv ? im->h >> lv : 1;
@@ -553,8 +564,23 @@ static VkImageView bcrt_attach(const p_set_rt *rt, int i, vka_img *im, const vka
     if (!im->mali_bc_dec) {
         VkImageCopy rc = bcrt_region(im, lv, l0, nl, bw, bh, 0);   // what the texture holds, for a pass that loads it or covers only part of it
         vka_barrier(g_cb); vk.vkCmdCopyImage(g_cb, im->img, VK_IMAGE_LAYOUT_GENERAL, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc); vka_barrier(g_cb);
+    } else if (im->mem && !im->vpool && !im->gpu_owned && !(im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) {
+        // Seed shadow from CPU-uploaded block-linear guest memory so partial or LOAD_OP_LOAD passes preserve existing blocks.
+        size_t bc_pitch = (size_t)bw * (size_t)native_bpb, bc_slice = bc_pitch * bh, seed_sz = bc_slice * nl;
+        vka_span s_seed = {0};
+        if (seed_sz && vka_scratch(seed_sz, 16, &s_seed)) {
+            int ok = 1;
+            for (uint32_t ly = 0; ly < nl; ly++) {
+                if (nvn_deswizzle(&im->d, lv + im->base, l0 + ly, im->mem, s_seed.ptr + (size_t)ly * bc_slice, bc_pitch)) { ok = 0; break; }
+            }
+            if (ok) {
+                VkBufferImageCopy bic = {s_seed.off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, nl}, {0, 0, 0}, {bw, bh, 1}};
+                vka_barrier(g_cb); vk.vkCmdCopyBufferToImage(g_cb, s_seed.buf, sh->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bic); vka_barrier(g_cb);
+            }
+        }
     }
     R.bc[R.nbc].im = im; R.bc[R.nbc].sh = sh; R.bc[R.nbc].lv = lv; R.bc[R.nbc].l0 = l0; R.bc[R.nbc].nl = nl; R.bc[R.nbc].bw = bw; R.bc[R.nbc++].bh = bh;
+    atomic_fetch_add_explicit(&g_bcrt_att_n, 1, memory_order_relaxed);
     static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("block-compressed render target: texture serial %llu (NVN format %#x, %ux%u level %u, layers or planes %u+%u) drawn through a %ux%u shadow in NVN format %#x",
         (unsigned long long)im->serial, im->d.format, mw, mh, lv, l0, nl, bw, bh, rt->cview[i].format);
     *w = bw; *h = bh; *nlo = nl; *shp = sh;
@@ -616,28 +642,86 @@ static void bcrt_flush(void) {   // the shadows' blocks into their textures (aft
             continue;
         }
         if (!R.bc[k].im->mali_bc_dec) {
+            atomic_fetch_add_explicit(&g_bcrt_fl_nomali_n, 1, memory_order_relaxed);
             VkImageCopy rc = bcrt_region(R.bc[k].im, R.bc[k].lv, R.bc[k].l0, R.bc[k].nl, R.bc[k].bw, R.bc[k].bh, 1);
             vk.vkCmdCopyImage(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, R.bc[k].im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &rc);
             vka_img_written(R.bc[k].im);
-        } else if (R.bc[k].im->mem) {
-            uint32_t lv = R.bc[k].lv;
-            uint64_t off = nvn_tex_level_offset(&R.bc[k].im->d, lv);
-            int bw = 4, bh = 4, bpb = nvn_fmt_bpb(R.bc[k].im->d.format, &bw, &bh);
-            size_t sz = (size_t)R.bc[k].bw * (size_t)R.bc[k].bh * bpb * R.bc[k].nl;
-            VkBuffer b; VkDeviceSize o;
-            if (vka_addr((uintptr_t)R.bc[k].im->mem + off, sz, &b, &o, NULL)) {
-                VkBufferImageCopy bic = {
-                    .bufferOffset = o,
-                    .bufferRowLength = 0,
-                    .bufferImageHeight = 0,
-                    .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, R.bc[k].nl},
-                    .imageOffset = {0, 0, 0},
-                    .imageExtent = {R.bc[k].bw, R.bc[k].bh, 1}
-                };
-                vk.vkCmdCopyImageToBuffer(g_cb, R.bc[k].sh->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &bic);
+        } else {
+            atomic_fetch_add_explicit(&g_bcrt_fl_mali_n, 1, memory_order_relaxed);
+            vka_img *im = R.bc[k].im, *sh = R.bc[k].sh;
+            uint32_t lv = R.bc[k].lv, l0 = R.bc[k].l0, nl = R.bc[k].nl, bw = R.bc[k].bw, bh = R.bc[k].bh;
+            uint32_t mw = im->w >> lv ? im->w >> lv : 1, mh = im->h >> lv ? im->h >> lv : 1;
+            int is3d = im->d.target == NVN_TEXTURE_TARGET_3D;
+            int nbw = 4, nbh = 4, nbpb = nvn_fmt_bpb(im->d.format, &nbw, &nbh);
+            uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(im->d.format);
+            size_t bc_total = (size_t)bw * bh * nbpb * nl;
+            size_t dec_slice = (size_t)mw * mh * dst_bpp, dec_total = dec_slice * nl;
+            VkDeviceSize align = V.sb_align ? V.sb_align : 256;
+            vka_span s_in = {0}, s_dec = {0};
+            if (!bc_total || !dec_total || !dst_bpp || !vka_scratch(bc_total, align, &s_in) || !vka_scratch(dec_total, align, &s_dec)) {
+                atomic_fetch_add_explicit(&g_bcrt_addr_fail, 1, memory_order_relaxed);
+                VRED_ONCE("bcrt_flush: scratch allocation failed for texture serial %llu (%ux%u x%u fmt %#x)",
+                          (unsigned long long)im->serial, mw, mh, nl, im->d.format);
+                continue;
             }
-            vka_img_written(R.bc[k].im);
+            VkBufferImageCopy sh_to_buf = {s_in.off, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, nl}, {0, 0, 0}, {bw, bh, 1}};
+            vk.vkCmdCopyImageToBuffer(g_cb, sh->img, VK_IMAGE_LAYOUT_GENERAL, s_in.buf, 1, &sh_to_buf);
+            vka_barrier(g_cb);
+            if (!vka_bc_gpu_dispatch(g_cb, im->d.format, s_in.buf, s_in.off, bc_total,
+                                     s_dec.buf, s_dec.off, dec_total, mw, mh, nl, bw, bh)) {
+                atomic_fetch_add_explicit(&g_bcrt_addr_fail, 1, memory_order_relaxed);
+                VRED_ONCE("bcrt_flush: GPU BCn decode failed for texture serial %llu (fmt %#x)",
+                          (unsigned long long)im->serial, im->d.format);
+                continue;
+            }
+            int need_copy = 1;
+            if (im->mali_astc_out && !is3d) {
+                int astc_ok = 1;
+                for (uint32_t ly = 0; ly < nl; ly++) {
+                    vka_span s_slice = s_dec;
+                    s_slice.off = s_dec.off + (size_t)ly * dec_slice;
+                    s_slice.ptr = s_dec.ptr + (size_t)ly * dec_slice;
+                    if (!vka_astc_encode_and_copy(g_cb, im, &s_slice, lv, l0 + ly, mw, mh, 1, 0, 0, 0, ly == 0, NULL)) {
+                        astc_ok = 0; break;
+                    }
+                }
+                if (astc_ok) need_copy = 0;
+                else if (!vka_tex_demote_astc(im, g_cb)) {
+                    atomic_fetch_add_explicit(&g_bcrt_addr_fail, 1, memory_order_relaxed);
+                    VRED_ONCE("bcrt_flush: ASTC demote failed for texture serial %llu", (unsigned long long)im->serial);
+                    continue;
+                }
+            }
+            if (need_copy) {
+                for (uint32_t done = 0; done < nl; ) {
+                    VkBufferImageCopy rg[64]; uint32_t n = 0;
+                    for (; done < nl && n < 64; done++, n++) {
+                        rg[n] = (VkBufferImageCopy){
+                            s_dec.off + (size_t)done * dec_slice, 0, 0,
+                            {VK_IMAGE_ASPECT_COLOR_BIT, lv, is3d ? 0u : l0 + done, 1},
+                            {0, 0, is3d ? (int32_t)(l0 + done) : 0},
+                            {mw, mh, 1}
+                        };
+                    }
+                    vk.vkCmdCopyBufferToImage(g_cb, s_dec.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, n, rg);
+                }
+            }
+            vka_barrier(g_cb);
+            vka_img_written(im);
+            atomic_fetch_add_explicit(&g_bcrt_addr_ok, 1, memory_order_relaxed);
         }
+    }
+    static uint64_t s_bcrt_last_log;
+    uint64_t fl_mali = atomic_load_explicit(&g_bcrt_fl_mali_n, memory_order_relaxed);
+    if (fl_mali && (fl_mali <= 4 || fl_mali - s_bcrt_last_log >= 200)) {
+        s_bcrt_last_log = fl_mali;
+        VLOG("M11A bcrt_diag: att=%llu fl_mali=%llu fl_nomali=%llu addr_ok=%llu addr_fail=%llu skip=%llu",
+             (unsigned long long)atomic_load_explicit(&g_bcrt_att_n, memory_order_relaxed),
+             (unsigned long long)fl_mali,
+             (unsigned long long)atomic_load_explicit(&g_bcrt_fl_nomali_n, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bcrt_addr_ok, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bcrt_addr_fail, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_bcrt_skip_n, memory_order_relaxed));
     }
     R.nbc = 0; vka_barrier(g_cb);
 }
@@ -1968,8 +2052,11 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                         VLOG("%s binding fallback: shader %016llx binding %u, texture ID %d is a 2D texture (%s): it reads as zeros (the shader may leave it unused)", dd == 2 ? "3D" : "cube", (unsigned long long)sh->key, r[i].binding, tid, why); }
                 } else if (tid && !v) { static _Atomic int nm; if (atomic_fetch_add(&nm, 1) < 8) { char why[320]; vka_tex_id_desc(tid, why, sizeof why);
                     VRED("shader %016llx binding %u: texture ID %d has no view of shape %#x%s: it reads as unbound (%s)", (unsigned long long)sh->key, r[i].binding, tid, r[i].dim, storage ? " (storage)" : "", why); } }
+                atomic_fetch_add_explicit(&g_m11_desc_tot, 1, memory_order_relaxed);
+                if (!tid) atomic_fetch_add_explicit(&g_m11_desc_tid0, 1, memory_order_relaxed);
+                else if (!v) atomic_fetch_add_explicit(&g_m11_desc_noview, 1, memory_order_relaxed);
                 if (!v) sid = 0;   // PEANUTS: a zero placeholder (here or in set_no_nulls) uses nearest/clamp, not the guest's filters or border color
-                if (!v && !V.null_desc) v = placeholder(r[i].dim, storage);
+                if (!v && !V.null_desc) { v = placeholder(r[i].dim, storage); atomic_fetch_add_explicit(&g_m11_desc_ph, 1, memory_order_relaxed); }
                 if (!v && !V.null_desc) { VRED_ONCE("an unbound image of shape %#x and no null descriptors: the draw is skipped", r[i].dim); g_skip_dev[VKS_FEATURE]++; return 0; }
             }
             if (r[i].desc == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER || r[i].desc == VK_DESCRIPTOR_TYPE_SAMPLER) {
@@ -2095,6 +2182,17 @@ void vka_drv_memo_stats(char *b, size_t n) {
              g_pd_delta_all ? 100.0 * g_pd_delta_w / (double)g_pd_delta_all : 0.0,
              sh + sm ? 100.0 * sh / (double)(sh + sm) : 0.0, (unsigned long long)sh, (unsigned long long)(sh + sm));
     g_pd_delta_w = g_pd_delta_all = 0;
+    VLOG("M11B_STEP0 tex_diag: defer(calls=%llu cpugpu=%llu plat=%llu fail=%llu h0=%llu hnz=%llu) desc(tot=%llu tid0=%llu noview=%llu ph=%llu)",
+         (unsigned long long)atomic_load_explicit(&g_m11_def_calls, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_def_cpugpu, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_def_plat, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_def_fail, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_def_h0, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_def_hnz, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_desc_tot, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_desc_tid0, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_desc_noview, memory_order_relaxed),
+         (unsigned long long)atomic_load_explicit(&g_m11_desc_ph, memory_order_relaxed));
 }
 static VkWriteDescriptorSet g_dw[VKA_DESC_MAX] /* PEANUTS */; static uint32_t g_dwn;   // the writes that changed (push_same returns 2)
 static int push_same(VkPipelineBindPoint bp, VkPipelineLayout layout) {

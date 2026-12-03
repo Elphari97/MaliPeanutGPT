@@ -51,7 +51,13 @@ Only execute the currently assigned milestone. Do not advance automatically with
 - **M9C-D++ (`m9c-dpp-validated`, DONE)**: ASTC view/`copy_t2t`/fallback correctness, GPU-preserving demote, memory/telemetry fixes, `inline_reg[64]` stack-init alias fix (`7/7 PASS` across all 4 alias modes, `21/21` ASTC selftest), and FC27 full-match validation (`670.4s`, `58.48 FPS`, `5.65 W`, `35.3->39.6°C`, `0` ASTC `[RED]`s, `0` crashes).
 - **M9C-E..K (DEFERRED)**: Sparse-pool ASTC, ASTC 6x6/8x8 encoders, cache evaluation, UI setting, and FC27 A/B/C/D benchmarks.
 - **Goal**: Optional, opt-in BCn-to-ASTC LDR transcoding (4x4, 6x6, 8x8) for ARM Mali-G925 behind independent `Texture Output Format` setting (default Uncompressed/Legacy).
-- **Status**: M9C-D++ closed (`m9c-dpp-validated`); `DM_VK_MALI_TEX_OUTPUT=0` default. Next priority: **M11 — Operation Hyrule** (BOTW).
+- **Status**: M9C-D++ closed (`m9c-dpp-validated`, `dbca7b24`); `DM_VK_MALI_TEX_OUTPUT=0` default.
+
+## Milestone 11 — Operation Hyrule: Shared Renderer Correctness (IN PROGRESS on `m11-operation-hyrule`)
+- **M11A (DONE)**: Diagnostic baseline & root-cause isolation for BOTW (`01007EF00011E000`) and Stray (`010075101EF84000`), preserving FC27 (`m9c-dpp-validated`). See [M11A_BASELINE_REPORT.md](M11A_BASELINE_REPORT.md).
+- **M11B (`m11b-bcrt-validated`, DONE)**: Fixed `bcrt_attach()` / `bcrt_flush()` for Mali-decoded BCn render targets (`addr_fail` `4 -> 0`, `sh->img -> im->img` via `vka_bc_gpu_dispatch`); ruled out GPU BCn decode (`BC_DECODE=0` identical) and `tid == 0` placeholders; FC27 short regression clean (full match pending); BOTW dark 3D scene remains open ([M11B_BCRT_REPORT.md](M11B_BCRT_REPORT.md)).
+- **M11R (NEXT)**: External Mali Architecture Research (`BOTWRecompAndroid` and `TOTKDroid`) before M11C.
+- **M11C..G (PENDING)**: Deferred texture handle resolution / G-buffer / `format 0x25` / composite pass correctness, shader correctness, lighting/shadow, HDR/post-process, cross-game regression (BOTW + Stray + FC27), and performance recovery.
 
 ## Milestone 6 — Performance & Memory Optimization
 - **Goal**: Only after complete graphics are restored: optimize memory type selection (`HOST_CACHED`), incremental/dirty-tracked sync instead of redundant `memcpy`, BCn decode caching/threading, and frame pacing on Dimensity 9400+ / Mali-G925.

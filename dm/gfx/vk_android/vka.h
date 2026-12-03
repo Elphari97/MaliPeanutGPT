@@ -455,6 +455,7 @@ int vka_astc_encode_and_copy(VkCommandBuffer cb, vka_img *im,
                              uint32_t w, uint32_t h, uint32_t z,
                              int32_t ox, int32_t oy, int32_t oz,
                              int gpu_src, uint64_t *bytes_out);
+int vka_tex_demote_astc(vka_img *im, VkCommandBuffer cb);
 #define vka_img_written(im) vka_img_written_at(im, -1, __FILE_NAME__, __LINE__)   // (the site is logged for a large image's first write, DM_VK_BIGIMG_MB)
 #define vka_img_written_rect(im, lv, l0, nl, x, y, w, h) vka_img_written_rect_at(im, -1, lv, l0, nl, x, y, w, h, __FILE_NAME__, __LINE__)   // PEANUTS
 #define vka_img_color_written(im, lv) vka_img_written_at(im, (int)(lv), __FILE_NAME__, __LINE__)

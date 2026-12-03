@@ -47,10 +47,11 @@ Only execute the currently assigned milestone. Do not advance automatically with
 - **M9C-B (`m9c-b-capability`, DONE)**: Device ASTC LDR capability probe (`V.astc_ldr`, `V.astc_caps`), `DM_VK_MALI_TEX_OUTPUT=0`, and conservative `vka_astc_eligible()` ([M9C_ARCHITECTURE.md](M9C_ARCHITECTURE.md)).
 - **M9C-C (`m9c-c-astc4x4-validated`, DONE)**: Standalone ASTC 4x4 GPU compute encoder (`vka_astc_gpu`) + independent software decode + Mali-G925 hardware sampling + timestamp benchmark (`20/20 PASS`, `fails=0`, [M9C_C_ENCODER_REPORT.md](M9C_C_ENCODER_REPORT.md)).
 - **M9C-D (`m9c-d-astc4x4-smoke-validated`, DONE)**: Experimental ASTC 4x4 runtime integration behind `DM_VK_MALI_TEX_OUTPUT=0` (default), Legacy Alias OFF 7/7 fix (`mali_bc_alias_sync_locked`), `M9C-D astc_prof` instrumentation, and FC27 smoke validation (`-73.6%` peak BCn VRAM, [M9C_D_INTEGRATION_REPORT.md](M9C_D_INTEGRATION_REPORT.md)).
-- **M9C-D+ (`m9c-d-extended-validated`, DONE)**: Extended 60-min in-game FC27 A/B validation, 4-mode alias regression, CPU/GPU/Auto ASTC verification (`-358 MiB` process RAM, `-266.9 MB` BCn VRAM, neutral FPS, [M9C_D_EXTENDED_VALIDATION_REPORT.md](M9C_D_EXTENDED_VALIDATION_REPORT.md)).
-- **M9C-E..K (PENDING)**: Full-match ASTC 4x4 validation, ASTC 6x6/8x8 encoders, cache evaluation, UI setting, and FC27 A/B/C/D benchmarks.
+- **M9C-D+ (`m9c-d-extended-validated`, DONE)**: Extended ~7-min in-game FC27 A/B validation, CPU/GPU/Auto ASTC verification (`-358 MiB` process RAM, `-266.9 MB` BCn VRAM, neutral FPS, [M9C_D_EXTENDED_VALIDATION_REPORT.md](M9C_D_EXTENDED_VALIDATION_REPORT.md)).
+- **M9C-D++ (`m9c-dpp-validated`, DONE)**: ASTC view/`copy_t2t`/fallback correctness, GPU-preserving demote, memory/telemetry fixes, `inline_reg[64]` stack-init alias fix (`7/7 PASS` across all 4 alias modes, `21/21` ASTC selftest), and FC27 full-match validation (`670.4s`, `58.48 FPS`, `5.65 W`, `35.3->39.6°C`, `0` ASTC `[RED]`s, `0` crashes).
+- **M9C-E..K (DEFERRED)**: Sparse-pool ASTC, ASTC 6x6/8x8 encoders, cache evaluation, UI setting, and FC27 A/B/C/D benchmarks.
 - **Goal**: Optional, opt-in BCn-to-ASTC LDR transcoding (4x4, 6x6, 8x8) for ARM Mali-G925 behind independent `Texture Output Format` setting (default Uncompressed/Legacy).
-- **Status**: Gate 1 (`M9C-0` & `M9C-A` Research).
+- **Status**: M9C-D++ closed (`m9c-dpp-validated`); `DM_VK_MALI_TEX_OUTPUT=0` default. Next priority: **M11 — Operation Hyrule** (BOTW).
 
 ## Milestone 6 — Performance & Memory Optimization
 - **Goal**: Only after complete graphics are restored: optimize memory type selection (`HOST_CACHED`), incremental/dirty-tracked sync instead of redundant `memcpy`, BCn decode caching/threading, and frame pacing on Dimensity 9400+ / Mali-G925.

@@ -31,6 +31,10 @@ static int g_astc_gpu_inited; // 0=uninit, 1=ok, -1=failed
 static VkDescriptorSetLayout g_astc_dsl;
 static VkPipelineLayout g_astc_lay;
 static VkPipeline g_astc_pipe;
+static VkDescriptorSetLayout g_dec_dsl;
+static VkPipelineLayout g_dec_lay;
+static VkSampler g_dec_samp;
+static VkPipeline g_dec_pipe;
 
 static uint64_t astc_now_ns(void) {
     struct timespec t;
@@ -94,6 +98,41 @@ int vka_astc_gpu_init(void) {
     if (vk.vkCreatePipelineLayout(V.dev, &pli, NULL, &g_astc_lay)) goto fail;
     g_astc_pipe = make_comp_pipe(k_astc_4x4_spv, sizeof k_astc_4x4_spv, g_astc_lay);
     if (!g_astc_pipe) goto fail;
+    if (vk.vkCreateSampler) {
+        VkDescriptorSetLayoutBinding db[2] = {
+            {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+            {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        };
+        VkDescriptorSetLayoutCreateInfo ddli = {
+            VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+            .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
+            .bindingCount = 2,
+            .pBindings = db,
+        };
+        VkPushConstantRange dpcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(astc_sample_pc_t)};
+        VkSamplerCreateInfo sci = {
+            VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+            .magFilter = VK_FILTER_NEAREST,
+            .minFilter = VK_FILTER_NEAREST,
+            .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+            .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+        };
+        if (!vk.vkCreateDescriptorSetLayout(V.dev, &ddli, NULL, &g_dec_dsl)) {
+            VkPipelineLayoutCreateInfo dpli = {
+                VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                .setLayoutCount = 1,
+                .pSetLayouts = &g_dec_dsl,
+                .pushConstantRangeCount = 1,
+                .pPushConstantRanges = &dpcr,
+            };
+            if (!vk.vkCreatePipelineLayout(V.dev, &dpli, NULL, &g_dec_lay) &&
+                !vk.vkCreateSampler(V.dev, &sci, NULL, &g_dec_samp)) {
+                g_dec_pipe = make_comp_pipe(k_astc_sample_test_spv, sizeof k_astc_sample_test_spv, g_dec_lay);
+            }
+        }
+        if (!g_dec_pipe) VRED_ONCE("M9C-D++ vka_astc_gpu: ASTC decode pipeline init failed");
+    }
     g_astc_gpu_inited = 1;
     VLOG("M9C-C vka_astc_gpu: initialized standalone ASTC 4x4 compute pipeline");
     pthread_mutex_unlock(&g_astc_gpu_mu);
@@ -107,6 +146,10 @@ fail:
 }
 
 void vka_astc_gpu_destroy(void) {
+    if (g_dec_pipe)  { vk.vkDestroyPipeline(V.dev, g_dec_pipe, NULL); g_dec_pipe = VK_NULL_HANDLE; }
+    if (g_dec_samp)  { vk.vkDestroySampler(V.dev, g_dec_samp, NULL); g_dec_samp = VK_NULL_HANDLE; }
+    if (g_dec_lay)   { vk.vkDestroyPipelineLayout(V.dev, g_dec_lay, NULL); g_dec_lay = VK_NULL_HANDLE; }
+    if (g_dec_dsl)   { vk.vkDestroyDescriptorSetLayout(V.dev, g_dec_dsl, NULL); g_dec_dsl = VK_NULL_HANDLE; }
     if (g_astc_pipe) { vk.vkDestroyPipeline(V.dev, g_astc_pipe, NULL); g_astc_pipe = VK_NULL_HANDLE; }
     if (g_astc_lay)  { vk.vkDestroyPipelineLayout(V.dev, g_astc_lay, NULL); g_astc_lay = VK_NULL_HANDLE; }
     if (g_astc_dsl)  { vk.vkDestroyDescriptorSetLayout(V.dev, g_astc_dsl, NULL); g_astc_dsl = VK_NULL_HANDLE; }
@@ -141,6 +184,42 @@ int vka_astc_gpu_encode_4x4(VkCommandBuffer cb,
     vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_astc_lay, 0, 2, wr);
     vk.vkCmdPushConstants(cb, g_astc_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
     vk.vkCmdDispatch(cb, (bx + 7u) >> 3u, (by + 7u) >> 3u, 1u);
+
+    VkMemoryBarrier mb = {
+        VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_HOST_READ_BIT,
+    };
+    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                            0, 1, &mb, 0, NULL, 0, NULL);
+    return 1;
+}
+
+int vka_astc_gpu_decode_2d(VkCommandBuffer cb,
+                           VkImageView src_astc_unorm_view,
+                           VkBuffer dst_buf, VkDeviceSize dst_off, VkDeviceSize dst_size,
+                           uint32_t width, uint32_t height) {
+    if (!cb || !src_astc_unorm_view || !dst_buf || !width || !height) return 0;
+    VkDeviceSize sb_align = V.sb_align ? V.sb_align : 16u;
+    if ((dst_off % sb_align) != 0 || (dst_off % 4u) != 0) return 0;
+    VkDeviceSize need = (VkDeviceSize)width * height * 4u;
+    if (dst_size < need) return 0;
+    if (!vka_astc_gpu_init() || !g_dec_pipe || !g_dec_samp) return 0;
+
+    VkDescriptorImageInfo ii = {g_dec_samp, src_astc_unorm_view, VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorBufferInfo bi = {dst_buf, dst_off, dst_size};
+    VkWriteDescriptorSet wr[2] = {
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 0, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = 1, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi},
+    };
+    astc_sample_pc_t pc = {width, height};
+    vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_dec_pipe);
+    vk.vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_dec_lay, 0, 2, wr);
+    vk.vkCmdPushConstants(cb, g_dec_lay, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+    vk.vkCmdDispatch(cb, (width + 7u) >> 3u, (height + 7u) >> 3u, 1u);
 
     VkMemoryBarrier mb = {
         VK_STRUCTURE_TYPE_MEMORY_BARRIER,

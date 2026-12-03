@@ -30,6 +30,15 @@ int vka_astc_gpu_encode_4x4(VkCommandBuffer cb,
                             VkBuffer dst_buf, VkDeviceSize dst_off, VkDeviceSize dst_size,
                             uint32_t width, uint32_t height, uint32_t src_stride_px);
 
+// Records a compute dispatch decoding a 2D ASTC_4x4_UNORM_BLOCK VkImageView (in
+// VK_IMAGE_LAYOUT_GENERAL) into packed RGBA8 pixels in dst_buf[dst_off..+dst_size],
+// followed by a global COMPUTE_SHADER -> TRANSFER | HOST barrier.
+// Returns 1 on success, 0 on failure.
+int vka_astc_gpu_decode_2d(VkCommandBuffer cb,
+                           VkImageView src_astc_unorm_view,
+                           VkBuffer dst_buf, VkDeviceSize dst_off, VkDeviceSize dst_size,
+                           uint32_t width, uint32_t height);
+
 // Standalone validation (independent software decoder + hardware ASTC sampling + PSNR/SSIM)
 // and GPU timestamp benchmark across 64x64..4096x4096.
 // Returns 0 if all tests pass, non-zero on failure.

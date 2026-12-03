@@ -1546,6 +1546,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
         }
 
         if (im->mali_astc_out && !is3d) {
+            int astc_ok = 1;
             for (int z = 0; z < nz; z++) {
                 vka_span s_slice = s_dec;
                 s_slice.off = s_dec.off + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
@@ -1555,15 +1556,21 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
                                               (uint32_t)c->r.width, (uint32_t)c->r.height, 1,
                                               c->r.xoffset, c->r.yoffset, 0,
                                               used_gpu_dec && z == 0, NULL)) {
-                    static _Atomic int _astc_cbt_fb;
-                    if (!atomic_exchange(&_astc_cbt_fb, 1))
-                        VLOG("M9C-D: copy_bt ASTC fallback serial=%llu %ux%u", (unsigned long long)im->serial, c->r.width, c->r.height);
-                    im->mali_astc_out = 0;
-                    vka_tex_redo_img(im);
+                    astc_ok = 0;
                     break;
                 }
             }
-        } else {
+            if (!astc_ok) {
+                static _Atomic int _astc_cbt_fb;
+                if (!atomic_exchange(&_astc_cbt_fb, 1))
+                    VLOG("M9C-D++: copy_bt ASTC fallback serial=%llu %ux%u", (unsigned long long)im->serial, c->r.width, c->r.height);
+                if (!vka_tex_demote_astc(im, g_cb)) {
+                    VRED_ONCE("M9C-D++: failed to demote ASTC copy_bt destination serial=%llu (%ux%u)", (unsigned long long)im->serial, im->w, im->h);
+                    return;
+                }
+            }
+        }
+        if (!im->mali_astc_out || is3d) {
             VkBufferImageCopy rg[64]; int n = 0;
             for (int z = 0; z < (is3d ? 1 : nz) && n < 64; z++) {
                 VkDeviceSize off = s_dec.off + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
@@ -1922,6 +1929,30 @@ static void copy_t2t(const p_copy_t2t *c) {
         c_rs = *c; c_rs.sr = sr; c_rs.dr = dr; if (lin) c_rs.flags |= NVN_COPY_FLAGS_LINEAR_FILTER_BIT; c = &c_rs;   // (a change of scale is filtered, whatever the game asked of its same-size copy)
     }
     // PEANUTS end
+    if (s->mali_astc_out || d->mali_astc_out) {
+        int both_astc = s->mali_astc_out && d->mali_astc_out;
+        int can_direct = (both_astc && !fs && !fd &&
+                          c->sr.width == c->dr.width && c->sr.height == c->dr.height &&
+                          !(c->flags & (NVN_COPY_FLAGS_MIRROR_X_BIT | NVN_COPY_FLAGS_MIRROR_Y_BIT | NVN_COPY_FLAGS_MIRROR_Z_BIT)) &&
+                          s->samples == d->samples && tsf.srgb == tdf.srgb &&
+                          !(c->sr.xoffset & 3) && !(c->sr.yoffset & 3) &&
+                          !(c->dr.xoffset & 3) && !(c->dr.yoffset & 3) &&
+                          !(c->sr.width & 3) && !(c->sr.height & 3));
+        if (!can_direct) {
+            if (s->mali_astc_out && !vka_tex_demote_astc(s, g_cb)) {
+                VRED_ONCE("M9C-D++: failed to demote ASTC copy_t2t source serial=%llu (%ux%u)", (unsigned long long)s->serial, s->w, s->h);
+                return;
+            }
+            if (d->mali_astc_out && !vka_tex_demote_astc(d, g_cb)) {
+                VRED_ONCE("M9C-D++: failed to demote ASTC copy_t2t destination serial=%llu (%ux%u)", (unsigned long long)d->serial, d->w, d->h);
+                return;
+            }
+            tsf = s->f; tdf = d->f;
+            if (c->src->d.format != s->d.format && vka_fmt_of(c->src->d.format, &tq) && tq.bpb == s->f.bpb && tq.bw == s->f.bw && tq.bh == s->f.bh) tsf = tq;
+            if (c->dst->d.format != d->d.format && vka_fmt_of(c->dst->d.format, &tq) && tq.bpb == d->f.bpb && tq.bw == d->f.bw && tq.bh == d->f.bh) tdf = tq;
+            fs = tsf.vk != s->f.vk; fd = tdf.vk != d->f.vk;
+        }
+    }
     VkImageAspectFlags sa = s->aspect & (s->f.kind >= 3 ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT), da = d->aspect;
     if ((sa == VK_IMAGE_ASPECT_COLOR_BIT) != (da == VK_IMAGE_ASPECT_COLOR_BIT)) { VRED_ONCE("texture copy between a color and a depth texture (formats %#x → %#x)", c->src->d.format, c->dst->d.format); return; }
     sa &= da;

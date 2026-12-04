@@ -13,6 +13,10 @@
 ### ADR-003: Preservation of Adreno/Turnip Path (`2026-11-26`)
 - **Decision**: All Mali-specific fallbacks and staging/copy-mode paths remain strictly gated by capability checks or `V.mali_staging` (`DM_VK_MALI_STAGING=1`), leaving Adreno (`placed` / `fd_alias`) and Turnip paths functionally unaltered.
 
+### ADR-004: Capability-Driven Multi-Generation Mali Architecture (`2026-12-04`)
+- **Context**: M10A audited `vka_dev.c` (`apiVersion < 1.3` and `!dynamicRendering` hard-fail at `L163/L299`), `vka_bc_gpu.c`/`vka_astc_gpu.c` (`!V.push_desc` hard-fail), and `Prefs.java` (`Mali-G925`-only `M6G` check).
+- **Decision**: Replace marketing-name heuristics with `vka_drv_info` fingerprinting (`vendorID`, `deviceID`, `driverID`, `rXXpY`), structured errata gating (`M10A_DRIVER_ERRATA.md`), and capability-driven `Compatibility` / `Balanced` / `Performance` policies (`M10A_ADAPTIVE_BACKEND_DESIGN.md`), while preserving `Mali-G925` (`M6G` + `M11D` Classic RP), all `DM_VK_*` overrides, and Adreno/Turnip behavior.
+
 ## Git Checkpoints
 
 | Commit | Branch | Milestone | Summary | Verification |

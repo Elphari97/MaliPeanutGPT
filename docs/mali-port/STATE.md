@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-04` (Milestone 11D — Cross-game baseline completed in `M11D_CROSS_GAME_BASELINE.md`; BOTW Tree Branch -> `+` -> back-out non-deterministic NaN/overexposure isolated to Mali `r49p1` Dynamic Rendering and fixed by defaulting `vka_classic_rp()` to `1` on Mali in `vka_draw.c`; verified on `0.8-m11d-classicrp` in BOTW `101324.log` and FC27 `101622.log`, see `M11D_BOTW_REPORT.md`).
+Last verified: `2026-12-04` (M11 closed at `d86836e4` [`m11d-classic-rp-validated`, `m11-operation-hyrule-complete`], APK `MaliPeanutGPT-0.8-m11d-classicrp-debug.apk` SHA-256 `E7AEE57C...` verified `153/153` PASS; **M10A Research & Architecture Audit** completed with zero production code changes — see `M10A_ARCHITECTURE_AUDIT.md`, `M10A_GPU_CAPABILITY_MATRIX.md`, `M10A_DRIVER_ERRATA.md`, `M10A_IMPLEMENTATION_PLAN.md`).
 
 ## 1. Git & Workspace Verification
 

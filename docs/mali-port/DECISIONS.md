@@ -17,6 +17,9 @@
 - **Context**: M10A audited `vka_dev.c` (`apiVersion < 1.3` and `!dynamicRendering` hard-fail at `L163/L299`), `vka_bc_gpu.c`/`vka_astc_gpu.c` (`!V.push_desc` hard-fail), and `Prefs.java` (`Mali-G925`-only `M6G` check).
 - **Decision**: Replace marketing-name heuristics with `vka_drv_info` fingerprinting (`vendorID`, `deviceID`, `driverID`, `rXXpY`), structured errata gating (`M10A_DRIVER_ERRATA.md`), and capability-driven `Compatibility` / `Balanced` / `Performance` policies (`M10A_ADAPTIVE_BACKEND_DESIGN.md`), while preserving `Mali-G925` (`M6G` + `M11D` Classic RP), all `DM_VK_*` overrides, and Adreno/Turnip behavior.
 
+### ADR-005: Operation Fidelity Workstreams & M10C Texture Control (`2026-12-04`)
+- **Decision**: Expose `Texture Output` (`Uncompressed (Default)` / `ASTC 4x4 (Experimental)`) independently of `BCn Decoder` (`CPU`/`GPU`/`Auto`) and `BCn Alias` (`OFF`/`ON`), using `DM_VK_MALI_TEX_OUTPUT` as the sole runtime switch. Separate future **Operation Fidelity** into **SR (True Resolution Upscaling)** and **FG (ZeroFG / LSFG)** workstreams (planning only during M10C).
+
 ## Git Checkpoints
 
 | Commit | Branch | Milestone | Summary | Verification |

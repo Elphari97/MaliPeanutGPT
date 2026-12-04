@@ -66,10 +66,15 @@ Only execute the currently assigned milestone. Do not advance automatically with
 ## Milestone 10 — Operation Legacy: Broad Mali GPU Compatibility (M10A DONE, M10B PENDING APPROVAL)
 - **M10A (DONE)**: Research & Architecture Audit targeting Mali-G925/G725/G625, G720/G620, G715/G615, G710/G610, G78/G68, G77/G57, and G76/G72/G52/G51 (exploratory), plus Mesa PanVK, Dolphin, PPSSPP, ANGLE, Khronos Vulkan-Samples, and ZeroFG (`0` production code changes). Deliverables: [M10A_ARCHITECTURE_AUDIT.md](M10A_ARCHITECTURE_AUDIT.md), [M10A_GPU_CAPABILITY_MATRIX.md](M10A_GPU_CAPABILITY_MATRIX.md), [M10A_DRIVER_ERRATA.md](M10A_DRIVER_ERRATA.md), [M10A_MULTI_REPO_RESEARCH.md](M10A_MULTI_REPO_RESEARCH.md), [M10A_MEMORY_EFFICIENCY.md](M10A_MEMORY_EFFICIENCY.md), [M10A_ADAPTIVE_BACKEND_DESIGN.md](M10A_ADAPTIVE_BACKEND_DESIGN.md), [M10A_COMMUNITY_TEST_PLAN.md](M10A_COMMUNITY_TEST_PLAN.md), [M10A_FG_READINESS.md](M10A_FG_READINESS.md), and [M10A_IMPLEMENTATION_PLAN.md](M10A_IMPLEMENTATION_PLAN.md).
 - **M10B (DONE, `m10b-validated`)**: Implemented M10B-0..4 (`vka_drv_info` + `[mali-diag]`, audited VK 1.1/1.2/1.3 checks + conventional `VkFramebuffer` fallback, `Auto/Compatibility/Balanced/Performance` + PanVK policy paths, and readiness failure diagnostics). Validated on Xiaomi 15T Pro: FC27 2 full matches (`59.41–59.51 FPS`, `5.32–6.28 W`, `0` crashes), Stray (`30.10 FPS`, `0` crashes), BOTW clean ([M10B_IMPLEMENTATION_REPORT.md](M10B_IMPLEMENTATION_REPORT.md)).
-- **M10C–M10E (PLANNED)**: Pooled descriptor fallbacks for GPU BCn/ASTC, targeted `r42–r47` errata, memory-tiering, community validation, and stabilization.
+- **M10C (IN PROGRESS)**: Adaptive backend refinement & per-game Texture Control (`M10C-0..6`: `Texture Output` UI Uncompressed/ASTC 4x4, deterministic env precedence + `[mali-diag] effective:`, conventional `VkFramebuffer` audit + validation, ARM prop vs PanVK policy refinement, and FC27 ASTC A/B benchmark). See [M10C_IMPLEMENTATION_PLAN.md](M10C_IMPLEMENTATION_PLAN.md).
+- **M10D–M10E (PLANNED)**: Community device validation across older Mali GPUs (`G57/G68/G78/G610/G710/G615/G715/G720`) & PanVK, stabilization, and release prep.
 
-## Operation Fidelity (PLANNED)
-- **Goal**: LSFG restoration (`1x1` `c->blank` / `!null_desc` + Mali compatibility), ZeroFG investigation, and minimum GPU capability gating for frame generation.
+## Operation Fidelity (PLANNED — Planning Only)
+- **Operation Fidelity SR — True Resolution Upscaling**: Render internally at `0.75x`/`0.5x` and reconstruct to `1x` output (auditing `FSR`, `SGSR`, `NDSR`, `DM_RES_SCALE`, and HUD/text preservation; primary future target: FC27 `0.75x -> 1x` at real `60 FPS` without FG).
+- **Operation Fidelity FG — ZeroFG & LSFG**: Verify `hy300leosquizz-ctrl/ZeroFG` source/license/Vulkan requirements alongside existing `LSFG` (`c->blank` for `!null_desc`), preserving native rendering and optional per-game FG selection.
+
+## Operation 4W (PLANNED — Deferred Optimization Candidates)
+- **Goal**: FC27 native `1x`, sustained `60 FPS`, `~4 W`, `< 40°C`. Deferred candidates: BCn/ASTC decode/transcode deduplication, texture lifetime & cache reuse, memory bandwidth reduction, GPU/CPU scheduling & affinity, hardware counter profiling, render-pass optimization (`nlclear`, `depth_none_on`, `DETACH`), readback/upload reduction, and `xendroid-mali` research.
 
 ## Milestone 6 — Performance & Memory Optimization
 - **Goal**: Only after complete graphics are restored: optimize memory type selection (`HOST_CACHED`), incremental/dirty-tracked sync instead of redundant `memcpy`, BCn decode caching/threading, and frame pacing on Dimensity 9400+ / Mali-G925.

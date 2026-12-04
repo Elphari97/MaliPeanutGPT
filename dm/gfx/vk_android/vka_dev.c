@@ -670,8 +670,8 @@ static int init_once(void) {
         extern int vka_astc_gpu_supported(void);
         extern int vka_classic_rp(void);
         int astc_avail = vka_astc_gpu_supported();
-        int astc_active = (eff_tex == 1 && astc_avail && V.mali_staging);
-        const char *astc_fb = (eff_tex <= 0) ? "off" : !V.mali_staging ? "no_mali_staging" : !V.astc_ldr ? "no_astc_ldr" : !(V.astc_caps & VKA_ASTC_4X4) ? "no_astc_4x4" : !V.push_desc ? "no_push_desc" : (eff_tex > 1) ? "unsupported_block_size" : "none";
+        int astc_active = (eff_tex == 1 && astc_avail && (V.mali_staging || V.drv.is_arm_gpu));
+        const char *astc_fb = (eff_tex <= 0) ? "off" : (!V.mali_staging && !V.drv.is_arm_gpu) ? "not_mali" : !V.astc_ldr ? "no_astc_ldr" : !(V.astc_caps & VKA_ASTC_4X4) ? "no_astc_4x4" : !V.push_desc ? "no_push_desc" : (eff_tex > 1) ? "unsupported_block_size" : "none";
         int crp = vka_classic_rp();
         int conv_fb = crp && (!V.imageless || VKA_ENV("DM_VK_CONV_FB", 0));
         VLOG("[mali-diag] policy=%s (%s) req_pol=%d ovr_src=%s", k_pol_names[V.mali_policy], V.mali_policy_auto ? "auto" : "override", req_pol, ovr_src);

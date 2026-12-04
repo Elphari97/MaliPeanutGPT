@@ -6370,7 +6370,7 @@ static void m9c_prof_dump(void) {
 
 int vka_astc_eligible(const tex_t *t, int out_mode, int *fb_reason) {
     int r = M9C_FB_NONE;
-    if (out_mode <= 0 || out_mode > 3 || !V.mali_staging) { r = M9C_FB_DISABLED; goto no; }
+    if (out_mode <= 0 || out_mode > 3 || (!V.mali_staging && !V.drv.is_arm_gpu)) { r = M9C_FB_DISABLED; goto no; }
     if (!t) { r = M9C_FB_TARGET; goto no; }
     if (!(V.astc_caps & (1u << (out_mode - 1)))) { r = M9C_FB_NO_CAP; goto no; }
     const nvn_texdesc *d = &t->d;

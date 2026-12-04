@@ -390,7 +390,7 @@ static int zfg_frame(uint64_t serial, const int *crop, double period, uint64_t f
                      double acq_s, double game_wait_s, int target, int zfg_mode,
                      vka_img **gen, double *hold, double *out_period) {
     int zfg_backend = VKA_ENV("DM_ZEROFG_BACKEND", 0);
-    if (!zfg_load(zfg_mode, zfg_backend)) { vka_fps_fg(-1, 1); return 0; }
+    if (Z.state < 0) { vka_fps_fg(-1, 1); return 0; }
     int nxhost_fps_limit_get(void) __attribute__((weak)), nxhost_fps_decoupled(void) __attribute__((weak));
     { int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0; if (lim > 0 && period < 1.0 / lim) period = 1.0 / lim; }
     double want = target > 0 ? 1.0 / target : period / 2.0, tnow = mono_s();

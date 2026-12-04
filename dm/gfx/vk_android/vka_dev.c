@@ -390,6 +390,29 @@ static int init_once(void) {
     VLOG("driver: %s (%s), driver ID %d, conformance %u.%u.%u.%u, driver version %#x; %s", pdr.driverName, pdr.driverInfo, pdr.driverID, pdr.conformanceVersion.major,
          pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch, V.props.driverVersion, vka_driver_tag() ? "custom (DM_VK_DRIVER)" : "the system's");
     V.driver_id = (int)pdr.driverID;
+    V.drv.vendor_id = V.props.vendorID; V.drv.device_id = V.props.deviceID;
+    V.drv.driver_version = V.props.driverVersion; V.drv.api_version = V.props.apiVersion;
+    V.drv.driver_id = (int)pdr.driverID;
+    V.drv.is_arm_prop = (pdr.driverID == VK_DRIVER_ID_ARM_PROPRIETARY);
+    V.drv.is_panvk = (pdr.driverID == VK_DRIVER_ID_MESA_PANVK);
+    V.drv.is_arm_gpu = (V.props.vendorID == 0x13B5 || V.props.vendorID == 0x13B6 || V.drv.is_arm_prop || V.drv.is_panvk || strstr(V.props.deviceName, "Mali") != NULL);
+    snprintf(V.drv.driver_name, sizeof V.drv.driver_name, "%s", pdr.driverName);
+    snprintf(V.drv.driver_info, sizeof V.drv.driver_info, "%s", pdr.driverInfo);
+    if (V.drv.is_arm_prop) {
+        const char *rp = pdr.driverInfo;
+        while (*rp) {
+            if (*rp == 'r' && rp[1] >= '0' && rp[1] <= '9') {
+                char *endp = NULL;
+                long maj = strtol(rp + 1, &endp, 10);
+                if (endp && *endp == 'p' && endp[1] >= '0' && endp[1] <= '9') {
+                    V.drv.arm_major = (int)maj;
+                    V.drv.arm_minor = (int)strtol(endp + 1, NULL, 10);
+                    break;
+                }
+            }
+            rp++;
+        }
+    }
     // PEANUTS: DM_VK_TU_FLUSHALL=1 (a game option) has the launcher put TU_DEBUG=flushall in the environment (GameActivity.settingsEnv): say what Turnip got
     if (getenv("DM_VK_TU_FLUSHALL") && V.driver_id == VK_DRIVER_ID_MESA_TURNIP) VLOG("DM_VK_TU_FLUSHALL: TU_DEBUG=%s", getenv("TU_DEBUG") ? getenv("TU_DEBUG") : "(unset)");
     // PEANUTS (PR #164): PurpleVK T30 reports 30.2 MHz on this A650, but its timestamp queries read the 19.2 MHz always-on counter (measured against CLOCK_MONOTONIC).
@@ -560,6 +583,20 @@ static int init_once(void) {
          vka_mali_upload_opt_on(), vka_mali_arch_opt_on(),
          (!V.mali_staging && VKA_ENV("DM_VK_B2T_MIRROR", 1)) ? 1 : 0,
          VKA_ENV("DM_VK_ENC", 1) ? 1 : 0, VKA_ENV("DM_VK_WORKER", 1) ? 1 : 0);
+    if (V.drv.is_arm_gpu || V.mali_staging) {
+        const char *drv_kind = V.drv.is_panvk ? "panvk" : V.drv.is_arm_prop ? "arm-prop" : "other";
+        int has_hc = vka_mem_type(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0) != UINT32_MAX;
+        VLOG("[mali-diag] gpu=\"%s\" vendor=%#x device=%#x api=%u.%u.%u drv_id=%d(%s) drv_ver=%#x r=%dp%d info=\"%s\"",
+             V.props.deviceName, V.drv.vendor_id, V.drv.device_id,
+             VK_API_VERSION_MAJOR(V.drv.api_version), VK_API_VERSION_MINOR(V.drv.api_version), VK_API_VERSION_PATCH(V.drv.api_version),
+             V.drv.driver_id, drv_kind, V.drv.driver_version, V.drv.arm_major, V.drv.arm_minor, V.drv.driver_info);
+        VLOG("[mali-diag] caps: placed=%d fd_alias=%d staging=%d host_cached=%d imageless=%d dyn_rp=%d tl_sem=%d tl_host=%d push_desc=%d(%u) null_desc=%d bda=%d uab=%d mem_budget=%d",
+             V.placed, V.fd_alias, V.mali_staging, has_hc, V.imageless, f13.dynamicRendering ? 1 : 0, f12.timelineSemaphore ? 1 : 0, V.tl_host,
+             V.push_desc, V.max_push, V.null_desc, V.bda, V.uab, V.mem_budget);
+        VLOG("[mali-diag] features: astc_ldr=%d(4x4=%d,6x6=%d,8x8=%d) fp16=%d subgroup=%u(stages=%#x)",
+             V.astc_ldr, !!(V.astc_caps & VKA_ASTC_4X4), !!(V.astc_caps & VKA_ASTC_6X6), !!(V.astc_caps & VKA_ASTC_8X8),
+             f12.shaderFloat16 ? 1 : 0, V.subgroup_size, V.subgroup_stages);
+    }
     if (VKA_ENV("DM_VK_BC_GPU_TEST", 0)) {
         extern int vka_bc_gpu_selftest(void);
         vka_bc_gpu_selftest();

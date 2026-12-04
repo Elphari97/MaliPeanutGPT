@@ -121,6 +121,13 @@ typedef struct {
     // feature queries, never on the driver's name; each such default keeps its DM_VK_* switch (android/README.md "Custom GPU drivers")
     int driver_id;
     int qcom_old;                                   // Qualcomm's own driver before 512.800 (512.676 on the Adreno 740): per-driver defaults key on it (vka_dev.c DM_VK_VIN_DYN, vka_pso.c DM_VK_PREWARM)
+    struct {
+        uint32_t vendor_id, device_id, driver_version, api_version;
+        int driver_id;
+        int is_arm_gpu, is_arm_prop, is_panvk;
+        int arm_major, arm_minor;
+        char driver_name[256], driver_info[256];
+    } drv;
     int astc_ldr; uint32_t astc_caps;               // M9C-B: textureCompressionASTC_LDR and VKA_ASTC_{4X4,6X6,8X8} format support bitmask
     VkDeviceSize ub_align, sb_align, ub_range, sb_range;
     VkDeviceSize placed_align, max_alloc;

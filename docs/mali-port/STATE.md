@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-03` (Milestone 11C — `DM_VK_MALI_PASS_DUP_NULL=0/1` implemented behind default `0` in `vka_draw.c`; BOTW Shrine & Great Plateau 3D restored on Xiaomi 15T Pro with localized cyan/red overexposure remaining for M11D; FC27 Kick Off quick regression clean at `59.9–60.0 fps`).
+Last verified: `2026-12-04` (Milestone 11D — Cross-game baseline completed in `M11D_CROSS_GAME_BASELINE.md`; BOTW Tree Branch -> `+` -> back-out non-deterministic NaN/overexposure isolated to Mali `r49p1` Dynamic Rendering and fixed by defaulting `vka_classic_rp()` to `1` on Mali in `vka_draw.c`; verified on `0.8-m11d-classicrp` in BOTW `101324.log` and FC27 `101622.log`, see `M11D_BOTW_REPORT.md`).
 
 ## 1. Git & Workspace Verification
 

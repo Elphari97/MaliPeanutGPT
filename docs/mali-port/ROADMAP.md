@@ -53,12 +53,19 @@ Only execute the currently assigned milestone. Do not advance automatically with
 - **Goal**: Optional, opt-in BCn-to-ASTC LDR transcoding (4x4, 6x6, 8x8) for ARM Mali-G925 behind independent `Texture Output Format` setting (default Uncompressed/Legacy).
 - **Status**: M9C-D++ closed (`m9c-dpp-validated`, `dbca7b24`); `DM_VK_MALI_TEX_OUTPUT=0` default.
 
-## Milestone 11 — Operation Hyrule: Shared Renderer Correctness (IN PROGRESS on `m11-operation-hyrule`)
+## Milestone 11 — Operation Hyrule: Shared Renderer Correctness (DONE / FROZEN, `m11-operation-hyrule-complete`)
 - **M11A (DONE)**: Diagnostic baseline & root-cause isolation for BOTW (`01007EF00011E000`) and Stray (`010075101EF84000`), preserving FC27 (`m9c-dpp-validated`). See [M11A_BASELINE_REPORT.md](M11A_BASELINE_REPORT.md).
 - **M11B (`m11b-bcrt-validated`, DONE)**: Fixed `bcrt_attach()` / `bcrt_flush()` for Mali-decoded BCn render targets (`addr_fail` `4 -> 0`, `sh->img -> im->img` via `vka_bc_gpu_dispatch`); ruled out GPU BCn decode (`BC_DECODE=0` identical) and `tid == 0` placeholders; FC27 short regression clean (full match pending); BOTW dark 3D scene remains open ([M11B_BCRT_REPORT.md](M11B_BCRT_REPORT.md)).
 - **M11R (DONE)**: External Mali Architecture Research (`BOTWRecompAndroid` @ `f148bf57`, `TOTKDroid` @ `a6a30458`, `xendroid-mali` @ `79439d17`). Identified **P0** `pass_dup_null` duplicate color-attachment deduplication for BOTW G-buffer black silhouettes, **P1** LSFG 1x1 `c->blank` (`!null_desc`) and `slin` software linear filter, and **P2** Operation 4W TBDR/cache candidates. See [M11R_RESEARCH_REPORT.md](M11R_RESEARCH_REPORT.md) and [M11R_HANDOVER.md](M11R_HANDOVER.md).
-- **M11C (`m11c-gbuf-validated`, DONE — Partially Restored)**: Confirmed BOTW G-buffer duplicate color slots `(1,2)` (`0x38`) and `(3,4)` (`0x25`); implemented `DM_VK_MALI_PASS_DUP_NULL=0/1` (`vka_draw.c`); restored Shrine & Great Plateau 3D rendering without flicker (`99,576/99,576` duplicate slots dropped, `0` crashes); FC27 Kick Off quick regression clean (`59.9–60.0 fps`, `0` dup hits). Remaining BOTW defect: localized cyan & red/yellow overexposure ([M11C_GBUFFER_REPORT.md](M11C_GBUFFER_REPORT.md)).
-- **M11D..G (PENDING)**: Isolate BOTW cyan/red/yellow overexposure (`DM_VK_NANSCAN`, HDR/bloom, non-BCn `LOAD_OP_LOAD`, `vk_sampler_plain`, `slin`), shader/lighting correctness, cross-game regression (BOTW + Stray + 2x full-match FC27), and performance recovery.
+- **M11C (`m11c-gbuf-validated`, DONE)**: Confirmed BOTW G-buffer duplicate color slots `(1,2)` (`0x38`) and `(3,4)` (`0x25`); implemented `DM_VK_MALI_PASS_DUP_NULL=0/1` (`vka_draw.c`); restored Shrine & Great Plateau 3D rendering without flicker (`99,576/99,576` duplicate slots dropped, `0` crashes); FC27 Kick Off quick regression clean (`59.9–60.0 fps`, `0` dup hits) ([M11C_GBUFFER_REPORT.md](M11C_GBUFFER_REPORT.md)).
+- **M11D (`m11d-classic-rp-validated`, DONE)**: Cross-game baseline (`Demon Slayer` `0100AD80208A8000` suspected memory-pressure crash unresolved; `Stray` `30.5–32.4 fps` clean) + isolated BOTW Tree Branch -> `+` -> back-out NaN/overexposure to Mali `r49p1` Dynamic Rendering; defaulted `vka_classic_rp()` to `1` on Mali (`DM_VK_CLASSIC_RP=0/1` preserved). See [M11D_CROSS_GAME_BASELINE.md](M11D_CROSS_GAME_BASELINE.md), [M11D_BOTW_REPORT.md](M11D_BOTW_REPORT.md), and [M11_CLOSEOUT_REPORT.md](M11_CLOSEOUT_REPORT.md).
+
+## Milestone 10 — Operation Legacy: Broad Mali GPU Compatibility (IN PROGRESS)
+- **M10A (IN PROGRESS)**: Research & Architecture Audit targeting Mali-G925, G720, G715/G615, G710/G610, G78/G77, G68/G57, and G52 (exploratory), reusing M11R and `xendroid-mali`, designing a capability-driven compatibility architecture without modifying production backend code.
+- **M10B+ (PENDING APPROVAL)**: Capability-gated implementation & physical-device validation.
+
+## Operation Fidelity (PLANNED)
+- **Goal**: LSFG restoration (`1x1` `c->blank` / `!null_desc` + Mali compatibility), ZeroFG investigation, and minimum GPU capability gating for frame generation.
 
 ## Milestone 6 — Performance & Memory Optimization
 - **Goal**: Only after complete graphics are restored: optimize memory type selection (`HOST_CACHED`), incremental/dirty-tracked sync instead of redundant `memcpy`, BCn decode caching/threading, and frame pacing on Dimensity 9400+ / Mali-G925.

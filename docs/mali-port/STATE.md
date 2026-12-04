@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-04` (**M10B validated** on `m10-operation-legacy` [`m10b-validated`]; APK `MaliPeanutGPT-0.8-m10b-adaptive-debug.apk` SHA-256 `1D683FC2...` `153/153` PASS; FC27 2 full matches `59.41–59.51 FPS` / `5.32–6.28 W` / `0` crashes, Stray `30.10 FPS` / `0` crashes, BOTW clean — see `M10B_IMPLEMENTATION_REPORT.md`).
+Last verified: `2026-12-04` (**M10C validated** on `m10-operation-legacy` [`m10c-validated`]; APK `MaliPeanutGPT-0.8-m10c-texture-control-debug.apk` SHA-256 `D4A508A8...` `153/153` PASS; Gates A–F PASS: FC27 A/B/C `59.03–59.51 FPS` / ASTC `-20.8%` peak mem / `5.68 W`, `DM_VK_CONV_FB=1` clean, Stray `30.07 FPS` med, BOTW M11C clean, `0` crashes — see [M10C_IMPLEMENTATION_REPORT.md](M10C_IMPLEMENTATION_REPORT.md)).
 
 ## 1. Git & Workspace Verification
 

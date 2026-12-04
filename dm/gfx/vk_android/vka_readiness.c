@@ -203,12 +203,22 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     put_str(&o, "gpu.name", p.deviceName);
     put(&o, "gpu.vendor=%#x\ngpu.device=%#x\ndriver.version=%#x\n", p.vendorID, p.deviceID, p.driverVersion);
     put_ver(&o, "vk.api", p.apiVersion);
-    const int v12 = p.apiVersion >= VK_API_VERSION_1_2, v13 = p.apiVersion >= VK_API_VERSION_1_3;
+    const int v11 = p.apiVersion >= VK_API_VERSION_1_1, v12 = p.apiVersion >= VK_API_VERSION_1_2, v13 = p.apiVersion >= VK_API_VERSION_1_3;
 
     // Extensions
     uint32_t nde = 0; vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, NULL);
     VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, de);
-    int mesh = 0, placed = 0, map2_ext = 0, fd_ext = 0, host_ext = 0;
+    int mesh = 0, placed = 0, map2_ext = 0, fd_ext = 0, host_ext = 0, push_ext = 0;
+    int tl12_ext = 0, il12_ext = 0, drvp_ext = 0, dyn13_ext = 0, eds1_ext = 0, eds2_ext = 0;
+    for (uint32_t i = 0; i < nde; i++) {
+        if (!strcmp(de[i].extensionName, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) push_ext = 1;
+        if (!strcmp(de[i].extensionName, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME)) tl12_ext = 1;
+        if (!strcmp(de[i].extensionName, VK_KHR_IMAGELESS_FRAMEBUFFER_EXTENSION_NAME)) il12_ext = 1;
+        if (!strcmp(de[i].extensionName, VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME)) drvp_ext = 1;
+        if (!strcmp(de[i].extensionName, VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME)) dyn13_ext = 1;
+        if (!strcmp(de[i].extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME)) eds1_ext = 1;
+        if (!strcmp(de[i].extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME)) eds2_ext = 1;
+    }
     for (size_t k = 0; k < sizeof k_exts / sizeof *k_exts; k++)
         for (uint32_t i = 0; i < nde; i++) if (!strcmp(de[i].extensionName, k_exts[k])) {
             put(&o, "ext.%s=1\n", k_exts[k]);
@@ -227,8 +237,8 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     if (placed_hidden) put(&o, "ext.%s=1\next.%s=1\nplaced.unadvertised=1\n", VK_KHR_MAP_MEMORY_2_EXTENSION_NAME, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
 
     // Driver identity (1.2 core) and the 1.1 / 1.3 properties the requirements may name
-    int drv_id = 0;
-    if (v12 && vkGetPhysicalDeviceProperties2) {
+    int drv_id = 0, arm_major = 0, arm_minor = 0;
+    if ((v12 || drvp_ext) && vkGetPhysicalDeviceProperties2) {
         VkPhysicalDeviceVulkan13Properties p13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES};
         VkPhysicalDeviceVulkan11Properties p11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES, .pNext = v13 ? &p13 : NULL};
         VkPhysicalDeviceMeshShaderPropertiesEXT pms = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT, .pNext = &p11};
@@ -239,6 +249,18 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
         put(&o, "driver.id=%d\n", (int)pdr.driverID);
         put_str(&o, "driver.name", pdr.driverName); put_str(&o, "driver.info", pdr.driverInfo);
         put(&o, "driver.conformance=%u.%u.%u.%u\n", pdr.conformanceVersion.major, pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch);
+        put(&o, "driver.kind=%s\n", drv_id == VK_DRIVER_ID_MESA_PANVK ? "panvk" : drv_id == VK_DRIVER_ID_ARM_PROPRIETARY ? "arm-prop" : "other");
+        if (drv_id == VK_DRIVER_ID_ARM_PROPRIETARY) {
+            const char *rp = pdr.driverInfo;
+            while (*rp) {
+                if (*rp == 'r' && rp[1] >= '0' && rp[1] <= '9') {
+                    char *ep = NULL; long maj = strtol(rp + 1, &ep, 10);
+                    if (ep && *ep == 'p' && ep[1] >= '0' && ep[1] <= '9') { arm_major = (int)maj; arm_minor = (int)strtol(ep + 1, NULL, 10); break; }
+                }
+                rp++;
+            }
+        }
+        put(&o, "driver.armMajor=%d\ndriver.armMinor=%d\n", arm_major, arm_minor);
         put(&o, "limit.subgroupSize=%u\nlimit.subgroupStages=%#x\n", p11.subgroupSize, p11.subgroupSupportedStages);
         if (v13) put(&o, "limit.minSubgroupSize=%u\nlimit.maxSubgroupSize=%u\n", p13.minSubgroupSize, p13.maxSubgroupSize);
         if (mesh) put(&o, "limit.maxMeshSharedMemorySize=%u\nlimit.maxTaskSharedMemorySize=%u\n", pms.maxMeshSharedMemorySize, pms.maxTaskSharedMemorySize);
@@ -253,13 +275,19 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     // Features: core 1.0 by name, then the 1.2 / 1.3 ones the replay requires or uses, and the extensions' own
     VkPhysicalDeviceMeshShaderFeaturesEXT fms = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT};
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT fmp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
+    VkPhysicalDeviceTimelineSemaphoreFeatures ftl12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
+    VkPhysicalDeviceImagelessFramebufferFeatures fil12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGELESS_FRAMEBUFFER_FEATURES};
+    VkPhysicalDeviceDynamicRenderingFeatures fdyn13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES};
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT feds1 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    VkPhysicalDeviceExtendedDynamicState2FeaturesEXT feds2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT};
     VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     void *chain = NULL;   // only the structures this device's version and extensions define
 #define LINK(on, st) if (on) { (st).pNext = chain; chain = &(st); }
-    LINK(mesh, fms) LINK(placed, fmp) LINK(v13, f13) LINK(v12, f12) LINK(v12, f11)
+    LINK(mesh, fms) LINK(placed, fmp) LINK(tl12_ext, ftl12) LINK(il12_ext, fil12) LINK(dyn13_ext, fdyn13)
+    LINK(eds1_ext, feds1) LINK(eds2_ext, feds2) LINK(v13, f13) LINK(v12, f12) LINK(v12, f11)
 #undef LINK
     f2.pNext = chain;
     if (vkGetPhysicalDeviceFeatures2) vkGetPhysicalDeviceFeatures2(pd, &f2);
@@ -319,8 +347,20 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
         put(&o, "memory.type.%u=flags=%#x,heap=%u\n", i, mp.memoryTypes[i].propertyFlags, mp.memoryTypes[i].heapIndex);
     { const char *me = getenv("DM_VK_MALI_STAGING");
-      int ms = (me && *me) ? (atoi(me) > 0 || !strcmp(me, "true")) : (!placed_ok && !fd_alias && drv_id == VK_DRIVER_ID_ARM_PROPRIETARY);
+      int ms = (me && *me) ? (atoi(me) > 0 || !strcmp(me, "true")) : (!placed_ok && !fd_alias && (drv_id == VK_DRIVER_ID_ARM_PROPRIETARY || drv_id == VK_DRIVER_ID_MESA_PANVK));
       put(&o, "memory.maliStaging=%d\n", ms ? 1 : 0); }
+    { int has_tl = v12 ? (f12.timelineSemaphore != 0) : (tl12_ext && ftl12.timelineSemaphore);
+      int has_eds = v13 || (eds1_ext && feds1.extendedDynamicState && eds2_ext && feds2.extendedDynamicState2);
+      int has_il = v12 ? (f12.imagelessFramebuffer != 0) : (il12_ext && fil12.imagelessFramebuffer);
+      int has_dyn = v13 ? (f13.dynamicRendering != 0) : (dyn13_ext && fdyn13.dynamicRendering);
+      int has_hc = 0; for (uint32_t i = 0; i < mp.memoryTypeCount; i++) if ((mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) == (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) has_hc = 1;
+      const char *init_why = !v11 ? "Vulkan < 1.1" : !has_tl ? "missing timelineSemaphore" : !has_eds ? "missing extendedDynamicState 1+2" : "ok";
+      const char *pol = drv_id == VK_DRIVER_ID_MESA_PANVK ? (push_ext && has_hc ? "Performance" : "Balanced")
+                      : drv_id == VK_DRIVER_ID_ARM_PROPRIETARY ? ((push_ext && has_hc && (arm_major == 0 || arm_major >= 48) && v13) ? "Performance" : (push_ext && v12) ? "Balanced" : "Compatibility")
+                      : "N/A";
+      put(&o, "feature.imagelessFramebuffer=%d\nfeature.extendedDynamicState=%d\n", has_il ? 1 : 0, has_eds ? 1 : 0);
+      put(&o, "mali.initCheck=%d\nmali.initReason=%s\nmali.policy=%s\n", !strcmp(init_why, "ok") ? 1 : 0, init_why, pol);
+      (void)has_dyn; }
     vkDestroyInstance(inst, NULL);
     return 0;
 }

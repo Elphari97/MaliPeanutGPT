@@ -292,7 +292,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     }
     // PEANUTS end
 
-    private boolean overlayOn() { return overlayEnv != null ? overlayEnv : Prefs.overlay(this); }
+    private boolean overlayOn() { return overlayEnv != null ? overlayEnv : (Prefs.overlay(this) || Prefs.fgHud(this, titleId())); }
 
     /**
      * Thread placement (Native.pinThreads): every 5 s, for threads the game and the replay start later; stops when the phone reports no clocks. Use fast cores
@@ -777,6 +777,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             env.add("DM_FG_ENGINE=" + fgEng);
             if (fgEng == Prefs.FG_ZEROFG) {
                 env.add("DM_LSFG_MULT=2");
+                env.add("DM_LSFG_TARGET=0");
                 env.add("DM_ZEROFG_MODE=" + zfgMode);
                 if (fgBaseFps > 0) {
                     env.add("DM_FPS_LIMIT=" + limitRate(fgBaseFps));

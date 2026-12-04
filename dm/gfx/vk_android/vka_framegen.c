@@ -327,6 +327,7 @@ static void zfg_teardown(void) {
     lsfg_pacer_reset(&Z.pacer);
     Z.count = 0; Z.warm_streak = 0; Z.prev_ng = 0; Z.out_period = 0; Z.longer_since = 0;
     Z.seq = 0; Z.in_idx = 0; Z.prev_serial = 0;
+    if (Z.state > 0) Z.state = 0;
 }
 
 static int zfg_load(int zfg_mode, int zfg_backend) {

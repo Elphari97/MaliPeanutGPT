@@ -224,12 +224,12 @@ final class Overlay {
                 cpu = Prefs.overlayItem(ctx, "cpu"), bat = Prefs.overlayItem(ctx, "battery"), mem = Prefs.overlayItem(ctx, "memory"),
                 pwrOn = Prefs.overlayItem(ctx, "power");
         boolean soc = Prefs.overlayItem(ctx, "soc");   // PEANUTS: SoC temperature (SocTemp)
-        if (!fps && !dot && !gpu && !cpu && !bat && !mem && !soc && !pwrOn && !dev.peanuts.overlay.Hud.extra(ctx)) return null;   // PEANUTS: && !soc (SocTemp), graph / driver items (Hud)
+        if (!fps && !dot && !gpu && !cpu && !bat && !mem && !soc && !pwrOn && !fgHud && !dev.peanuts.overlay.Hud.extra(ctx)) return null;   // PEANUTS: && !soc (SocTemp), graph / driver items (Hud)
         if (mem) askMemory();
         if (dot || cpu) readCpu();
         if (dot) { readThermal(); level = level(); note(); }
         if (bat) readBattery();
-        boolean fresh = (fps || gpu) && Native.fps(rate);
+        boolean fresh = (fps || gpu || fgHud) && Native.fps(rate);
         PowerMonitor.Snapshot pwr = pwrOn ? powerMon.sampleIfDue(
                 ctx,
                 fresh ? rate[0] : Float.NaN,
@@ -249,23 +249,15 @@ final class Overlay {
             s.setSpan(new RelativeSizeSpan(1.3f), s.length() - 1, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (fps) s.append(" ");
         }
-        if (fps) {
+        if (fps || fgHud) {
             if (!fresh) s.append("-- fps");
             else if (rate[3] == 1 || rate[3] == 2) s.append(String.format(Locale.ROOT, "%.0f→%.0f fps", rate[0], rate[1]));
             else s.append(String.format(Locale.ROOT, "%.0f fps", rate[0]));
         }
-        if (fps && fresh) line(s, String.format(Locale.ROOT, "%.1f ms", rate[2]));
-        if (fps && (rate[3] == 1 || rate[3] == 2)) line(s, fgEngine == 2 ? "ZeroFG x2" : "LSFG");
-        if (fps && rate[3] < 0) line(s, fgEngine == 2 ? "no ZeroFG" : "no LSFG");
-        if (fgHud && fresh) {
-            float genFps = Math.max(0f, rate[1] - rate[0]);
-            line(s, String.format(Locale.ROOT, "REAL: %.0f FPS", rate[0]));
-            line(s, String.format(Locale.ROOT, "GEN: %.0f FPS", genFps));
-            line(s, String.format(Locale.ROOT, "OUT: %.0f FPS", rate[1]));
-            if (rate[6] >= 0f) line(s, String.format(Locale.ROOT, "FG: %.1f ms", rate[6]));
-            if (pwr != null && pwr.valid) line(s, String.format(Locale.ROOT, "PWR: %.1f W", pwr.instantW));
-            if (!Float.isNaN(batTemp)) line(s, String.format(Locale.ROOT, "TEMP: %.1f C", batTemp));
-        }
+        if ((fps || fgHud) && fresh) line(s, String.format(Locale.ROOT, "%.1f ms", rate[2]));
+        if ((fps || fgHud) && (rate[3] == 1 || rate[3] == 2)) line(s, fgEngine == 2 ? "ZeroFG x2" : "LSFG");
+        if ((fps || fgHud) && rate[3] < 0) line(s, fgEngine == 2 ? "no ZeroFG" : "no LSFG");
+        if (fgHud && fresh && rate[6] >= 0f) line(s, String.format(Locale.ROOT, "FG %.1f ms", rate[6]));
         if (gpu && fresh && rate[5] >= 0) line(s, String.format(Locale.ROOT, "GPU %.1f ms", rate[5]));
         if (cpu) caps(s);
         if (soc) dev.peanuts.overlay.SocTemp.append(s);   // PEANUTS: SoC temperature line (SocTemp)

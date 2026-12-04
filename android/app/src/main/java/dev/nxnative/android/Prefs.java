@@ -610,17 +610,11 @@ final class Prefs {
     static String gpuTs(Context c, String titleId) { return of(c).getString(gameKey("gpu_ts", titleId), null); }
     static void gpuTs(Context c, String titleId, String mode) { put(c, gameKey("gpu_ts", titleId), mode); }
 
-    /** Mali backend profile (Compatibility Lab): 0 = Basic Mali (fallback), 1 = FlowState (safe default for other Mali), 2 = M6G (FC27 default on Mali-G925). */
-    static final int MALI_BACKEND_BASIC = 0, MALI_BACKEND_FLOWSTATE = 1, MALI_BACKEND_M6G = 2;
-    static final String[] MALI_BACKENDS = {"Basic Mali", "FlowState", "M6G"};
+    /** Mali backend policy (Operation Legacy M10B-3): 0 = Compatibility (Basic), 1 = Balanced (FlowState), 2 = Performance (M6G), 3 = Auto (capability-driven). */
+    static final int MALI_BACKEND_BASIC = 0, MALI_BACKEND_FLOWSTATE = 1, MALI_BACKEND_M6G = 2, MALI_BACKEND_AUTO = 3;
+    static final String[] MALI_BACKENDS = {"Compatibility", "Balanced", "Performance", "Auto"};
     static int defaultMaliBackend(Context c, String titleId) {
-        if ("0100C49025D3E000".equals(titleId)) {
-            java.util.Map<String, String> f = facts(c, Recommend.SYSTEM);
-            if (f.isEmpty()) return MALI_BACKEND_M6G;
-            String dev = f.get("device.name"), drv = f.get("driver.name");
-            if ((dev != null && dev.contains("Mali-G925")) || (drv != null && drv.contains("Mali-G925"))) return MALI_BACKEND_M6G;
-        }
-        return MALI_BACKEND_FLOWSTATE;
+        return MALI_BACKEND_AUTO;
     }
     static int maliBackend(Context c, String titleId) {
         int def = defaultMaliBackend(c, titleId);
@@ -634,6 +628,11 @@ final class Prefs {
     }
     static java.util.List<String> maliBackendEnv(int mode) {
         java.util.List<String> out = new java.util.ArrayList<>();
+        if (mode == MALI_BACKEND_AUTO) {
+            out.add("DM_VK_MALI_POLICY=auto");
+            return out;
+        }
+        out.add("DM_VK_MALI_POLICY=" + (mode == MALI_BACKEND_BASIC ? "compat" : mode == MALI_BACKEND_FLOWSTATE ? "balanced" : "perf"));
         out.add("DM_VK_MALI_ROBUST_ACCESS=1");
         out.add("DM_VK_MALI_READBACK_OPT=" + (mode >= MALI_BACKEND_FLOWSTATE ? "1" : "0"));
         out.add("DM_VK_MALI_UPLOAD_OPT=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));

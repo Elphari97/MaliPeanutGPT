@@ -142,7 +142,7 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
-        if (V.mali_staging && vka_bc_is_bcn(nf)) {
+        if ((V.mali_staging || V.drv.is_arm_gpu) && vka_bc_is_bcn(nf)) {
             if (nf == 0x4F || nf == 0x50) {
                 *o = (vka_fmt){VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0, 8, 1, 1};
                 static _Atomic int logged_bc6;
@@ -631,7 +631,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     vka_fmt f_astc_ovr;
     vka_img *im = calloc(1, sizeof *im);
     im->serial = t->serial; im->mem = t->mem; im->d = *d; im->L = t->L; im->f = *f; im->refs = 1;
-    if (V.mali_staging && vka_bc_is_bcn(d->format)) {
+    if (vka_bc_is_bcn(d->format) && f->bw == 1 && f->bh == 1 && (V.mali_staging || V.drv.is_arm_gpu)) {
         im->mali_bc_dec = 1;
         int tex_out = VKA_ENV("DM_VK_MALI_TEX_OUTPUT", 0);
         if (tex_out > 0) {

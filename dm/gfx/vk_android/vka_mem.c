@@ -557,7 +557,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     if (V.mali_staging) {
         if (!(s.buf = seg_buffer(n))) { VRED("pool memory %#lx+%#llx: Mali shadow buffer vkCreateBuffer failed", (unsigned long)lo, (unsigned long long)n); return 0; }
         VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, s.buf, &mr);
-        int want_cached = VKA_ENV("DM_VK_MALI_HOST_CACHED", 0) != 0;
+        int want_cached = VKA_ENV("DM_VK_MALI_HOST_CACHED", V.mali_policy >= 2 ? 1 : 0) != 0;
         uint32_t mt = UINT32_MAX, mt_cached = UINT32_MAX;
         for (uint32_t i = 0; i < V.memp.memoryTypeCount; i++) {
             if (!(mr.memoryTypeBits >> i & 1)) continue;

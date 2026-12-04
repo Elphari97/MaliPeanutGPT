@@ -130,6 +130,7 @@ typedef struct {
         char driver_name[256], driver_info[256];
     } drv;
     int astc_ldr; uint32_t astc_caps;               // M9C-B: textureCompressionASTC_LDR and VKA_ASTC_{4X4,6X6,8X8} format support bitmask
+    int mali_policy; int mali_policy_auto;          // M10B-3: 0=Compatibility, 1=Balanced, 2=Performance
     VkDeviceSize ub_align, sb_align, ub_range, sb_range;
     VkDeviceSize placed_align, max_alloc;
     uint32_t guest_type, local_type, upload_type;   // guest RAM (DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT|HOST_CACHED, or the nearest), images, upload arenas

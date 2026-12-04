@@ -615,14 +615,15 @@ final class GameSettings {
 
     private static void maliBackend(MainActivity a, Game g, Runnable done) {
         String[] labels = {
-            "Basic Mali (ROBUST=1, READBACK_OPT=0, UPLOAD_OPT=0, ARCH_OPT=0)",
-            "FlowState (ROBUST=1, READBACK_OPT=1, UPLOAD_OPT=0, ARCH_OPT=0)",
-            "M6G (ROBUST=1, READBACK_OPT=1, UPLOAD_OPT=1, ARCH_OPT=1)"
+            "Compatibility (Basic Mali — ROBUST=1, conservative fallbacks)",
+            "Balanced (FlowState — READBACK_OPT=1)",
+            "Performance (M6G — UPLOAD_OPT=1, ARCH_OPT=1, HOST_CACHED=1)",
+            "Auto (Recommended — capability-driven selection)"
         };
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         AlertDialog[] d = new AlertDialog[1];
-        box.addView(Ui.small(a, "Select the Mali staging backend profile (HOST_CACHED=0 in all profiles). Extra environment lines still win."));
+        box.addView(Ui.small(a, "Select the Mali backend policy (existing Basic/FlowState/M6G choices migrate cleanly). Extra environment lines still win."));
         android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
         for (int k = 0; k < labels.length; k++) {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);

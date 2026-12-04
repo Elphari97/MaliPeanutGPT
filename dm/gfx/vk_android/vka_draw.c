@@ -345,7 +345,7 @@ int vka_classic_rp(void) {   // decided once, after the device is made: pipeline
     static int on = -1;
     if (on < 0 && V.dev) {
         const char *e = getenv("DM_VK_CLASSIC_RP");
-        int def = (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.mali_staging) ? 1 : 0;   // PEANUTS: Mali r49p1 dynamic rendering produces non-deterministic NaN/corruption in BOTW after pause/menu transitions
+        int def = (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || (V.mali_staging && !V.drv.is_panvk)) ? 1 : 0;   // PEANUTS: Mali r49p1 dynamic rendering produces non-deterministic NaN/corruption in BOTW after pause/menu transitions; PanVK uses dynamicRendering when available
         int want = (e && *e) ? (atoi(e) != 0) : def;
         if (!V.dyn_rp && !want) {
             VLOG("classic render passes: forced on because device lacks dynamicRendering");

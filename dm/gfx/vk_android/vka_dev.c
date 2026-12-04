@@ -304,6 +304,9 @@ static int init_once(void) {
     if (pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY) {
         const char *re = getenv("DM_VK_MALI_ROBUST_ACCESS");
         mali_robust = (re && *re) ? (atoi(re) > 0 || !strcmp(re, "true")) : 1;
+    } else if (pdr0.driverID == VK_DRIVER_ID_MESA_PANVK) {
+        const char *re = getenv("DM_VK_MALI_ROBUST_ACCESS");
+        mali_robust = (re && *re) ? (atoi(re) > 0 || !strcmp(re, "true")) : 0;   // M10B-3: PanVK does not need proprietary robustBufferAccess default
     }
     f2.features.robustBufferAccess = mali_robust && f2.features.robustBufferAccess ? VK_TRUE : VK_FALSE;
     f13.robustImageAccess = VK_FALSE;
@@ -387,8 +390,8 @@ static int init_once(void) {
     }
     { const char *mali_env = getenv("DM_VK_MALI_STAGING");
       if (mali_env && *mali_env) V.mali_staging = atoi(mali_env) > 0 || !strcmp(mali_env, "true");
-      else V.mali_staging = (!V.placed && !V.fd_alias && pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY);
-      if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (%s)", (mali_env && *mali_env) ? "DM_VK_MALI_STAGING=1" : "default for ARM Mali");
+      else V.mali_staging = (!V.placed && !V.fd_alias && (pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY || pdr0.driverID == VK_DRIVER_ID_MESA_PANVK));
+      if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (%s)", (mali_env && *mali_env) ? "DM_VK_MALI_STAGING=1" : pdr0.driverID == VK_DRIVER_ID_MESA_PANVK ? "fallback for PanVK without placed/fd_alias" : "default for ARM Mali");
       if (f2.features.robustBufferAccess) VLOG("Mali robustBufferAccess enabled (DM_VK_MALI_ROBUST_ACCESS=1)"); }
     V.astc_ldr = f2.features.textureCompressionASTC_LDR ? 1 : 0;
     V.astc_caps = 0;
@@ -636,6 +639,27 @@ static int init_once(void) {
     if (V.drv.is_arm_gpu || V.mali_staging) {
         const char *drv_kind = V.drv.is_panvk ? "panvk" : V.drv.is_arm_prop ? "arm-prop" : "other";
         int has_hc = vka_mem_type(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0) != UINT32_MAX;
+        // M10B-3: Capability-driven policy selection (0=Compatibility, 1=Balanced, 2=Performance)
+        const char *pol_env = getenv("DM_VK_MALI_POLICY");
+        if (pol_env && *pol_env && strcmp(pol_env, "auto") != 0) {
+            V.mali_policy_auto = 0;
+            if (!strcmp(pol_env, "compat") || !strcmp(pol_env, "0")) V.mali_policy = 0;
+            else if (!strcmp(pol_env, "balanced") || !strcmp(pol_env, "1")) V.mali_policy = 1;
+            else V.mali_policy = 2;
+        } else {
+            V.mali_policy_auto = 1;
+            if (V.drv.is_panvk) {
+                V.mali_policy = (V.push_desc && V.bda && has_hc) ? 2 : 1;
+            } else if (V.drv.is_arm_prop) {
+                if (V.push_desc && has_hc && (V.drv.arm_major == 0 || V.drv.arm_major >= 48) && V.props.apiVersion >= VK_API_VERSION_1_3) V.mali_policy = 2;
+                else if (V.push_desc && V.props.apiVersion >= VK_API_VERSION_1_2) V.mali_policy = 1;
+                else V.mali_policy = 0;
+            } else {
+                V.mali_policy = (V.push_desc && has_hc) ? 2 : 1;
+            }
+        }
+        static const char *const k_pol_names[3] = {"Compatibility", "Balanced", "Performance"};
+        VLOG("[mali-diag] policy=%s (%s)", k_pol_names[V.mali_policy], V.mali_policy_auto ? "auto" : "override");
         VLOG("[mali-diag] gpu=\"%s\" vendor=%#x device=%#x api=%u.%u.%u drv_id=%d(%s) drv_ver=%#x r=%dp%d info=\"%s\"",
              V.props.deviceName, V.drv.vendor_id, V.drv.device_id,
              VK_API_VERSION_MAJOR(V.drv.api_version), VK_API_VERSION_MINOR(V.drv.api_version), VK_API_VERSION_PATCH(V.drv.api_version),

@@ -495,7 +495,7 @@ final class SidePanel extends FrameLayout {
         optionGroupRows();   // PEANUTS: option groups, above frame generation
 
         if (Prefs.fgEngine(act, game()) == Prefs.FG_ZEROFG) {
-            box.addView(head("Frame generation (ZeroFG x2)"));
+            head("Frame generation (ZeroFG x2)");
             lsfgNow = note("Now: ZeroFG x2 (configured in Game settings).");
         } else {
             lsfgNow = Lsfg.rows(act, box, "", () -> { Lsfg.push(act); refresh(); });

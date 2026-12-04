@@ -306,6 +306,7 @@ static void zfg_unavailable(const char *why) {
 }
 
 static void zfg_teardown(void) {
+    if (Z.state > 0) Z.state = 0;
     if (!Z.in_ring[0] && !Z.out && !Z.pool) { vka_zfg_destroy(); return; }
     vka_queue_idle();
     for (int i = 0; i < NFG; i++) {

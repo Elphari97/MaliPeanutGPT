@@ -496,7 +496,34 @@ final class SidePanel extends FrameLayout {
 
         if (Prefs.fgEngine(act, game()) == Prefs.FG_ZEROFG) {
             head("Frame generation (ZeroFG x2)");
-            lsfgNow = note("Now: ZeroFG x2 (configured in Game settings).");
+            android.widget.CheckBox zfgOn = new android.widget.CheckBox(act);
+            zfgOn.setText("ZeroFG x2 (Experimental)");
+            zfgOn.setChecked(true);
+            zfgOn.setOnCheckedChangeListener((b, on) -> {
+                int eng = on ? Prefs.FG_ZEROFG : Prefs.FG_OFF;
+                Prefs.fgEngine(act, game(), eng);
+                Native.frameGenSet2(eng, 2, 0, 50, Prefs.zfgMode(act, game()));
+                refresh();
+            });
+            box.addView(zfgOn);
+            android.widget.RadioGroup zrg = new android.widget.RadioGroup(act);
+            for (int k = 0; k < Prefs.ZFG_MODES.length; k++) {
+                android.widget.RadioButton rb = new android.widget.RadioButton(act);
+                rb.setText(Prefs.ZFG_MODES[k]);
+                rb.setId(300 + k);
+                zrg.addView(rb);
+            }
+            zrg.check(300 + Prefs.zfgMode(act, game()));
+            zrg.setOnCheckedChangeListener((g, id) -> {
+                int m = id - 300;
+                if (m >= 0 && m < Prefs.ZFG_MODES.length) {
+                    Prefs.zfgMode(act, game(), m);
+                    if (zfgOn.isChecked()) Native.frameGenSet2(Prefs.FG_ZEROFG, 2, 0, 50, m);
+                    refresh();
+                }
+            });
+            box.addView(zrg);
+            lsfgNow = note("Now: ZeroFG x2 live.");
         } else {
             lsfgNow = Lsfg.rows(act, box, "", () -> { Lsfg.push(act); refresh(); });
         }

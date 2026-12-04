@@ -422,6 +422,7 @@ static int zfg_frame(uint64_t serial, const int *crop, double period, uint64_t f
     uint64_t rns = VKA_ENV("DM_VK_FG_REFRESH_CAP", 1) ? vka_refresh_ns() : 0;
     vka_fg_pace_out po = vka_fg_pace_step(&Z.pacer, &Z.count, &Z.warm_streak, 1, 2, target, period, rns, mono_s(), Z.prev_ng, acq_s, game_wait_s);
     size_t ng = po.ng > 1 ? 1 : po.ng;
+    if (!ng && target == 0 && !po.capped && Z.seq > 0 && period > 0.0 && period < 0.1) ng = 1;
     int capped = po.capped;
 
     unsigned k = Z.fi++ % NFG;

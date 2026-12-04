@@ -331,14 +331,22 @@ final class GameSettings {
                 .value(Prefs.TEX_OUTPUTS[Prefs.texOutput(a, id)])
                 .note("ASTC texture compression may reduce GPU memory usage and texture bandwidth. Experimental; compatibility and performance may vary by game and driver.").chevron(a));
         int fgEng = Prefs.fgEngine(a, id);
+        int fgMode = Prefs.fgMode(a, id);
+        int fgMult = Prefs.FG_MULTS[Prefs.fgMultIdx(a, id)];
+        int fgTarget = Prefs.FG_TARGET_VALS[Prefs.fgTargetIdx(a, id)];
+        String fgVal = Prefs.FG_ENGINES[fgEng];
+        if (fgEng != Prefs.FG_OFF) {
+            if (fgMode == Prefs.FG_MODE_FIXED) fgVal += " · x" + fgMult;
+            else if (fgMode == Prefs.FG_MODE_AUTO) fgVal += " · Auto " + fgTarget;
+            else fgVal += " · " + Prefs.FG_BASE_FPS_LABELS[Prefs.fgBaseFpsIdx(a, id)] + "→" + fgTarget;
+        }
         String fgDesc = fgEng == Prefs.FG_ZEROFG
-                ? "ZeroFG x2 (Experimental): generates 1 intermediate frame between real frames (30->60 FPS). Multiplier: x2. Base FPS: "
-                  + Prefs.FG_BASE_FPS_LABELS[Prefs.fgBaseFpsIdx(a, id)] + " | Quality: " + Prefs.ZFG_MODES[Prefs.zfgMode(a, id)]
+                ? "ZeroFG (" + Prefs.FG_MODES[fgMode] + "): Quality " + Prefs.ZFG_MODES[Prefs.zfgMode(a, id)] + ". Supports Fixed x2/x3/x4, Auto Target, and fractional Custom Base/Target (40→60, 45→60)."
                 : fgEng == Prefs.FG_LSFG
                 ? "LSFG: Lossless Scaling frame generation (requires Lossless.dll and null descriptors)."
-                : "Frame Generation is OFF (native presentation). Tap to select OFF, LSFG, or ZeroFG x2.";
+                : "Frame Generation is OFF (native presentation). Tap to configure Engine, Mode, Base FPS, and Target FPS.";
         advanced.add(new Ui.Setting(a, "🎞️", "Frame Generation", v -> frameGenDialog(a, g, again))
-                .value(Prefs.FG_ENGINES[fgEng] + (fgEng == Prefs.FG_ZEROFG ? " · x2" : ""))
+                .value(fgVal)
                 .note(fgDesc).chevron(a));
         if (fgEng != Prefs.FG_OFF) {
             advanced.add(new Ui.Setting(a, "📊", "Frame Generation HUD", null)
@@ -748,13 +756,15 @@ final class GameSettings {
         String apiStr = f.get("vulkan.apiVersion");
         boolean vk13Ok = apiStr == null || !apiStr.startsWith("1.0.") && !apiStr.startsWith("1.1.") && !apiStr.startsWith("1.2.");
         boolean nullDescOk = !"0".equals(f.get("feature.nullDescriptor"));
+        int maxHz = Prefs.displayMaxHz(a);
+        if (maxHz < 60) maxHz = 60;
 
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(Ui.small(a, "Per-game Frame Generation (takes effect on next launch). Native 60 FPS remains the primary target; ZeroFG x2 is experimental."));
+        box.addView(Ui.small(a, "Unified Frame Generation (FluidMotion). Native 60 FPS remains the primary goal; 40→60 and 45→60 use timestamp-driven temporal resampling."));
 
-        TextView engHdr = Ui.small(a, "Engine (Multiplier: x2)");
-        engHdr.setPadding(0, 12, 0, 4);
+        TextView engHdr = Ui.small(a, "FG Engine");
+        engHdr.setPadding(0, 10, 0, 4);
         box.addView(engHdr);
         android.widget.RadioGroup rgEng = new android.widget.RadioGroup(a);
         for (int k = 0; k < Prefs.FG_ENGINES.length; k++) {
@@ -774,9 +784,44 @@ final class GameSettings {
         rgEng.check(Prefs.fgEngine(a, id) + 1);
         box.addView(rgEng);
 
-        TextView baseHdr = Ui.small(a, "Base FPS (ZeroFG x2 target input)");
-        baseHdr.setPadding(0, 12, 0, 4);
-        box.addView(baseHdr);
+        LinearLayout fgSub = new LinearLayout(a);
+        fgSub.setOrientation(LinearLayout.VERTICAL);
+        box.addView(fgSub);
+
+        TextView modeHdr = Ui.small(a, "Generation Mode");
+        modeHdr.setPadding(0, 10, 0, 4);
+        fgSub.addView(modeHdr);
+        android.widget.RadioGroup rgGenMode = new android.widget.RadioGroup(a);
+        for (int k = 0; k < Prefs.FG_MODES.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText(Prefs.FG_MODES[k]);
+            rb.setId(50 + k);
+            rgGenMode.addView(rb);
+        }
+        rgGenMode.check(50 + Prefs.fgMode(a, id));
+        fgSub.addView(rgGenMode);
+
+        LinearLayout multBox = new LinearLayout(a);
+        multBox.setOrientation(LinearLayout.VERTICAL);
+        TextView multHdr = Ui.small(a, "Fixed Multiplier");
+        multHdr.setPadding(0, 10, 0, 4);
+        multBox.addView(multHdr);
+        android.widget.RadioGroup rgMult = new android.widget.RadioGroup(a);
+        for (int k = 0; k < Prefs.FG_MULTS.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText("x" + Prefs.FG_MULTS[k]);
+            rb.setId(80 + k);
+            rgMult.addView(rb);
+        }
+        rgMult.check(80 + Prefs.fgMultIdx(a, id));
+        multBox.addView(rgMult);
+        fgSub.addView(multBox);
+
+        LinearLayout baseBox = new LinearLayout(a);
+        baseBox.setOrientation(LinearLayout.VERTICAL);
+        TextView baseHdr = Ui.small(a, "Base FPS Limit (real render cap)");
+        baseHdr.setPadding(0, 10, 0, 4);
+        baseBox.addView(baseHdr);
         android.widget.RadioGroup rgBase = new android.widget.RadioGroup(a);
         for (int k = 0; k < Prefs.FG_BASE_FPS_LABELS.length; k++) {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
@@ -785,11 +830,32 @@ final class GameSettings {
             rgBase.addView(rb);
         }
         rgBase.check(100 + Prefs.fgBaseFpsIdx(a, id));
-        box.addView(rgBase);
+        baseBox.addView(rgBase);
+        fgSub.addView(baseBox);
 
+        LinearLayout targetBox = new LinearLayout(a);
+        targetBox.setOrientation(LinearLayout.VERTICAL);
+        TextView targetHdr = Ui.small(a, "Target FPS (display max " + maxHz + " Hz)");
+        targetHdr.setPadding(0, 10, 0, 4);
+        targetBox.addView(targetHdr);
+        android.widget.RadioGroup rgTarget = new android.widget.RadioGroup(a);
+        for (int k = 0; k < Prefs.FG_TARGET_LABELS.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            int tv = Prefs.FG_TARGET_VALS[k];
+            rb.setText(Prefs.FG_TARGET_LABELS[k] + (tv > maxHz ? " (Exceeds display Hz)" : ""));
+            if (tv > maxHz) rb.setEnabled(false);
+            rb.setId(150 + k);
+            rgTarget.addView(rb);
+        }
+        rgTarget.check(150 + Prefs.fgTargetIdx(a, id));
+        targetBox.addView(rgTarget);
+        fgSub.addView(targetBox);
+
+        LinearLayout zQualBox = new LinearLayout(a);
+        zQualBox.setOrientation(LinearLayout.VERTICAL);
         TextView zHdr = Ui.small(a, "ZeroFG Quality Mode");
-        zHdr.setPadding(0, 12, 0, 4);
-        box.addView(zHdr);
+        zHdr.setPadding(0, 10, 0, 4);
+        zQualBox.addView(zHdr);
         android.widget.RadioGroup rgMode = new android.widget.RadioGroup(a);
         for (int k = 0; k < Prefs.ZFG_MODES.length; k++) {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
@@ -798,15 +864,35 @@ final class GameSettings {
             rgMode.addView(rb);
         }
         rgMode.check(200 + Prefs.zfgMode(a, id));
-        box.addView(rgMode);
+        zQualBox.addView(rgMode);
+        fgSub.addView(zQualBox);
 
-        AlertDialog d = Ui.sheet(a, "Frame Generation · " + g.name, box)
+        Runnable syncVis = () -> {
+            int eng = rgEng.getCheckedRadioButtonId() - 1;
+            int gm = rgGenMode.getCheckedRadioButtonId() - 50;
+            fgSub.setVisibility(eng == Prefs.FG_OFF ? android.view.View.GONE : android.view.View.VISIBLE);
+            multBox.setVisibility(gm == Prefs.FG_MODE_FIXED ? android.view.View.VISIBLE : android.view.View.GONE);
+            baseBox.setVisibility(gm != Prefs.FG_MODE_AUTO ? android.view.View.VISIBLE : android.view.View.GONE);
+            targetBox.setVisibility(gm != Prefs.FG_MODE_FIXED ? android.view.View.VISIBLE : android.view.View.GONE);
+            zQualBox.setVisibility(eng == Prefs.FG_ZEROFG ? android.view.View.VISIBLE : android.view.View.GONE);
+        };
+        rgEng.setOnCheckedChangeListener((g0, w) -> syncVis.run());
+        rgGenMode.setOnCheckedChangeListener((g0, w) -> syncVis.run());
+        syncVis.run();
+
+        Ui.sheet(a, "Frame Generation · " + g.name, box)
                 .setPositiveButton("Apply", (dlg, w) -> {
                     int eng = rgEng.getCheckedRadioButtonId() - 1;
+                    int gm = rgGenMode.getCheckedRadioButtonId() - 50;
+                    int multIdx = rgMult.getCheckedRadioButtonId() - 80;
                     int baseIdx = rgBase.getCheckedRadioButtonId() - 100;
+                    int tgtIdx = rgTarget.getCheckedRadioButtonId() - 150;
                     int zmode = rgMode.getCheckedRadioButtonId() - 200;
                     if (eng >= 0) Prefs.fgEngine(a, id, eng);
+                    if (gm >= 0) Prefs.fgMode(a, id, gm);
+                    if (multIdx >= 0) Prefs.fgMultIdx(a, id, multIdx);
                     if (baseIdx >= 0) Prefs.fgBaseFpsIdx(a, id, baseIdx);
+                    if (tgtIdx >= 0) Prefs.fgTargetIdx(a, id, tgtIdx);
                     if (zmode >= 0) Prefs.zfgMode(a, id, zmode);
                     done.run();
                 })

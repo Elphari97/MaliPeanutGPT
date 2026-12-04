@@ -61,7 +61,7 @@ extern "C" int vka_zfg_create(const vka_zfg_init_t *in, char *err, size_t err_le
     ci.vulkan.get_instance_proc_addr = in->gipa;
     ci.mode = (in->mode == 0) ? zerofg::Mode::kReallyZero : zerofg::Mode::kZero;
     ci.backend = (in->backend == 1) ? zerofg::Backend::kCompat : zerofg::Backend::kAuto;
-    ci.frame_context_count = 3;
+    ci.frame_context_count = 6;
     ci.zero_options = (in->mode == 1) ? zerofg::kZeroLight : 0u;
 
     ci.capabilities.effective_api_version = in->api_version;

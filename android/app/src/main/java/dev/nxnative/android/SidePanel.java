@@ -495,17 +495,26 @@ final class SidePanel extends FrameLayout {
         optionGroupRows();   // PEANUTS: option groups, above frame generation
 
         if (Prefs.fgEngine(act, game()) == Prefs.FG_ZEROFG) {
-            head("Frame generation (ZeroFG x2)");
+            head("Frame generation (ZeroFG)");
             android.widget.CheckBox zfgOn = new android.widget.CheckBox(act);
-            zfgOn.setText("ZeroFG x2 (Experimental)");
+            zfgOn.setText("ZeroFG Enabled");
             zfgOn.setChecked(true);
-            zfgOn.setOnCheckedChangeListener((b, on) -> {
-                int eng = on ? Prefs.FG_ZEROFG : Prefs.FG_OFF;
-                Prefs.fgEngine(act, game(), eng);
-                Native.frameGenSet2(eng, 2, 0, 50, Prefs.zfgMode(act, game()));
-                refresh();
-            });
             box.addView(zfgOn);
+
+            String[] quickPresets = {"Fixed x2 (30→60)", "Custom 40→60", "Custom 45→60", "Custom 50→60", "Auto Target 60"};
+            android.widget.RadioGroup prg = new android.widget.RadioGroup(act);
+            for (int k = 0; k < quickPresets.length; k++) {
+                android.widget.RadioButton rb = new android.widget.RadioButton(act);
+                rb.setText(quickPresets[k]);
+                rb.setId(250 + k);
+                prg.addView(rb);
+            }
+            int curGm = Prefs.fgMode(act, game());
+            int curBase = Prefs.FG_BASE_FPS_VALS[Prefs.fgBaseFpsIdx(act, game())];
+            int initP = (curGm == Prefs.FG_MODE_AUTO) ? 4 : (curGm == Prefs.FG_MODE_CUSTOM && curBase == 40) ? 1 : (curGm == Prefs.FG_MODE_CUSTOM && curBase == 45) ? 2 : (curGm == Prefs.FG_MODE_CUSTOM && curBase == 50) ? 3 : 0;
+            prg.check(250 + initP);
+            box.addView(prg);
+
             android.widget.RadioGroup zrg = new android.widget.RadioGroup(act);
             for (int k = 0; k < Prefs.ZFG_MODES.length; k++) {
                 android.widget.RadioButton rb = new android.widget.RadioButton(act);
@@ -514,16 +523,29 @@ final class SidePanel extends FrameLayout {
                 zrg.addView(rb);
             }
             zrg.check(300 + Prefs.zfgMode(act, game()));
-            zrg.setOnCheckedChangeListener((g, id) -> {
-                int m = id - 300;
-                if (m >= 0 && m < Prefs.ZFG_MODES.length) {
-                    Prefs.zfgMode(act, game(), m);
-                    if (zfgOn.isChecked()) Native.frameGenSet2(Prefs.FG_ZEROFG, 2, 0, 50, m);
-                    refresh();
-                }
-            });
             box.addView(zrg);
-            lsfgNow = note("Now: ZeroFG x2 live.");
+
+            Runnable pushZfg = () -> {
+                boolean on = zfgOn.isChecked();
+                int eng = on ? Prefs.FG_ZEROFG : Prefs.FG_OFF;
+                int p = prg.getCheckedRadioButtonId() - 250;
+                int gm = (p == 4) ? Prefs.FG_MODE_AUTO : (p >= 1 && p <= 3) ? Prefs.FG_MODE_CUSTOM : Prefs.FG_MODE_FIXED;
+                int base = (p == 1) ? 40 : (p == 2) ? 45 : (p == 3) ? 50 : (p == 0) ? 30 : 0;
+                int tgt = (gm == Prefs.FG_MODE_FIXED) ? 0 : 60;
+                int m = zrg.getCheckedRadioButtonId() - 300;
+                if (m < 0 || m >= Prefs.ZFG_MODES.length) m = 0;
+                Prefs.fgEngine(act, game(), eng);
+                Prefs.fgMode(act, game(), gm);
+                Prefs.zfgMode(act, game(), m);
+                if (on && base > 0) Native.fpsLimitSet(base);
+                else if (!on) Native.fpsLimitSet(60);
+                Native.frameGenSet3(eng, gm, gm == Prefs.FG_MODE_FIXED ? 2 : 4, tgt, 50, m);
+                refresh();
+            };
+            zfgOn.setOnCheckedChangeListener((b, on) -> pushZfg.run());
+            prg.setOnCheckedChangeListener((g, id) -> pushZfg.run());
+            zrg.setOnCheckedChangeListener((g, id) -> pushZfg.run());
+            lsfgNow = note("Now: ZeroFG live.");
         } else {
             lsfgNow = Lsfg.rows(act, box, "", () -> { Lsfg.push(act); refresh(); });
         }

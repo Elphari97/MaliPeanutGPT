@@ -769,17 +769,26 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         env.add("DM_VK_MALI_TEX_OUTPUT=" + texOut);
         env.add("DM_VK_MALI_UI_REQ=pol=" + mb + ",bc=" + bcd + ",alias=" + (bca ? 1 : 0) + ",tex=" + texOut);
         int fgEng = Prefs.fgEngine(this, id);
+        int fgMode = Prefs.fgMode(this, id);
+        int fgMult = Prefs.FG_MULTS[Prefs.fgMultIdx(this, id)];
         int fgBaseIdx = Prefs.fgBaseFpsIdx(this, id);
         int fgBaseFps = Prefs.FG_BASE_FPS_VALS[fgBaseIdx];
+        int fgTargetFps = Prefs.FG_TARGET_VALS[Prefs.fgTargetIdx(this, id)];
         int zfgMode = Prefs.zfgMode(this, id);
         boolean fgHud = Prefs.fgHud(this, id);
         if (Prefs.hasFgEngine(this, id) || fgEng != Prefs.FG_OFF) {
             env.add("DM_FG_ENGINE=" + fgEng);
+            env.add("DM_FG_MODE=" + fgMode);
             if (fgEng == Prefs.FG_ZEROFG) {
-                env.add("DM_LSFG_MULT=2");
-                env.add("DM_LSFG_TARGET=0");
+                env.add("DM_LSFG_MULT=" + (fgMode == Prefs.FG_MODE_FIXED ? fgMult : 4));
+                env.add("DM_LSFG_TARGET=" + (fgMode == Prefs.FG_MODE_FIXED ? 0 : fgTargetFps));
                 env.add("DM_ZEROFG_MODE=" + zfgMode);
-                if (fgBaseFps > 0) {
+                if (fgMode != Prefs.FG_MODE_AUTO && fgBaseFps > 0) {
+                    if (fgBaseFps > 30 && prof != null && !prof.fpsModes.contains("30")) {
+                        env.add("DM_FPS_TARGET=60");
+                    } else if (fgBaseFps > 30) {
+                        env.add("DM_FPS_TARGET=60");
+                    }
                     env.add("DM_FPS_LIMIT=" + limitRate(fgBaseFps));
                 }
             }

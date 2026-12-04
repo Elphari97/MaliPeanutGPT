@@ -699,8 +699,8 @@ final class Prefs {
         of(c).edit().putInt(gameKey("fg_engine", titleId), v).commit();
     }
 
-    static final String[] FG_BASE_FPS_LABELS = {"Auto", "30 FPS", "60 FPS"};
-    static final int[] FG_BASE_FPS_VALS = {0, 30, 60};
+    static final String[] FG_BASE_FPS_LABELS = {"Auto", "20 FPS", "30 FPS", "40 FPS", "45 FPS", "50 FPS", "60 FPS"};
+    static final int[] FG_BASE_FPS_VALS = {0, 20, 30, 40, 45, 50, 60};
     static int fgBaseFpsIdx(Context c, String titleId) {
         int v = of(c).getInt(gameKey("fg_base_fps", titleId), 0);
         return v >= 0 && v < FG_BASE_FPS_VALS.length ? v : 0;
@@ -708,6 +708,38 @@ final class Prefs {
     static void fgBaseFpsIdx(Context c, String titleId, int idx) {
         int v = idx >= 0 && idx < FG_BASE_FPS_VALS.length ? idx : 0;
         of(c).edit().putInt(gameKey("fg_base_fps", titleId), v).commit();
+    }
+
+    static final int FG_MODE_FIXED = 0, FG_MODE_AUTO = 1, FG_MODE_CUSTOM = 2;
+    static final String[] FG_MODES = {"Fixed Multiplier", "Auto Target", "Custom Base / Target"};
+    static int fgMode(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("fg_mode", titleId), FG_MODE_FIXED);
+        return v >= 0 && v < FG_MODES.length ? v : FG_MODE_FIXED;
+    }
+    static void fgMode(Context c, String titleId, int mode) {
+        int v = mode >= 0 && mode < FG_MODES.length ? mode : FG_MODE_FIXED;
+        of(c).edit().putInt(gameKey("fg_mode", titleId), v).commit();
+    }
+
+    static final int[] FG_MULTS = {2, 3, 4};
+    static int fgMultIdx(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("fg_mult_idx", titleId), 0);
+        return v >= 0 && v < FG_MULTS.length ? v : 0;
+    }
+    static void fgMultIdx(Context c, String titleId, int idx) {
+        int v = idx >= 0 && idx < FG_MULTS.length ? idx : 0;
+        of(c).edit().putInt(gameKey("fg_mult_idx", titleId), v).commit();
+    }
+
+    static final String[] FG_TARGET_LABELS = {"60 FPS", "90 FPS", "120 FPS", "144 FPS"};
+    static final int[] FG_TARGET_VALS = {60, 90, 120, 144};
+    static int fgTargetIdx(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("fg_target_idx", titleId), 0);
+        return v >= 0 && v < FG_TARGET_VALS.length ? v : 0;
+    }
+    static void fgTargetIdx(Context c, String titleId, int idx) {
+        int v = idx >= 0 && idx < FG_TARGET_VALS.length ? idx : 0;
+        of(c).edit().putInt(gameKey("fg_target_idx", titleId), v).commit();
     }
 
     static final String[] ZFG_MODES = {"ReallyZero (Fast)", "Zero Light", "Zero Full"};

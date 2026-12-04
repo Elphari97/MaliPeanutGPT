@@ -65,6 +65,8 @@ void peanuts_ovl_block(int slot, void *px, int w, int h, int stride);   // PEANU
 #pragma weak nxhost_framegen_set
 #pragma weak nxhost_framegen_set2
 void nxhost_framegen_set2(int engine, int multiplier, int target_rate, int flow_pct, int zfg_mode);
+#pragma weak nxhost_framegen_set3
+void nxhost_framegen_set3(int engine, int fg_mode, int multiplier, int target_rate, int flow_pct, int zfg_mode);
 #pragma weak nxhost_framegen_status
 #pragma weak nxhost_framegen_enabled   // PEANUTS: requested state for the running display policy
 #pragma weak nxhost_picture_place
@@ -468,6 +470,9 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenSet(JNIEnv *env,
 }
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenSet2(JNIEnv *env, jclass cls, jint engine, jint mult, jint target, jint flow, jint zfgMode) {
     (void)env; (void)cls; if (nxhost_framegen_set2) nxhost_framegen_set2(engine, mult, target, flow, zfgMode);
+}
+JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_frameGenSet3(JNIEnv *env, jclass cls, jint engine, jint fgMode, jint mult, jint target, jint flow, jint zfgMode) {
+    (void)env; (void)cls; if (nxhost_framegen_set3) nxhost_framegen_set3(engine, fgMode, mult, target, flow, zfgMode);
 }
 JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_frameGenStatus(JNIEnv *env, jclass cls) {
     (void)cls; char buf[300], out[320];

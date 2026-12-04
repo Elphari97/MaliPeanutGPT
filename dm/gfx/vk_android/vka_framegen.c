@@ -28,15 +28,18 @@
 
 void vka_fps_fg_metrics(float fg_gpu_ms, uint64_t real_n, uint64_t gen_n, uint64_t drop_n);
 
-static _Atomic int g_on = -1, g_engine = -1, g_mult = 2, g_target, g_flow = 75, g_zfg_mode = 0, g_state;   // g_engine: 0 off, 1 LSFG, 2 ZeroFG; g_state: 0 off, 1 generating, 2 on and not generating, -1 unavailable
+static _Atomic int g_on = -1, g_engine = -1, g_fg_mode = 0, g_mult = 2, g_target, g_flow = 75, g_zfg_mode = 0, g_state, g_show_real = 1;
 static char g_reason[256] = "off";
 static pthread_mutex_t g_rmu = PTHREAD_MUTEX_INITIALIZER;
 static void reason(const char *fmt, const char *a) { pthread_mutex_lock(&g_rmu); snprintf(g_reason, sizeof g_reason, fmt, a); pthread_mutex_unlock(&g_rmu); }
+
+int vka_fg_should_present_real(void) { return atomic_load(&g_show_real); }
 
 static void settings_init(void) {
     int exp = -1;
     if (atomic_load(&g_engine) != -1) return;
     const char *e;
+    if ((e = getenv("DM_FG_MODE"))) atomic_store(&g_fg_mode, atoi(e));
     if ((e = getenv("DM_LSFG_MULT"))) atomic_store(&g_mult, atoi(e));
     if ((e = getenv("DM_LSFG_TARGET"))) atomic_store(&g_target, atoi(e));
     if ((e = getenv("DM_LSFG_FLOW"))) atomic_store(&g_flow, atoi(e));
@@ -61,14 +64,20 @@ void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct) 
 }
 
 void nxhost_framegen_set2(int engine, int multiplier, int target_rate, int flow_pct, int zfg_mode) {
+    nxhost_framegen_set3(engine, 0, multiplier, target_rate, flow_pct, zfg_mode);
+}
+
+void nxhost_framegen_set3(int engine, int fg_mode, int multiplier, int target_rate, int flow_pct, int zfg_mode) {
     if (engine < 0 || engine > 2) engine = 0;
-    atomic_store(&g_mult, engine == 2 ? 2 : (multiplier < 2 ? 2 : multiplier > 4 ? 4 : multiplier));
+    if (fg_mode < 0 || fg_mode > 2) fg_mode = 0;
+    atomic_store(&g_fg_mode, fg_mode);
+    atomic_store(&g_mult, multiplier < 2 ? 2 : multiplier > 4 ? 4 : multiplier);
     atomic_store(&g_target, target_rate < 0 ? 0 : target_rate);
     atomic_store(&g_flow, flow_pct <= 0 ? 0 : flow_pct < 25 ? 25 : flow_pct > 100 ? 100 : flow_pct);
     atomic_store(&g_zfg_mode, zfg_mode < 0 || zfg_mode > 2 ? 0 : zfg_mode);
     atomic_store(&g_on, engine > 0 ? 1 : 0);
     atomic_store(&g_engine, engine);
-    VLOG("frame generation: engine=%d, x%d, target %d fps, zfg_mode=%d", engine, atomic_load(&g_mult), atomic_load(&g_target), atomic_load(&g_zfg_mode));
+    VLOG("frame generation: engine=%d mode=%d x%d target=%d fps zfg_mode=%d", engine, fg_mode, atomic_load(&g_mult), atomic_load(&g_target), atomic_load(&g_zfg_mode));
 }
 
 int nxhost_framegen_status(char *buf, int n) {
@@ -145,11 +154,11 @@ static void teardown(void) {
 }
 
 // An output as a vka_img, so the present shows it as it shows the window texture (blit or the rotated copy) and keeps it alive while it reads it
-static vka_img *out_new(VkExtent2D e, int i, VkImageView *view) {
+static vka_img *out_new_fmt(VkExtent2D e, int i, VkFormat fmt, VkImageView *view) {
     vka_img *im = calloc(1, sizeof *im);
     if (!im) return NULL;
     im->serial = 0xF6000000ull + (uint64_t)i; im->refs = 1; im->inited = 1; im->gpu_owned = 1;
-    im->f = (vka_fmt){VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 0, 0, 4, 1, 1};
+    im->f = (vka_fmt){fmt, fmt, 0, 0, 4, 1, 1};
     im->d.target = NVN_TEXTURE_TARGET_2D; im->d.width = e.width; im->d.height = e.height;
     im->usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     im->aspect = VK_IMAGE_ASPECT_COLOR_BIT; im->w = e.width; im->h = e.height; im->depth = im->layers = im->levels = im->samples = 1;
@@ -166,6 +175,7 @@ static vka_img *out_new(VkExtent2D e, int i, VkImageView *view) {
     if (r) { VRED("frame generation: output image %ux%u: %d", e.width, e.height, r); vka_tex_drop(im); return NULL; }
     return im;
 }
+static vka_img *out_new(VkExtent2D e, int i, VkImageView *view) { return out_new_fmt(e, i, VK_FORMAT_R8G8B8A8_UNORM, view); }
 
 static VkFormat raw_unorm_twin(VkFormat f) {   // as vka_present.c's
     switch (f) {
@@ -269,15 +279,18 @@ static struct {
     int state;   /* 0 not tried, 1 ready, -1 unavailable */
     int mode, backend;
     VkExtent2D ext;
-    vka_img *in_ring[2], *out;
-    VkImageView in_view[2], out_view;
+    VkFormat out_fmt;
+    vka_img *in_ring[2], *out[VKA_FG_MAX];
+    VkImageView in_view[2], out_view[VKA_FG_MAX];
     int in_idx;
     uint64_t seq, prev_serial;
+    uint32_t ctx_seq;
     VkCommandPool pool;
     struct { VkCommandBuffer cb; VkFence fence; VkQueryPool qp; int has_ts; vka_img *held; } fr[NFG];
     unsigned fi;
     lsfg_pacer pacer; uint64_t count; uint32_t warm_streak; size_t prev_ng;
     double out_period, longer_since;
+    double last_real_t, next_out_t, dt_ema;
     uint64_t stat_real, stat_gen, stat_drop;
     double gpu_ms_ema;
     PFN_vkCreateQueryPool q_create;
@@ -307,7 +320,7 @@ static void zfg_unavailable(const char *why) {
 
 static void zfg_teardown(void) {
     if (Z.state > 0) Z.state = 0;
-    if (!Z.in_ring[0] && !Z.out && !Z.pool) { vka_zfg_destroy(); return; }
+    if (!Z.in_ring[0] && !Z.out[0] && !Z.pool) { vka_zfg_destroy(); return; }
     vka_queue_idle();
     for (int i = 0; i < NFG; i++) {
         if (Z.fr[i].held) { vka_tex_drop(Z.fr[i].held); Z.fr[i].held = NULL; }
@@ -321,13 +334,15 @@ static void zfg_teardown(void) {
         if (Z.in_ring[i]) vka_tex_drop(Z.in_ring[i]);
         Z.in_ring[i] = NULL;
     }
-    if (Z.out_view) vk.vkDestroyImageView(V.dev, Z.out_view, NULL);
-    Z.out_view = VK_NULL_HANDLE;
-    if (Z.out) vka_tex_drop(Z.out);
-    Z.out = NULL;
+    for (int i = 0; i < VKA_FG_MAX; i++) {
+        if (Z.out_view[i]) vk.vkDestroyImageView(V.dev, Z.out_view[i], NULL);
+        Z.out_view[i] = VK_NULL_HANDLE;
+        if (Z.out[i]) vka_tex_drop(Z.out[i]);
+        Z.out[i] = NULL;
+    }
     lsfg_pacer_reset(&Z.pacer);
     Z.count = 0; Z.warm_streak = 0; Z.prev_ng = 0; Z.out_period = 0; Z.longer_since = 0;
-    Z.seq = 0; Z.in_idx = 0; Z.prev_serial = 0;
+    Z.seq = 0; Z.in_idx = 0; Z.prev_serial = 0; Z.last_real_t = 0; Z.next_out_t = 0; Z.dt_ema = 0;
     if (Z.state > 0) Z.state = 0;
 }
 
@@ -369,14 +384,23 @@ static int zfg_rebuild(VkExtent2D e, int zfg_mode, int zfg_backend) {
     int ok = 0;
     if (zfg_load(zfg_mode, zfg_backend)) {
         char err[160] = {0};
+        VkFormat out_fmt = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+        VkFormatProperties fp10 = {0};
+        vk.vkGetPhysicalDeviceFormatProperties(V.pd, out_fmt, &fp10);
+        if (!(fp10.optimalTilingFeatures & (VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT)) || VKA_ENV("DM_ZEROFG_RGBA8_OUT", 0))
+            out_fmt = VK_FORMAT_R8G8B8A8_UNORM;
         Z.in_ring[0] = out_new(e, 10, &Z.in_view[0]);
         Z.in_ring[1] = out_new(e, 11, &Z.in_view[1]);
-        Z.out = out_new(e, 12, &Z.out_view);
-        if (Z.in_ring[0] && Z.in_ring[1] && Z.out &&
-            vka_zfg_resize(e.width, e.height, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, err, sizeof err)) {
-            Z.ext = e;
+        int out_ok = 1;
+        for (int i = 0; i < VKA_FG_MAX; i++) {
+            Z.out[i] = out_new_fmt(e, 12 + i, out_fmt, &Z.out_view[i]);
+            if (!Z.out[i]) out_ok = 0;
+        }
+        if (Z.in_ring[0] && Z.in_ring[1] && out_ok &&
+            vka_zfg_resize(e.width, e.height, VK_FORMAT_R8G8B8A8_UNORM, out_fmt, err, sizeof err)) {
+            Z.ext = e; Z.out_fmt = out_fmt;
             ok = 1;
-            VLOG("[mali-diag] fg: ZeroFG resize %ux%u ok", e.width, e.height);
+            VLOG("[mali-diag] fg: ZeroFG resize %ux%u out_fmt=%d ok", e.width, e.height, (int)out_fmt);
         } else {
             if (err[0]) VRED("[mali-diag] fg: %s", err);
             zfg_teardown();
@@ -387,17 +411,31 @@ static int zfg_rebuild(VkExtent2D e, int zfg_mode, int zfg_backend) {
 }
 
 static int zfg_frame(uint64_t serial, const int *crop, double period, uint64_t fence, int format,
-                     double acq_s, double game_wait_s, int target, int zfg_mode,
+                     double acq_s, double game_wait_s, int fg_mode, int mult, int target, int zfg_mode,
                      vka_img **gen, double *hold, double *out_period) {
     int zfg_backend = VKA_ENV("DM_ZEROFG_BACKEND", 0);
+    atomic_store(&g_show_real, 1);
     if (Z.state < 0) { vka_fps_fg(-1, 1); return 0; }
     int nxhost_fps_limit_get(void) __attribute__((weak)), nxhost_fps_decoupled(void) __attribute__((weak));
     { int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0; if (lim > 0 && period < 1.0 / lim) period = 1.0 / lim; }
-    double want = target > 0 ? 1.0 / target : period / 2.0, tnow = mono_s();
-    if (Z.out_period <= 0 || want < Z.out_period - 1e-4) { Z.out_period = want; Z.longer_since = 0; }
-    else if (want > Z.out_period + 1e-4) { if (!Z.longer_since) Z.longer_since = tnow; else if (tnow - Z.longer_since >= 2.0) { Z.out_period = want; Z.longer_since = 0; } }
-    else Z.longer_since = 0;
-    *out_period = Z.out_period;
+    if (fg_mode == 0 && mult == 2 && target == 0) {
+        double want = period / 2.0, tnow = mono_s();
+        if (Z.out_period <= 0 || want < Z.out_period - 1e-4) { Z.out_period = want; Z.longer_since = 0; }
+        else if (want > Z.out_period + 1e-4) { if (!Z.longer_since) Z.longer_since = tnow; else if (tnow - Z.longer_since >= 2.0) { Z.out_period = want; Z.longer_since = 0; } }
+        else Z.longer_since = 0;
+        *out_period = Z.out_period;
+    } else {
+        double t_out = target > 0 ? 1.0 / (double)target : period / (double)(mult < 2 ? 2 : mult > 4 ? 4 : mult);
+        uint64_t rns0 = VKA_ENV("DM_VK_FG_REFRESH_CAP", 1) ? vka_refresh_ns() : 0;
+        if (rns0) {
+            double r_s = (double)rns0 / 1e9;
+            if (t_out < r_s) t_out = r_s;
+            double n = floor(t_out / r_s + 0.5);
+            if (n >= 1.0 && fabs(n * r_s - t_out) <= 0.02 * t_out) t_out = n * r_s;
+        }
+        Z.out_period = t_out;
+        *out_period = t_out;
+    }
 
     vka_img *im = vka_tex_acquire(serial);
     if (!im) return 0;
@@ -420,10 +458,16 @@ static int zfg_frame(uint64_t serial, const int *crop, double period, uint64_t f
     Z.pacer.decoupled = &nxhost_fps_decoupled && nxhost_fps_decoupled();
     Z.pacer.min_base = (float)VKA_ENV("DM_LSFG_MIN_FPS", 30);
     uint64_t rns = VKA_ENV("DM_VK_FG_REFRESH_CAP", 1) ? vka_refresh_ns() : 0;
-    vka_fg_pace_out po = vka_fg_pace_step(&Z.pacer, &Z.count, &Z.warm_streak, 1, 2, target, period, rns, mono_s(), Z.prev_ng, acq_s, game_wait_s);
-    size_t ng = po.ng > 1 ? 1 : po.ng;
-    if (!ng && target == 0 && !po.capped && Z.seq > 0 && period > 0.0 && period < 0.1) ng = 1;
-    int capped = po.capped;
+    int frac_mode = (fg_mode != 0 || target > 0 || mult > 2);
+    vka_fg_pace_out po = {0};
+    size_t ng = 0;
+    int capped = 0;
+    if (!frac_mode) {
+        po = vka_fg_pace_step(&Z.pacer, &Z.count, &Z.warm_streak, 1, 2, target, period, rns, mono_s(), Z.prev_ng, acq_s, game_wait_s);
+        ng = po.ng > 1 ? 1 : po.ng;
+        if (!ng && target == 0 && !po.capped && Z.seq > 0 && period > 0.0 && period < 0.1) ng = 1;
+        capped = po.capped;
+    }
 
     unsigned k = Z.fi++ % NFG;
     if (!Z.fr[k].cb) {
@@ -463,24 +507,74 @@ static int zfg_frame(uint64_t serial, const int *crop, double period, uint64_t f
     }
     vka_barrier(cb);
 
-    int did_gen = 0;
-    if (ng > 0 && Z.seq > 0 && serial != Z.prev_serial) {
-        vka_zfg_img_t zp = {Z.in_ring[prev_slot]->img, Z.in_view[prev_slot], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.in_ring[prev_slot]->usage, Z.seq};
-        vka_zfg_img_t zc = {Z.in_ring[cur_slot]->img, Z.in_view[cur_slot], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.in_ring[cur_slot]->usage, Z.seq + 1};
-        vka_zfg_img_t zo = {Z.out->img, Z.out_view, VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.out->usage, 0};
-        if (Z.fr[k].qp && Z.q_reset && Z.q_ts) {
-            Z.q_reset(cb, Z.fr[k].qp, 0, 2);
-            Z.q_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, Z.fr[k].qp, 0);
+    int show_real = 1;
+    if (!frac_mode) {
+        if (ng > 0 && Z.seq > 0 && serial != Z.prev_serial) {
+            vka_zfg_img_t zp = {Z.in_ring[prev_slot]->img, Z.in_view[prev_slot], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.in_ring[prev_slot]->usage, Z.seq};
+            vka_zfg_img_t zc = {Z.in_ring[cur_slot]->img, Z.in_view[cur_slot], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.in_ring[cur_slot]->usage, Z.seq + 1};
+            vka_zfg_img_t zo = {Z.out[0]->img, Z.out_view[0], VK_IMAGE_LAYOUT_GENERAL, Z.out_fmt, e.width, e.height, Z.out[0]->usage, 0};
+            if (Z.fr[k].qp && Z.q_reset && Z.q_ts) {
+                Z.q_reset(cb, Z.fr[k].qp, 0, 2);
+                Z.q_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, Z.fr[k].qp, 0);
+            }
+            int did_gen = vka_zfg_interpolate(cb, (Z.ctx_seq++) % 6, &zp, &zc, 0.5f, &zo);
+            if (did_gen && Z.fr[k].qp && Z.q_ts) {
+                Z.q_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, Z.fr[k].qp, 1);
+                Z.fr[k].has_ts = 1;
+            }
+            if (!did_gen) { ng = 0; Z.stat_drop++; }
+        } else {
+            ng = 0;
         }
-        did_gen = vka_zfg_interpolate(cb, k, &zp, &zc, 0.5f, &zo);
-        if (did_gen && Z.fr[k].qp && Z.q_ts) {
-            Z.q_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, Z.fr[k].qp, 1);
-            Z.fr[k].has_ts = 1;
-        }
-        if (!did_gen) { ng = 0; Z.stat_drop++; }
     } else {
+        double t_now = mono_s();
+        double dt = (Z.last_real_t > 0.0) ? (t_now - Z.last_real_t) : period;
+        double T_out = Z.out_period;
         ng = 0;
+        if (Z.seq == 0 || serial == Z.prev_serial || Z.last_real_t <= 0.0 || dt <= 0.004 || dt > 0.12) {
+            Z.next_out_t = t_now + T_out;
+            show_real = 1;
+        } else {
+            Z.dt_ema = Z.dt_ema > 0.0 ? (Z.dt_ema * 0.7 + dt * 0.3) : dt;
+            if (Z.next_out_t < Z.last_real_t) Z.next_out_t = Z.last_real_t + T_out;
+            if (Z.next_out_t > t_now + T_out) Z.next_out_t = t_now;
+            show_real = 0;
+            vka_zfg_img_t zp = {Z.in_ring[prev_slot]->img, Z.in_view[prev_slot], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.in_ring[prev_slot]->usage, Z.seq};
+            vka_zfg_img_t zc = {Z.in_ring[cur_slot]->img, Z.in_view[cur_slot], VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, e.width, e.height, Z.in_ring[cur_slot]->usage, Z.seq + 1};
+            int ts_started = 0;
+            while (Z.next_out_t <= t_now + 0.0005 && ng < VKA_FG_MAX) {
+                double ph = (Z.next_out_t - Z.last_real_t) / dt;
+                if (ph >= 0.90) {
+                    show_real = 1;
+                    Z.next_out_t += T_out;
+                    break;
+                }
+                if (ph < 0.08) ph = 0.08;
+                vka_zfg_img_t zo = {Z.out[ng]->img, Z.out_view[ng], VK_IMAGE_LAYOUT_GENERAL, Z.out_fmt, e.width, e.height, Z.out[ng]->usage, 0};
+                if (!ts_started && Z.fr[k].qp && Z.q_reset && Z.q_ts) {
+                    Z.q_reset(cb, Z.fr[k].qp, 0, 2);
+                    Z.q_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, Z.fr[k].qp, 0);
+                    ts_started = 1;
+                }
+                if (vka_zfg_interpolate(cb, (Z.ctx_seq++) % 6, &zp, &zc, (float)ph, &zo)) {
+                    ng++;
+                } else {
+                    Z.stat_drop++;
+                    break;
+                }
+                Z.next_out_t += T_out;
+            }
+            if (ts_started && Z.fr[k].qp && Z.q_ts) {
+                Z.q_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, Z.fr[k].qp, 1);
+                Z.fr[k].has_ts = 1;
+            }
+            if (ng == 0 && !show_real) show_real = 1;
+        }
+        Z.last_real_t = t_now;
+        po.hold = T_out;
+        po.interval = Z.dt_ema > 0.0 ? Z.dt_ema : period;
     }
+    atomic_store(&g_show_real, show_real);
     vka_barrier(cb);
     vk.vkEndCommandBuffer(cb);
 
@@ -490,8 +584,9 @@ static int zfg_frame(uint64_t serial, const int *crop, double period, uint64_t f
                        .commandBufferCount = 1, .pCommandBuffers = &cb};
     pthread_mutex_lock(&V.qmu); VkResult r = vka_hung() ? VK_ERROR_DEVICE_LOST : vk.vkQueueSubmit(V.q, 1, &si, Z.fr[k].fence); pthread_mutex_unlock(&V.qmu);
     Z.fr[k].held = im;
-    if (r) { ng = 0; Z.stat_drop++; }
-    if (ng) { gen[0] = Z.out; *hold = po.hold; Z.stat_gen++; }
+    if (r) { ng = 0; Z.stat_drop++; atomic_store(&g_show_real, 1); }
+    for (size_t g = 0; g < ng; g++) { gen[g] = Z.out[g]; Z.stat_gen++; }
+    if (ng) *hold = po.hold;
     Z.stat_real++;
     Z.seq++;
     Z.in_idx = 1 - Z.in_idx;
@@ -499,7 +594,7 @@ static int zfg_frame(uint64_t serial, const int *crop, double period, uint64_t f
     Z.prev_ng = ng;
     vka_fps_fg_metrics(Z.gpu_ms_ema > 0.0 ? (float)Z.gpu_ms_ema : -1.0f, Z.stat_real, Z.stat_gen, Z.stat_drop);
 
-    int st2 = ng ? 1 : 2;
+    int st2 = (ng || (frac_mode && Z.seq > 1)) ? 1 : 2;
     static int was_capped;
     if (atomic_exchange(&g_state, st2) != st2 || (st2 == 2 && capped != was_capped)) {
         char why[96]; snprintf(why, sizeof why, "on, display %.0f Hz: no refresh left for generated frame", rns ? 1e9 / (double)rns : 0.0);
@@ -516,11 +611,12 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
                  double acq_s, double game_wait_s, vka_img **gen, double *hold, double *out_period) {   // PEANUTS(upstream-candidate)
     settings_init();
     *hold = 0; *out_period = 0;
-    int engine = atomic_load(&g_engine), mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow), zfg_mode = atomic_load(&g_zfg_mode);
+    atomic_store(&g_show_real, 1);
+    int engine = atomic_load(&g_engine), fg_mode = atomic_load(&g_fg_mode), mult = atomic_load(&g_mult), target = atomic_load(&g_target), flow = atomic_load(&g_flow), zfg_mode = atomic_load(&g_zfg_mode);
     if (engine == 0) {
         if (F.chain) { teardown(); VLOG("frame generation off"); }
 #ifdef NX_ZEROFG
-        if (Z.in_ring[0] || Z.out) { zfg_teardown(); VLOG("[mali-diag] fg: ZeroFG off"); }
+        if (Z.in_ring[0] || Z.out[0]) { zfg_teardown(); VLOG("[mali-diag] fg: ZeroFG off"); }
 #endif
         if (F.state >= 0) { atomic_store(&g_state, 0); reason("%s", "off"); }
         vka_fps_fg(F.state < 0 ? -1 : 0, 1);
@@ -530,13 +626,13 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (engine == 2) {
         if (F.chain) teardown();
 #ifdef NX_ZEROFG
-        return zfg_frame(serial, crop, period, fence, format, acq_s, game_wait_s, target, zfg_mode, gen, hold, out_period);
+        return zfg_frame(serial, crop, period, fence, format, acq_s, game_wait_s, fg_mode, mult, target, zfg_mode, gen, hold, out_period);
 #else
         atomic_store(&g_state, -1); reason("%s", "ZeroFG not in this build"); vka_fps_fg(-1, 1); return 0;
 #endif
     }
 #ifdef NX_ZEROFG
-    if (Z.in_ring[0] || Z.out) zfg_teardown();
+    if (Z.in_ring[0] || Z.out[0]) zfg_teardown();
 #endif
     if (!load()) { vka_fps_fg(-1, 1); return 0; }
     // The game's frame period is never shorter than the host's frame limit allows (hle_fpslock.c): a game that asks for interval 1 (16.7 ms) but is held to 30 fps has two

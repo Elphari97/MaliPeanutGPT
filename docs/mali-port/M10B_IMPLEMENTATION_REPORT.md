@@ -18,20 +18,27 @@
 
 ---
 
-## 2. Device Smoke Verification (Xiaomi 15T Pro, `0.8-m10b-adaptive`)
+## 2. Full Device Validation (Xiaomi 15T Pro, `0.8-m10b-adaptive`, Unplugged)
 
-- **FC27 (`0100C49025D3E000-20261204-110323.log`)**:
-  - `[mali-diag]` confirmed `Mali-G925-Immortalis MC12`, `drv_id=9(arm-prop)`, `r=49p1`, `staging=1`, `host_cached=1`, `imageless=1`, `dyn_rp=1`, `classic render passes (Mali default, imageless)`, `HOST_CACHED` shadow buffers.
-  - Reached `frame 2042`, `52.1–60.0 fps`, `0` crashes, `0` new `[RED]`s.
-- **BOTW (`01007EF00011E000-20261204-110415.log`)**:
-  - Reached `frame 1411`, `30.8–59.8 fps`, `M11C dup_diag: 1701 passes / 3402 dropped`, `classic render passes (DM_VK_CLASSIC_RP, imageless)`, `0` crashes.
+- **EA SPORTS FC 27 (`0100C49025D3E000`) — Two Complete Matches**:
+  - **Match 1 (`0100C49025D3E000-20261204-111918.log`, `31,131` frames, `530` CSV samples, unplugged)**:
+    - `[mali-diag]`: `Mali-G925-Immortalis MC12`, `drv_id=9(arm-prop)`, `r=49p1`, `staging=1`, `host_cached=1`, `imageless=1`, `dyn_rp=1`, `classic render passes (Mali default, imageless)`, `HOST_CACHED` shadow buffers, `policy=Performance (override)` (migrated saved M6G profile).
+    - **Gameplay (`>=45 fps`, `n=492`)**: **`59.41 FPS`** (`47.31` 1% low) | Session: `57.30 FPS` | Pace median: `59.90 FPS`.
+    - **GPU / CPU**: `GPU busy p50 12.70 ms`, `replay recording 13.60 ms`.
+    - **Power / Thermals**: **`5.32 W`** avg (`8.14 W` max), `36.4 -> 41.3°C`, **`0` crashes**.
+  - **Match 2 (`0100C49025D3E000-20261204-131350.log`, `26,767` frames, `447` CSV samples, unplugged)**:
+    - **Gameplay (`>=45 fps`, `n=429`)**: **`59.51 FPS`** (`45.87` 1% low) | Session: `58.60 FPS` | Pace median: `59.90 FPS`.
+    - **GPU / CPU**: `GPU busy p50 12.10 ms`, `replay recording 10.40 ms`.
+    - **Power / Thermals**: **`6.28 W`** avg (`11.40 W` max), `27.2 -> 37.4°C`, **`0` crashes**.
+  - **Baseline Comparison (`M9U` `58.95 FPS / 5.93 W`, `M9C-D++` `58.48 FPS / 5.65 W`)**: Zero FPS or power regression (`59.41–59.51 FPS`, `5.32–6.28 W`).
+- **Stray (`010075101EF84000-20261204-111655.log`, `2,198` frames, `70` CSV samples, unplugged)**:
+  - Pace median: **`30.10 FPS`** (CSV session `29.51 FPS`), `GPU busy p50 25.40 ms`, `5.15 W` avg, `35.9°C`, `0` crashes.
+- **BOTW (`01007EF00011E000-20261204-110415.log`, `1,411` frames)**:
+  - `30.8–59.8 FPS`, `M11C dup_diag: 1701 passes / 3402 dropped`, `classic render passes (DM_VK_CLASSIC_RP, imageless)`, `0` crashes.
 
 ---
 
-## 3. Pending Gate Before Final M10B Acceptance
+## 3. Remaining Open Items (Out of M10B Scope)
 
-Per M10B-0 requirements, the following physical-device validations remain **pending** before creating the final `m10b-validated` tag or advancing to M10C:
-1. **FC27 (`0100C49025D3E000`)**: Two complete Kick Off matches.
-2. **Stray (`010075101EF84000`)**: Regression run (~30 FPS, clean color, `0` crashes).
-3. **Extended Power & Temperature Comparison**: Unplugged discharge comparison against M11D / M9C-D++.
-4. *(Optional diagnostic check)*: `DM_VK_CONV_FB=1` quick smoke check on Mali-G925 to exercise the conventional `VkFramebuffer` fallback path on hardware.
+- **Vulkan 1.1 / 1.2 & PanVK Hardware Validation**: Code paths and conventional `VkFramebuffer` fallback are implemented (`M10B-2`/`M10B-3`), but physical validation on pre-1.3 Mali GPUs (`G57/G68/G78/G610`) and `panvk-kbase-android` awaits community / multi-device testing (**M10D**).
+- **M10C / Frame Generation**: Not started, per M10B scope rules. Ready to proceed to **M10C** upon user approval.

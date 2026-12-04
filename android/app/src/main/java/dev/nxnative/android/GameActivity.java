@@ -760,13 +760,28 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String ts = Prefs.gpuTs(this, id);   // Game settings › GPU timing; unset: the profile's gpu_timestamps (a DM_NVN_GPU_TS line of env.txt or the game's own lines comes later and wins)
         if (ts != null) env.add("DM_NVN_GPU_TS=" + ts);
         int mb = Prefs.maliBackend(this, id);
-        env.addAll(Prefs.maliBackendEnv(mb));   // Compatibility Lab: Basic Mali / FlowState / M6G (env.txt / game env comes later and wins)
-        env.add("DM_VK_MALI_BC_DECODE=" + Prefs.bcnDecoder(this, id));
-        env.add("DM_VK_MALI_BC_ALIAS=" + (Prefs.bcnAlias(this, id) ? 1 : 0));
-        env.add("DM_VK_MALI_TEX_OUTPUT=" + Prefs.texOutput(this, id));
+        int bcd = Prefs.bcnDecoder(this, id);
+        boolean bca = Prefs.bcnAlias(this, id);
+        int texOut = Prefs.texOutput(this, id);
+        env.addAll(Prefs.maliBackendEnv(mb));   // Compatibility Lab: Compatibility / Balanced / Performance / Auto (env.txt / game env comes later and wins)
+        env.add("DM_VK_MALI_BC_DECODE=" + bcd);
+        env.add("DM_VK_MALI_BC_ALIAS=" + (bca ? 1 : 0));
+        env.add("DM_VK_MALI_TEX_OUTPUT=" + texOut);
+        env.add("DM_VK_MALI_UI_REQ=pol=" + mb + ",bc=" + bcd + ",alias=" + (bca ? 1 : 0) + ",tex=" + texOut);
+        String extraEnv = Prefs.gameEnv(this, id);
+        boolean hasExtraOvr = false;
+        for (String ln : extraEnv.split("\n")) {
+            String t = ln.trim();
+            if (t.startsWith("DM_VK_MALI_") || t.startsWith("DM_VK_CLASSIC_RP=") || t.startsWith("DM_VK_CONV_FB=")) {
+                hasExtraOvr = true; break;
+            }
+        }
+        env.add("DM_VK_MALI_OVR_SRC=" + (hasExtraOvr ? "extra_env" : "none"));
         float reqScale = ResScale.hidden(id) ? 1.0f : (ResScale.quarters(this, id) / 4.0f);
         String affTag = CpuAffinity.shortTag(this, id);
-        android.util.Log.i("nxnative", "mali-config: title=" + id + " backend=" + Prefs.MALI_BACKENDS[mb] + " requestedFpsCap=" + cap + " requestedScale=" + reqScale + " affinity=" + affTag);
+        android.util.Log.i("nxnative", "mali-config: title=" + id + " backend=" + Prefs.MALI_BACKENDS[mb] + " bc=" + Prefs.BCN_DECODERS[bcd]
+                + " alias=" + (bca ? 1 : 0) + " texOut=" + Prefs.TEX_OUTPUTS[texOut] + " extraOvr=" + hasExtraOvr
+                + " requestedFpsCap=" + cap + " requestedScale=" + reqScale + " affinity=" + affTag);
         if (stats != null) {
             stats.setRuntimeContext(reqScale, affTag, Prefs.MALI_BACKENDS[mb]);
             if (overlayOn() && Prefs.overlayItem(this, "power")) stats.powerMon.startCsv(this, id);

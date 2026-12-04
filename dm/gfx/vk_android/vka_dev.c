@@ -659,7 +659,24 @@ static int init_once(void) {
             }
         }
         static const char *const k_pol_names[3] = {"Compatibility", "Balanced", "Performance"};
-        VLOG("[mali-diag] policy=%s (%s)", k_pol_names[V.mali_policy], V.mali_policy_auto ? "auto" : "override");
+        int req_pol = -1, req_bc = -1, req_alias = -1, req_tex = -1;
+        const char *ui_req = getenv("DM_VK_MALI_UI_REQ");
+        if (ui_req) sscanf(ui_req, "pol=%d,bc=%d,alias=%d,tex=%d", &req_pol, &req_bc, &req_alias, &req_tex);
+        const char *ovr_src = getenv("DM_VK_MALI_OVR_SRC");
+        if (!ovr_src || !*ovr_src) ovr_src = "none";
+        int eff_bc = VKA_ENV("DM_VK_MALI_BC_DECODE", 0);
+        int eff_alias = VKA_ENV("DM_VK_MALI_BC_ALIAS", 0) != 0;
+        int eff_tex = VKA_ENV("DM_VK_MALI_TEX_OUTPUT", 0);
+        extern int vka_astc_gpu_supported(void);
+        extern int vka_classic_rp(void);
+        int astc_avail = vka_astc_gpu_supported();
+        int astc_active = (eff_tex == 1 && astc_avail && V.mali_staging);
+        const char *astc_fb = (eff_tex <= 0) ? "off" : !V.mali_staging ? "no_mali_staging" : !V.astc_ldr ? "no_astc_ldr" : !(V.astc_caps & VKA_ASTC_4X4) ? "no_astc_4x4" : !V.push_desc ? "no_push_desc" : (eff_tex > 1) ? "unsupported_block_size" : "none";
+        int crp = vka_classic_rp();
+        int conv_fb = crp && (!V.imageless || VKA_ENV("DM_VK_CONV_FB", 0));
+        VLOG("[mali-diag] policy=%s (%s) req_pol=%d ovr_src=%s", k_pol_names[V.mali_policy], V.mali_policy_auto ? "auto" : "override", req_pol, ovr_src);
+        VLOG("[mali-diag] effective: bc_req=%d bc_eff=%d alias_req=%d alias_eff=%d tex_req=%d tex_eff=%d astc_avail=%d astc_active=%d astc_fb=%s classic_rp=%d conv_fb=%d",
+             req_bc, eff_bc, req_alias, eff_alias, req_tex, eff_tex, astc_avail, astc_active, astc_fb, crp, conv_fb);
         VLOG("[mali-diag] gpu=\"%s\" vendor=%#x device=%#x api=%u.%u.%u drv_id=%d(%s) drv_ver=%#x r=%dp%d info=\"%s\"",
              V.props.deviceName, V.drv.vendor_id, V.drv.device_id,
              VK_API_VERSION_MAJOR(V.drv.api_version), VK_API_VERSION_MINOR(V.drv.api_version), VK_API_VERSION_PATCH(V.drv.api_version),

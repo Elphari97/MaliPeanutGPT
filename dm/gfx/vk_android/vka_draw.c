@@ -435,7 +435,7 @@ static fbatt fb_att(const vka_img *im, uint32_t lv, uint32_t nl, VkFormat view) 
 // M10B-2: Conventional VkFramebuffer fallback when !V.imageless (or DM_VK_CONV_FB=1 for testing).
 typedef struct { VkRenderPass rp; uint32_t w, h, layers, na; VkImageView views[9]; } cfbkey;
 typedef struct { cfbkey k; VkFramebuffer fb; uint64_t h; int used; } cfbent;
-static cfbent *g_cfbc; static uint32_t g_cfbcap, g_cfbn;
+static cfbent *g_cfbc; static uint32_t g_cfbcap, g_cfbn, g_cfbtomb;
 static pthread_mutex_t g_cfbmu = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t cfb_hash(const cfbkey *k) { uint64_t h = 1469598103934665603ull; const uint8_t *p = (const uint8_t *)k; for (size_t i = 0; i < sizeof *k; i++) { h ^= p[i]; h *= 1099511628211ull; } return h; }
 static VkFramebuffer fb_obtain_conv(VkRenderPass rp, const VkImageView *views, uint32_t na, uint32_t w, uint32_t h, uint32_t layers) {
@@ -447,17 +447,18 @@ static VkFramebuffer fb_obtain_conv(VkRenderPass rp, const VkImageView *views, u
     for (uint32_t i = 0; i < g_cfbcap; i++) {
         uint32_t idx = (uint32_t)(hv + i) & (g_cfbcap - 1);
         if (!g_cfbc[idx].used) break;
-        if (g_cfbc[idx].h == hv && !memcmp(&g_cfbc[idx].k, &k, sizeof k)) {
+        if (g_cfbc[idx].used == 1 && g_cfbc[idx].h == hv && !memcmp(&g_cfbc[idx].k, &k, sizeof k)) {
             VkFramebuffer fb = g_cfbc[idx].fb; pthread_mutex_unlock(&g_cfbmu); return fb;
         }
     }
-    if (2 * (g_cfbn + 1) > g_cfbcap) {
-        uint32_t nc = g_cfbcap ? 2 * g_cfbcap : 1024; cfbent *n = calloc(nc, sizeof *n);
+    if (2 * (g_cfbn + g_cfbtomb + 1) > g_cfbcap) {
+        uint32_t nc = g_cfbcap ? (2 * (g_cfbn + 1) > g_cfbcap ? 2 * g_cfbcap : g_cfbcap) : 1024;
+        cfbent *n = calloc(nc, sizeof *n);
         if (!n) { pthread_mutex_unlock(&g_cfbmu); VRED_ONCE("conv framebuffer table: out of memory"); return VK_NULL_HANDLE; }
         for (uint32_t i = 0; i < g_cfbcap; i++) if (g_cfbc[i].used == 1) {
             uint32_t j = (uint32_t)g_cfbc[i].h & (nc - 1); while (n[j].used) j = (j + 1) & (nc - 1); n[j] = g_cfbc[i];
         }
-        free(g_cfbc); g_cfbc = n; g_cfbcap = nc;
+        free(g_cfbc); g_cfbc = n; g_cfbcap = nc; g_cfbtomb = 0;
     }
     VkFramebufferCreateInfo ci = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = na, .pAttachments = views,
                                   .width = w, .height = h, .layers = layers};
@@ -465,6 +466,7 @@ static VkFramebuffer fb_obtain_conv(VkRenderPass rp, const VkImageView *views, u
     if (e) { pthread_mutex_unlock(&g_cfbmu); VRED_ONCE("vkCreateFramebuffer(conv) %d", e); return VK_NULL_HANDLE; }
     uint32_t j = (uint32_t)hv & (g_cfbcap - 1);
     while (g_cfbc[j].used == 1) j = (j + 1) & (g_cfbcap - 1);
+    if (g_cfbc[j].used == 2) g_cfbtomb--;
     g_cfbc[j].k = k; g_cfbc[j].h = hv; g_cfbc[j].fb = fb; g_cfbc[j].used = 1; g_cfbn++;
     pthread_mutex_unlock(&g_cfbmu);
     return fb;
@@ -479,7 +481,7 @@ void vka_fb_forget_view(VkImageView v) {
                 vk.vkDestroyFramebuffer(V.dev, g_cfbc[i].fb, NULL);
                 g_cfbc[i].fb = VK_NULL_HANDLE;
                 g_cfbc[i].used = 2;   // tombstone
-                g_cfbn--;
+                g_cfbn--; g_cfbtomb++;
                 break;
             }
         }

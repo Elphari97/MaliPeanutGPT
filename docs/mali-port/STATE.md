@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-04` (M10U integrated Peanuts Native `v0.1.11-1` [`663e598b`] on `m10u-upstream-0111` [`f10d5cee`]; APK `MaliPeanutGPT-0.8-m10u-0111-debug.apk` SHA-256 `718950EB...` verified `153/153` PASS; FC27 & BOTW smoke runs clean on Xiaomi 15T Pro, `0` crashes; M10A architecture audit unaffected — see `M10U_UPSTREAM_REPORT.md`).
+Last verified: `2026-12-04` (M10B-0..4 implemented on `m10-operation-legacy` [`2af4a209`]; APK `MaliPeanutGPT-0.8-m10b-adaptive-debug.apk` SHA-256 `1D683FC2...` verified `153/153` PASS; FC27 & BOTW smoke tests clean with `[mali-diag]` + `HOST_CACHED` + `Classic RP`; pending 2-match FC27, Stray, and extended power/temp validation before final `m10b-validated` tag — see `M10B_IMPLEMENTATION_REPORT.md`).
 
 ## 1. Git & Workspace Verification
 

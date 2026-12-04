@@ -1113,9 +1113,9 @@ static int present_one(const pq_item *it) {
         // as in vka_fg_frame: a game on the host's 120 Hz tick held to 60 fps declares 8.3 ms, went out untimed and landed 1 and 3 refreshes apart. The lines below
         // remain for frame generation, for periods that are no whole number of refreshes, and until the grid is measured
         uint64_t grid = 0;
-        if (!g_fg_on && it->ticket && g_panel.period && VKA_ENV("DM_VK_PRESENT_GRID", 1)) {
+        if ((it->ticket || (g_fg_on && VKA_ENV("DM_VK_FG_GRID", 1))) && g_panel.period && VKA_ENV("DM_VK_PRESENT_GRID", 1)) {
             int nxhost_fps_limit_get(void) __attribute__((weak));
-            int lim = &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0, late = 0; uint64_t per = period;
+            int lim = !g_fg_on && &nxhost_fps_limit_get ? nxhost_fps_limit_get() : 0, late = 0; uint64_t per = period;
             if (lim > 0 && per < 1000000000ull / (uint64_t)lim) per = 1000000000ull / (uint64_t)lim;
             // PEANUTS(upstream-candidate): honor the compositor queue deadline, not merely a future desired-present timestamp.
             uint64_t lead = VKA_ENV("DM_VK_PRESENT_DEADLINE", 1) ? atomic_load_explicit(&g_presentation_deadline, memory_order_relaxed) : 0;

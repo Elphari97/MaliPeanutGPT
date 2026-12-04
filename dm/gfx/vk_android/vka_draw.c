@@ -341,15 +341,19 @@ static int rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) {
 // a render pass with an imageless framebuffer takes ~1.5 us (a Vulkan micro-benchmark on the same device). Render passes and framebuffers are made once per shape and kept (by targets' formats,
 // loads and clears; by each attachment's image flags, usage, size and view formats); every attachment stays in GENERAL as before. Pipelines are made against a render
 // pass of the same formats (vka_rp_compat: Vulkan's compatibility ignores loads and clears); graphics pipeline libraries take the same render pass (vka_pso.c gpl_link). Restart only
-int vka_classic_rp(void) {   // decided once, after the device is made (V.imageless): pipelines and passes must agree for the whole run
+int vka_classic_rp(void) {   // decided once, after the device is made: pipelines and passes must agree for the whole run
     static int on = -1;
     if (on < 0 && V.dev) {
         const char *e = getenv("DM_VK_CLASSIC_RP");
         int def = (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.mali_staging) ? 1 : 0;   // PEANUTS: Mali r49p1 dynamic rendering produces non-deterministic NaN/corruption in BOTW after pause/menu transitions
         int want = (e && *e) ? (atoi(e) != 0) : def;
-        on = want && V.imageless;
-        if (on) VLOG("classic render passes (%s)", (e && *e) ? "DM_VK_CLASSIC_RP" : "Mali default");
-        else if (want) VRED("classic render passes (DM_VK_CLASSIC_RP) need imagelessFramebuffer, which this device lacks: dynamic rendering");
+        if (!V.dyn_rp && !want) {
+            VLOG("classic render passes: forced on because device lacks dynamicRendering");
+            want = 1;
+        }
+        on = want;
+        if (on) VLOG("classic render passes (%s, %s)", (e && *e) ? "DM_VK_CLASSIC_RP" : "Mali default",
+                     V.imageless ? "imageless" : "conventional VkFramebuffer");
     }
     return on > 0;
 }
@@ -427,6 +431,60 @@ static fbatt fb_att(const vka_img *im, uint32_t lv, uint32_t nl, VkFormat view) 
     a.w = im->w >> lv ? im->w >> lv : 1; a.h = im->h >> lv ? im->h >> lv : 1; a.nl = nl;
     if (im->nvf) { a.nvf = im->nvf; memcpy(a.vf, im->vf, sizeof a.vf); } else { a.nvf = 1; a.vf[0] = view; }
     return a;
+}
+// M10B-2: Conventional VkFramebuffer fallback when !V.imageless (or DM_VK_CONV_FB=1 for testing).
+typedef struct { VkRenderPass rp; uint32_t w, h, layers, na; VkImageView views[9]; } cfbkey;
+typedef struct { cfbkey k; VkFramebuffer fb; uint64_t h; int used; } cfbent;
+static cfbent *g_cfbc; static uint32_t g_cfbcap, g_cfbn;
+static pthread_mutex_t g_cfbmu = PTHREAD_MUTEX_INITIALIZER;
+static uint64_t cfb_hash(const cfbkey *k) { uint64_t h = 1469598103934665603ull; const uint8_t *p = (const uint8_t *)k; for (size_t i = 0; i < sizeof *k; i++) { h ^= p[i]; h *= 1099511628211ull; } return h; }
+static VkFramebuffer fb_obtain_conv(VkRenderPass rp, const VkImageView *views, uint32_t na, uint32_t w, uint32_t h, uint32_t layers) {
+    cfbkey k; memset(&k, 0, sizeof k);
+    k.rp = rp; k.w = w; k.h = h; k.layers = layers; k.na = na;
+    if (na) memcpy(k.views, views, na * sizeof *views);
+    uint64_t hv = cfb_hash(&k);
+    pthread_mutex_lock(&g_cfbmu);
+    for (uint32_t i = 0; i < g_cfbcap; i++) {
+        uint32_t idx = (uint32_t)(hv + i) & (g_cfbcap - 1);
+        if (!g_cfbc[idx].used) break;
+        if (g_cfbc[idx].h == hv && !memcmp(&g_cfbc[idx].k, &k, sizeof k)) {
+            VkFramebuffer fb = g_cfbc[idx].fb; pthread_mutex_unlock(&g_cfbmu); return fb;
+        }
+    }
+    if (2 * (g_cfbn + 1) > g_cfbcap) {
+        uint32_t nc = g_cfbcap ? 2 * g_cfbcap : 1024; cfbent *n = calloc(nc, sizeof *n);
+        if (!n) { pthread_mutex_unlock(&g_cfbmu); VRED_ONCE("conv framebuffer table: out of memory"); return VK_NULL_HANDLE; }
+        for (uint32_t i = 0; i < g_cfbcap; i++) if (g_cfbc[i].used == 1) {
+            uint32_t j = (uint32_t)g_cfbc[i].h & (nc - 1); while (n[j].used) j = (j + 1) & (nc - 1); n[j] = g_cfbc[i];
+        }
+        free(g_cfbc); g_cfbc = n; g_cfbcap = nc;
+    }
+    VkFramebufferCreateInfo ci = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = rp, .attachmentCount = na, .pAttachments = views,
+                                  .width = w, .height = h, .layers = layers};
+    VkFramebuffer fb = VK_NULL_HANDLE; VkResult e = vk.vkCreateFramebuffer(V.dev, &ci, NULL, &fb);
+    if (e) { pthread_mutex_unlock(&g_cfbmu); VRED_ONCE("vkCreateFramebuffer(conv) %d", e); return VK_NULL_HANDLE; }
+    uint32_t j = (uint32_t)hv & (g_cfbcap - 1);
+    while (g_cfbc[j].used == 1) j = (j + 1) & (g_cfbcap - 1);
+    g_cfbc[j].k = k; g_cfbc[j].h = hv; g_cfbc[j].fb = fb; g_cfbc[j].used = 1; g_cfbn++;
+    pthread_mutex_unlock(&g_cfbmu);
+    return fb;
+}
+void vka_fb_forget_view(VkImageView v) {
+    if (!v || !V.dev) return;
+    pthread_mutex_lock(&g_cfbmu);
+    for (uint32_t i = 0; i < g_cfbcap; i++) {
+        if (g_cfbc[i].used != 1) continue;
+        for (uint32_t a = 0; a < g_cfbc[i].k.na; a++) {
+            if (g_cfbc[i].k.views[a] == v) {
+                vk.vkDestroyFramebuffer(V.dev, g_cfbc[i].fb, NULL);
+                g_cfbc[i].fb = VK_NULL_HANDLE;
+                g_cfbc[i].used = 2;   // tombstone
+                g_cfbn--;
+                break;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_cfbmu);
 }
 static void bcrt_flush(void);   // block-compressed render targets (below)
 // DM_VK_PARTLOG: the depth state of the draws into a depth target in the part in progress, logged with the part's end (vka_rp_zstats); DM_VK_ZLOG=1 also logs each draw of a
@@ -989,12 +1047,21 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
             cv[na].depthStencil.depth = da.clearValue.depthStencil.depth; cv[na++].depthStencil.stencil = sa.clearValue.depthStencil.stencil;
         }
         VkRenderPass rp = rp_obtain(&k);
-        fk.rp = rp; fk.w = w; fk.h = h; fk.layers = layers; fk.na = na;
-        VkFramebuffer fb = rp ? fb_obtain(&fk) : VK_NULL_HANDLE;   // (none only when the driver refused one: the pass falls back to dynamic rendering, logged red)
-        if (fb) {
-            VkRenderPassAttachmentBeginInfo ab = {VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO, NULL, na, views};
-            VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .pNext = na ? &ab : NULL, .renderPass = rp, .framebuffer = fb, .renderArea = R.area, .clearValueCount = na, .pClearValues = cv};
-            vk.vkCmdBeginRenderPass(g_cb, &rb, VK_SUBPASS_CONTENTS_INLINE); R.classic = 1;
+        int use_imageless = V.imageless && !VKA_ENV("DM_VK_CONV_FB", 0);
+        if (use_imageless) {
+            fk.rp = rp; fk.w = w; fk.h = h; fk.layers = layers; fk.na = na;
+            VkFramebuffer fb = rp ? fb_obtain(&fk) : VK_NULL_HANDLE;
+            if (fb) {
+                VkRenderPassAttachmentBeginInfo ab = {VK_STRUCTURE_TYPE_RENDER_PASS_ATTACHMENT_BEGIN_INFO, NULL, na, views};
+                VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .pNext = na ? &ab : NULL, .renderPass = rp, .framebuffer = fb, .renderArea = R.area, .clearValueCount = na, .pClearValues = cv};
+                vk.vkCmdBeginRenderPass(g_cb, &rb, VK_SUBPASS_CONTENTS_INLINE); R.classic = 1;
+            }
+        } else if (rp) {
+            VkFramebuffer fb = fb_obtain_conv(rp, views, na, w, h, layers);
+            if (fb) {
+                VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = rp, .framebuffer = fb, .renderArea = R.area, .clearValueCount = na, .pClearValues = cv};
+                vk.vkCmdBeginRenderPass(g_cb, &rb, VK_SUBPASS_CONTENTS_INLINE); R.classic = 1;
+            }
         }
     }
     if (dp) {   // DM_VK_XP_TS bit 4, narrowed by DM_VK_XP_TS_SEL (experiment): 1 only when the depth image differs from the last depth pass's, 2 only with a depth clear

@@ -330,6 +330,21 @@ final class GameSettings {
         advanced.add(new Ui.Setting(a, "🗜️", "Texture Output", v -> texOutput(a, g, again))
                 .value(Prefs.TEX_OUTPUTS[Prefs.texOutput(a, id)])
                 .note("ASTC texture compression may reduce GPU memory usage and texture bandwidth. Experimental; compatibility and performance may vary by game and driver.").chevron(a));
+        int fgEng = Prefs.fgEngine(a, id);
+        String fgDesc = fgEng == Prefs.FG_ZEROFG
+                ? "ZeroFG x2 (Experimental): generates 1 intermediate frame between real frames (30->60 FPS). Multiplier: x2. Base FPS: "
+                  + Prefs.FG_BASE_FPS_LABELS[Prefs.fgBaseFpsIdx(a, id)] + " | Quality: " + Prefs.ZFG_MODES[Prefs.zfgMode(a, id)]
+                : fgEng == Prefs.FG_LSFG
+                ? "LSFG: Lossless Scaling frame generation (requires Lossless.dll and null descriptors)."
+                : "Frame Generation is OFF (native presentation). Tap to select OFF, LSFG, or ZeroFG x2.";
+        advanced.add(new Ui.Setting(a, "🎞️", "Frame Generation", v -> frameGenDialog(a, g, again))
+                .value(Prefs.FG_ENGINES[fgEng] + (fgEng == Prefs.FG_ZEROFG ? " · x2" : ""))
+                .note(fgDesc).chevron(a));
+        if (fgEng != Prefs.FG_OFF) {
+            advanced.add(new Ui.Setting(a, "📊", "Frame Generation HUD", null)
+                    .toggle(a, Prefs.fgHud(a, id), (b, on) -> Prefs.fgHud(a, id, on))
+                    .says("Compact FG HUD (REAL / GEN / OUT / FG ms / PWR / TEMP)", "Standard overlay"));
+        }
         advanced.add(new Ui.Setting(a, "⏲️", "GPU timing", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("What the game's GPU timestamps measure: per segment lets its dynamic resolution see the real GPU time").chevron(a));
         // Speed-ups that pay off most on Qualcomm's driver (fewer draws for the GPU, less CPU a render pass); off by default (with either on, a tester lost the GPU on Adreno 830
         // with Turnip in 1-2 of 5 starts: open), each one can be turned on alone
@@ -725,6 +740,78 @@ final class GameSettings {
         });
         Ui.add(box, rg, 8);
         d[0] = Ui.sheet(a, "Texture Output · " + g.name, box).setNegativeButton("Cancel", null).show();
+    }
+
+    private static void frameGenDialog(MainActivity a, Game g, Runnable done) {
+        String id = g.titleId;
+        java.util.Map<String, String> f = Prefs.facts(a, Recommend.SYSTEM);
+        String apiStr = f.get("vulkan.apiVersion");
+        boolean vk13Ok = apiStr == null || !apiStr.startsWith("1.0.") && !apiStr.startsWith("1.1.") && !apiStr.startsWith("1.2.");
+        boolean nullDescOk = !"0".equals(f.get("feature.nullDescriptor"));
+
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(Ui.small(a, "Per-game Frame Generation (takes effect on next launch). Native 60 FPS remains the primary target; ZeroFG x2 is experimental."));
+
+        TextView engHdr = Ui.small(a, "Engine (Multiplier: x2)");
+        engHdr.setPadding(0, 12, 0, 4);
+        box.addView(engHdr);
+        android.widget.RadioGroup rgEng = new android.widget.RadioGroup(a);
+        for (int k = 0; k < Prefs.FG_ENGINES.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            String label = Prefs.FG_ENGINES[k];
+            if (k == Prefs.FG_LSFG && !nullDescOk) {
+                label += " (Unavailable: no nullDescriptor)";
+                rb.setEnabled(false);
+            } else if (k == Prefs.FG_ZEROFG && !vk13Ok) {
+                label += " (Unavailable: requires Vulkan 1.3)";
+                rb.setEnabled(false);
+            }
+            rb.setText(label);
+            rb.setId(k + 1);
+            rgEng.addView(rb);
+        }
+        rgEng.check(Prefs.fgEngine(a, id) + 1);
+        box.addView(rgEng);
+
+        TextView baseHdr = Ui.small(a, "Base FPS (ZeroFG x2 target input)");
+        baseHdr.setPadding(0, 12, 0, 4);
+        box.addView(baseHdr);
+        android.widget.RadioGroup rgBase = new android.widget.RadioGroup(a);
+        for (int k = 0; k < Prefs.FG_BASE_FPS_LABELS.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText(Prefs.FG_BASE_FPS_LABELS[k]);
+            rb.setId(100 + k);
+            rgBase.addView(rb);
+        }
+        rgBase.check(100 + Prefs.fgBaseFpsIdx(a, id));
+        box.addView(rgBase);
+
+        TextView zHdr = Ui.small(a, "ZeroFG Quality Mode");
+        zHdr.setPadding(0, 12, 0, 4);
+        box.addView(zHdr);
+        android.widget.RadioGroup rgMode = new android.widget.RadioGroup(a);
+        for (int k = 0; k < Prefs.ZFG_MODES.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText(Prefs.ZFG_MODES[k]);
+            rb.setId(200 + k);
+            rgMode.addView(rb);
+        }
+        rgMode.check(200 + Prefs.zfgMode(a, id));
+        box.addView(rgMode);
+
+        AlertDialog d = Ui.sheet(a, "Frame Generation · " + g.name, box)
+                .setPositiveButton("Apply", (dlg, w) -> {
+                    int eng = rgEng.getCheckedRadioButtonId() - 1;
+                    int baseIdx = rgBase.getCheckedRadioButtonId() - 100;
+                    int zmode = rgMode.getCheckedRadioButtonId() - 200;
+                    if (eng >= 0) Prefs.fgEngine(a, id, eng);
+                    if (baseIdx >= 0) Prefs.fgBaseFpsIdx(a, id, baseIdx);
+                    if (zmode >= 0) Prefs.zfgMode(a, id, zmode);
+                    done.run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     /** The pack's scene_res rows (Pack.scenes), empty without a pack or from one that cannot be read */

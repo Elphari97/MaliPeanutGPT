@@ -682,6 +682,51 @@ final class Prefs {
         of(c).edit().putInt(gameKey("tex_output", titleId), v).commit();
     }
 
+    // F1F: Per-game Frame Generation (0=OFF default, 1=LSFG, 2=ZeroFG Experimental)
+    static final int FG_OFF = 0, FG_LSFG = 1, FG_ZEROFG = 2;
+    static final String[] FG_ENGINES = {"OFF (Default)", "LSFG", "ZeroFG (Experimental)"};
+    static boolean hasFgEngine(Context c, String titleId) {
+        return of(c).contains(gameKey("fg_engine", titleId));
+    }
+    static int fgEngine(Context c, String titleId) {
+        String k = gameKey("fg_engine", titleId);
+        if (!of(c).contains(k)) return Lsfg.on(c) ? FG_LSFG : FG_OFF;
+        int v = of(c).getInt(k, FG_OFF);
+        return v >= 0 && v < FG_ENGINES.length ? v : FG_OFF;
+    }
+    static void fgEngine(Context c, String titleId, int engine) {
+        int v = engine >= 0 && engine < FG_ENGINES.length ? engine : FG_OFF;
+        of(c).edit().putInt(gameKey("fg_engine", titleId), v).commit();
+    }
+
+    static final String[] FG_BASE_FPS_LABELS = {"Auto", "30 FPS", "60 FPS"};
+    static final int[] FG_BASE_FPS_VALS = {0, 30, 60};
+    static int fgBaseFpsIdx(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("fg_base_fps", titleId), 0);
+        return v >= 0 && v < FG_BASE_FPS_VALS.length ? v : 0;
+    }
+    static void fgBaseFpsIdx(Context c, String titleId, int idx) {
+        int v = idx >= 0 && idx < FG_BASE_FPS_VALS.length ? idx : 0;
+        of(c).edit().putInt(gameKey("fg_base_fps", titleId), v).commit();
+    }
+
+    static final String[] ZFG_MODES = {"ReallyZero (Fast)", "Zero Light", "Zero Full"};
+    static int zfgMode(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("zfg_mode", titleId), 0);
+        return v >= 0 && v < ZFG_MODES.length ? v : 0;
+    }
+    static void zfgMode(Context c, String titleId, int mode) {
+        int v = mode >= 0 && mode < ZFG_MODES.length ? mode : 0;
+        of(c).edit().putInt(gameKey("zfg_mode", titleId), v).commit();
+    }
+
+    static boolean fgHud(Context c, String titleId) {
+        return of(c).getBoolean(gameKey("fg_hud", titleId), false);
+    }
+    static void fgHud(Context c, String titleId, boolean on) {
+        of(c).edit().putBoolean(gameKey("fg_hud", titleId), on).commit();
+    }
+
     /** Whether the launcher takes the adb control commands of the intents that start it (AdbControl: add a game, start Prepare, install or pick a GPU driver, export or
      *  import a pack; android/TESTING.md): a test build always; a play or release build only while Settings › Help › ADB control (debug) is on, off by default */
     // PEANUTS: the Peanuts Native release counts as a release here too. It is built with -PnxApp=peanuts, which made it a "test build" for this gate: its exported

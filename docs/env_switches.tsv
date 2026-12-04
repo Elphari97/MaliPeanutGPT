@@ -144,6 +144,8 @@ DM_LINK_VTICK	switch	`0` keeps the system's display-link rate on 144 or 165 Hz M
 DM_LOADHASH	diagnostic	`=1` logs an address-independent SHA-256 per module after loading
 DM_LONGFRAME	diagnostic	`0` turns off the long-frame log (on by default), a line for a frame over 20 ms or with GPU time over 16.7 ms that is clearly above recent frames
 DM_LONGFRAME_THREADS	diagnostic	`=<ms>` (Android, 250; `0` off, restart): a sampler thread reads every thread's run time that often, and a `[longframe]` line of a frame of 100 ms or more names the 3 busiest threads since the frame began
+DM_FG_ENGINE	switch	`0|1|2` (Android, live, default 0) Frame generation engine: `0` OFF (default), `1` LSFG, `2` ZeroFG x2 (Experimental); unset falls back to `DM_LSFG`
+DM_FG_HUD	switch	`0|1` (Android, live, default 0) Compact Frame Generation HUD diagnostic lines (REAL / GEN / OUT / FG GPU ms / PWR / TEMP)
 DM_LSFG	switch	`1` / `0` (Android, live, default 0) Lossless Scaling frame generation on or off; the launcher sets it from its Frame generation setting, `env.txt` overrides it; needs `DM_LSFG_DLL`
 DM_LSFG_DLL	path	`=<file>` (Android, restart) the `Lossless.dll` frame generation loads its shaders from; the launcher sets it to its private copy; unset: frame generation is unavailable
 DM_LSFG_DUMP	switch	`=<n>` (live; set another value to dump again) the next n game frames that generate write the frame generation chain's images (inputs, flow input, motion fields) and their generated frames as PNGs into the DM_CTL folder, `lsfg-<count>-<name>.png`; each dump holds the present (diagnostic)
@@ -886,6 +888,8 @@ DM_XCODE_DERIVED_DATA	path	Xcode derived data folder for `build_ipa.sh` (default
 DM_XCODE_PROJECT_DIR	path	Folder of the per-game Xcode project that `build_ipa.sh --prepare-xcode` makes (default `$W/xcode`); the NSP script sets it
 DM_XV_FILE	path	File where the attachment validity ledger keeps the keys it disabled after a violation, read at the next launch
 DM_YIELD_BACKOFF	switch	`0` turns off the yield back-off; `=<cap µs>[:<start µs>]` sets its sleep cap and the run of yields after which it starts (default 250:2000)
+DM_ZEROFG_BACKEND	switch	`0|1` (Android, restart, default 0) ZeroFG execution backend: `0` Auto, `1` Compat (portable workgroup fallback)
+DM_ZEROFG_MODE	switch	`0|1|2` (Android, live, default 0) ZeroFG interpolation engine: `0` ReallyZero (DenseFlow, default on Mali-G925), `1` Zero Light, `2` Zero Full
 DM_ZBIC_LIB	path	`=<library>` the ZBIC decoder libzbicdec (`dm/third_party/zstd-zbic`) that `dm/tools/nso.py` loads through ctypes for the segments of system 22.0.0+ modules, in place of `libzbicdec.so` on Android and of the zbic package elsewhere; one that does not load is an Error (the tests set it to a build of their own)
 NXIMPORT_THREADS	switch	`=<n>` worker threads the importer's pipeline uses (`dm/peanuts/import/nximport.c` `thread_count`; `nximport_set_threads` wins when set); unset: the online CPU count, capped to 6, at least 2 [PEANUTS]
 NX_DEBUG	diagnostic	`=1` (the importer, `dm/peanuts/import/nx_nca.c` `nx_err`) also prints every importer error to stderr as it is set, even ones a caller goes on from (`nximport: <message>`); unset: errors are reachable only through `nximport_last_error()` [PEANUTS]

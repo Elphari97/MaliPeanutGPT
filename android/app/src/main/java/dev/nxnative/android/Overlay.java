@@ -99,15 +99,22 @@ final class Overlay {
     private float headroom = Float.NaN, batTemp = Float.NaN;
     private boolean charging;
     private long notedAt;
-    private final float[] rate = new float[6];
+    private final float[] rate = new float[7];
     final PowerMonitor powerMon = new PowerMonitor();
     private volatile float resScale = 1.0f;
     private volatile String cpuAffinity = "auto", maliBackend = "M6G";
+    private volatile int fgEngine = 0;
+    private volatile boolean fgHud = false;
 
     void setRuntimeContext(float scale, String affinity, String backend) {
         if (scale > 0f) resScale = scale;
         if (affinity != null && !affinity.isEmpty()) cpuAffinity = affinity;
         if (backend != null && !backend.isEmpty()) maliBackend = backend;
+    }
+
+    void setFgContext(int engine, boolean hud) {
+        fgEngine = engine;
+        fgHud = hud;
     }
 
     // The memory, read every 2 s on a thread of its own (ActivityManager.getMemoryInfo is a call into the system server; the UI thread only formats what it last read)
@@ -248,8 +255,17 @@ final class Overlay {
             else s.append(String.format(Locale.ROOT, "%.0f fps", rate[0]));
         }
         if (fps && fresh) line(s, String.format(Locale.ROOT, "%.1f ms", rate[2]));
-        if (fps && (rate[3] == 1 || rate[3] == 2)) line(s, "LSFG");
-        if (fps && rate[3] < 0) line(s, "no LSFG");
+        if (fps && (rate[3] == 1 || rate[3] == 2)) line(s, fgEngine == 2 ? "ZeroFG x2" : "LSFG");
+        if (fps && rate[3] < 0) line(s, fgEngine == 2 ? "no ZeroFG" : "no LSFG");
+        if (fgHud && fresh) {
+            float genFps = Math.max(0f, rate[1] - rate[0]);
+            line(s, String.format(Locale.ROOT, "REAL: %.0f FPS", rate[0]));
+            line(s, String.format(Locale.ROOT, "GEN: %.0f FPS", genFps));
+            line(s, String.format(Locale.ROOT, "OUT: %.0f FPS", rate[1]));
+            if (rate[6] >= 0f) line(s, String.format(Locale.ROOT, "FG: %.1f ms", rate[6]));
+            if (pwr != null && pwr.valid) line(s, String.format(Locale.ROOT, "PWR: %.1f W", pwr.instantW));
+            if (!Float.isNaN(batTemp)) line(s, String.format(Locale.ROOT, "TEMP: %.1f C", batTemp));
+        }
         if (gpu && fresh && rate[5] >= 0) line(s, String.format(Locale.ROOT, "GPU %.1f ms", rate[5]));
         if (cpu) caps(s);
         if (soc) dev.peanuts.overlay.SocTemp.append(s);   // PEANUTS: SoC temperature line (SocTemp)

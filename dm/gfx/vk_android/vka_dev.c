@@ -495,7 +495,12 @@ static int init_once(void) {
          p11.subgroupSupportedStages & VK_SHADER_STAGE_GEOMETRY_BIT ? "yes" : "NO", p11.subgroupSupportedStages & VK_SHADER_STAGE_FRAGMENT_BIT ? "yes" : "NO", p11.subgroupSupportedStages & VK_SHADER_STAGE_VERTEX_BIT ? "yes" : "NO",
          p11.subgroupSupportedOperations, p11.subgroupQuadOperationsInAllStages ? "yes" : "no", p13.requiredSubgroupSizeStages);
     V.subgroup_stages = p11.subgroupSupportedStages;
+    V.subgroup_ops = p11.subgroupSupportedOperations;
     V.subgroup_quad = !!(p11.subgroupSupportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT);   // PEANUTS: vka_shader.c quad_shfl
+    V.sync2 = dev_v13 && f13.synchronization2 ? 1 : 0;
+    V.ext_img_fmt = f2.features.shaderStorageImageExtendedFormats ? 1 : 0;
+    V.fp16 = (dev_v12 && f12.shaderFloat16) ? 1 : 0;
+    V.maint4 = (dev_v13 && f13.maintenance4) ? 1 : 0;
     V.cache_ctl = f13.pipelineCreationCacheControl;
     V.subgroup_req_stages = f13.subgroupSizeControl ? p13.requiredSubgroupSizeStages : 0;
     V.subgroup_size = p11.subgroupSize; V.subgroup_min = p13.minSubgroupSize ? p13.minSubgroupSize : p11.subgroupSize; V.subgroup_max = p13.maxSubgroupSize ? p13.maxSubgroupSize : p11.subgroupSize;
@@ -698,6 +703,7 @@ static int init_once(void) {
     }
     return 1;
 }
+PFN_vkGetInstanceProcAddr vka_gipa(void) { return vk.vkGetInstanceProcAddr; }
 int vka_init(void) {
     if (__atomic_load_n(&g_state, __ATOMIC_ACQUIRE)) return g_state > 0;
     pthread_mutex_lock(&g_init_mu);

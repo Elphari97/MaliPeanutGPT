@@ -768,6 +768,22 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         env.add("DM_VK_MALI_BC_ALIAS=" + (bca ? 1 : 0));
         env.add("DM_VK_MALI_TEX_OUTPUT=" + texOut);
         env.add("DM_VK_MALI_UI_REQ=pol=" + mb + ",bc=" + bcd + ",alias=" + (bca ? 1 : 0) + ",tex=" + texOut);
+        int fgEng = Prefs.fgEngine(this, id);
+        int fgBaseIdx = Prefs.fgBaseFpsIdx(this, id);
+        int fgBaseFps = Prefs.FG_BASE_FPS_VALS[fgBaseIdx];
+        int zfgMode = Prefs.zfgMode(this, id);
+        boolean fgHud = Prefs.fgHud(this, id);
+        if (Prefs.hasFgEngine(this, id) || fgEng != Prefs.FG_OFF) {
+            env.add("DM_FG_ENGINE=" + fgEng);
+            if (fgEng == Prefs.FG_ZEROFG) {
+                env.add("DM_LSFG_MULT=2");
+                env.add("DM_ZEROFG_MODE=" + zfgMode);
+                if (fgBaseFps > 0) {
+                    env.add("DM_FPS_LIMIT=" + limitRate(fgBaseFps));
+                }
+            }
+            if (fgHud) env.add("DM_FG_HUD=1");
+        }
         String extraEnv = Prefs.gameEnv(this, id);
         boolean hasExtraOvr = false;
         for (String ln : extraEnv.split("\n")) {
@@ -784,6 +800,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
                 + " requestedFpsCap=" + cap + " requestedScale=" + reqScale + " affinity=" + affTag);
         if (stats != null) {
             stats.setRuntimeContext(reqScale, affTag, Prefs.MALI_BACKENDS[mb]);
+            stats.setFgContext(fgEng, fgHud);
             if (overlayOn() && Prefs.overlayItem(this, "power")) stats.powerMon.startCsv(this, id);
         }
         // PEANUTS: the Xbox button label swap (DM_XBOX_LABELS, DM_PAD_LABELLED=2) is removed (owner 2026-11-26); both stay as Advanced switches

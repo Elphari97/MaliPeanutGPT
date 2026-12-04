@@ -10,8 +10,16 @@ static uint64_t g_win_t0, g_base_n, g_out_n, g_base_ns_sum, g_last_base, g_log_t
 static _Atomic uint32_t g_pub_base, g_pub_out, g_pub_ft;   // published: fps x 100, fps x 100, frame time in µs
 static _Atomic uint64_t g_pub_t;                          // when they were published (now_ns)
 static _Atomic int g_fg_state, g_fg_mult;                 // frame generation: 0 off, 1 generating, 2 on but not generating (warming up, paced out), -1 unavailable; frames per game frame
+static _Atomic float g_fg_gpu_ms = -1.0f;
+static _Atomic uint64_t g_fg_real, g_fg_gen, g_fg_drop;
 
 void vka_fps_fg(int state, int mult) { atomic_store(&g_fg_state, state); atomic_store(&g_fg_mult, mult); }
+void vka_fps_fg_metrics(float fg_gpu_ms, uint64_t real_n, uint64_t gen_n, uint64_t drop_n) {
+    atomic_store(&g_fg_gpu_ms, fg_gpu_ms);
+    atomic_store(&g_fg_real, real_n);
+    atomic_store(&g_fg_gen, gen_n);
+    atomic_store(&g_fg_drop, drop_n);
+}
 
 void vka_fps_note(int shown, int generated) {
     if (!shown) return;
@@ -34,6 +42,13 @@ void vka_fps_note(int shown, int generated) {
         int st = atomic_load(&g_fg_state);
         VLOG("fps: %.1f game frames a second (%.1f ms), %.1f presented%s", g_base_n / s, g_base_n ? g_base_ns_sum / g_base_n / 1e6 : 0.0, g_out_n / s,
              st == 1 ? " (frame generation on)" : st == 2 ? " (frame generation on, not generating)" : st < 0 ? " (frame generation unavailable)" : "");
+        if (st != 0) {
+            VLOG("[mali-diag] fg: state=%d real_fps=%.1f out_fps=%.1f fg_gpu=%.2fms real=%llu gen=%llu drop=%llu",
+                 st, g_base_n / s, g_out_n / s, atomic_load(&g_fg_gpu_ms),
+                 (unsigned long long)atomic_load(&g_fg_real),
+                 (unsigned long long)atomic_load(&g_fg_gen),
+                 (unsigned long long)atomic_load(&g_fg_drop));
+        }
     }
     g_win_t0 = t; g_base_n = g_out_n = g_base_ns_sum = 0;
 }
@@ -48,7 +63,7 @@ static float gpu_ms(void) {
 }
 
 int nxhost_fps(float *out, int n) {
-    float v[6];
+    float v[7];
     uint64_t t = atomic_load(&g_pub_t);
     int fresh = t && now_ns() - t < 2500000000ull;   // no present for 2.5 s (a load, the app in the background): nothing to show
     v[0] = fresh ? atomic_load(&g_pub_base) / 100.0f : 0;
@@ -57,7 +72,8 @@ int nxhost_fps(float *out, int n) {
     v[3] = (float)atomic_load(&g_fg_state);
     v[4] = (float)atomic_load(&g_fg_mult);
     v[5] = fresh && n > 5 ? gpu_ms() : -1;
-    for (int i = 0; i < n && i < 6; i++) out[i] = v[i];
+    v[6] = fresh && n > 6 ? atomic_load(&g_fg_gpu_ms) : -1;
+    for (int i = 0; i < n && i < 7; i++) out[i] = v[i];
     return fresh;
 }
 #endif

@@ -763,6 +763,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         env.addAll(Prefs.maliBackendEnv(mb));   // Compatibility Lab: Basic Mali / FlowState / M6G (env.txt / game env comes later and wins)
         env.add("DM_VK_MALI_BC_DECODE=" + Prefs.bcnDecoder(this, id));
         env.add("DM_VK_MALI_BC_ALIAS=" + (Prefs.bcnAlias(this, id) ? 1 : 0));
+        env.add("DM_VK_MALI_TEX_OUTPUT=" + Prefs.texOutput(this, id));
         float reqScale = ResScale.hidden(id) ? 1.0f : (ResScale.quarters(this, id) / 4.0f);
         String affTag = CpuAffinity.shortTag(this, id);
         android.util.Log.i("nxnative", "mali-config: title=" + id + " backend=" + Prefs.MALI_BACKENDS[mb] + " requestedFpsCap=" + cap + " requestedScale=" + reqScale + " affinity=" + affTag);

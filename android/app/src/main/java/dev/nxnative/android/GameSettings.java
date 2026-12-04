@@ -327,6 +327,9 @@ final class GameSettings {
         advanced.add(new Ui.Setting(a, "🧱", "BCn Alias (Experimental)", v -> bcnAlias(a, g, again))
                 .value(Prefs.bcnAlias(a, id) ? "ON" : "OFF (Default)")
                 .note("Experimental ordered BCn alias synchronization. Improves texture synchronization correctness and may reduce texture-related stalls in some games. Uses the selected BCn decoder.").chevron(a));
+        advanced.add(new Ui.Setting(a, "🗜️", "Texture Output", v -> texOutput(a, g, again))
+                .value(Prefs.TEX_OUTPUTS[Prefs.texOutput(a, id)])
+                .note("ASTC texture compression may reduce GPU memory usage and texture bandwidth. Experimental; compatibility and performance may vary by game and driver.").chevron(a));
         advanced.add(new Ui.Setting(a, "⏲️", "GPU timing", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("What the game's GPU timestamps measure: per segment lets its dynamic resolution see the real GPU time").chevron(a));
         // Speed-ups that pay off most on Qualcomm's driver (fewer draws for the GPU, less CPU a render pass); off by default (with either on, a tester lost the GPU on Adreno 830
         // with Turnip in 1-2 of 5 starts: open), each one can be turned on alone
@@ -692,6 +695,36 @@ final class GameSettings {
         });
         Ui.add(box, rg, 8);
         d[0] = Ui.sheet(a, "BCn Alias (Experimental) · " + g.name, box).setNegativeButton("Cancel", null).show();
+    }
+
+    private static void texOutput(MainActivity a, Game g, Runnable done) {
+        String[] labels = {
+            "Uncompressed (Default)",
+            "ASTC 4x4 (Experimental)"
+        };
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        AlertDialog[] d = new AlertDialog[1];
+        String desc = "ASTC texture compression may reduce GPU memory usage and texture bandwidth. Experimental; compatibility and performance may vary by game and driver. (DM_VK_MALI_TEX_OUTPUT). Takes effect on next launch.";
+        java.util.Map<String, String> f = Prefs.facts(a, Recommend.SYSTEM);
+        if ("0".equals(f.get("feature.textureCompressionASTC_LDR")))
+            desc += "\n\nNote: This GPU/driver reported no ASTC LDR support; ASTC 4x4 will fall back to Uncompressed.";
+        box.addView(Ui.small(a, desc));
+        android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
+        for (int k = 0; k < labels.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText(labels[k]);
+            rb.setId(k + 1);
+            rg.addView(rb);
+        }
+        rg.check(Prefs.texOutput(a, g.titleId) + 1);
+        rg.setOnCheckedChangeListener((x, w) -> {
+            Prefs.texOutput(a, g.titleId, w - 1);
+            d[0].dismiss();
+            done.run();
+        });
+        Ui.add(box, rg, 8);
+        d[0] = Ui.sheet(a, "Texture Output · " + g.name, box).setNegativeButton("Cancel", null).show();
     }
 
     /** The pack's scene_res rows (Pack.scenes), empty without a pack or from one that cannot be read */

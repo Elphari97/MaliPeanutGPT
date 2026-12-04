@@ -661,6 +661,27 @@ final class Prefs {
         of(c).edit().putBoolean(gameKey("bcn_alias", titleId), on).commit();
     }
 
+    // M10C-1: Per-game Texture Output (0=Uncompressed default, 1=ASTC 4x4 Experimental)
+    static final int TEX_OUTPUT_UNCOMPRESSED = 0, TEX_OUTPUT_ASTC4X4 = 1;
+    static final String[] TEX_OUTPUTS = {"Uncompressed (Default)", "ASTC 4x4 (Experimental)"};
+    static int texOutput(Context c, String titleId) {
+        String k = gameKey("tex_output", titleId);
+        if (!of(c).contains(k)) {
+            String ge = gameEnv(c, titleId);
+            for (String ln : ge.split("\n")) {
+                String t = ln.trim();
+                if ("DM_VK_MALI_TEX_OUTPUT=1".equals(t)) return TEX_OUTPUT_ASTC4X4;
+            }
+            return TEX_OUTPUT_UNCOMPRESSED;
+        }
+        int v = of(c).getInt(k, TEX_OUTPUT_UNCOMPRESSED);
+        return v >= 0 && v < TEX_OUTPUTS.length ? v : TEX_OUTPUT_UNCOMPRESSED;
+    }
+    static void texOutput(Context c, String titleId, int mode) {
+        int v = mode >= 0 && mode < TEX_OUTPUTS.length ? mode : TEX_OUTPUT_UNCOMPRESSED;
+        of(c).edit().putInt(gameKey("tex_output", titleId), v).commit();
+    }
+
     /** Whether the launcher takes the adb control commands of the intents that start it (AdbControl: add a game, start Prepare, install or pick a GPU driver, export or
      *  import a pack; android/TESTING.md): a test build always; a play or release build only while Settings › Help › ADB control (debug) is on, off by default */
     // PEANUTS: the Peanuts Native release counts as a release here too. It is built with -PnxApp=peanuts, which made it a "test build" for this gate: its exported

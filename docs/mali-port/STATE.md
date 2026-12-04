@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-04` (**M10C validated** on `m10-operation-legacy` [`m10c-validated`]; APK `MaliPeanutGPT-0.8-m10c-texture-control-debug.apk` SHA-256 `D4A508A8...` `153/153` PASS; Gates A–F PASS: FC27 A/B/C `59.03–59.51 FPS` / ASTC `-20.8%` peak mem / `5.68 W`, `DM_VK_CONV_FB=1` clean, Stray `30.07 FPS` med, BOTW M11C clean, `0` crashes — see [M10C_IMPLEMENTATION_REPORT.md](M10C_IMPLEMENTATION_REPORT.md)).
+Last verified: `2026-12-04` (**Operation Fidelity Phase 1 Fixed x2 validated** on `operation-fidelity-fg` [`fidelity-fg-x2-validated`]; APK `MaliPeanutGPT-0.9-fidelity-zerofg-debug.apk` SHA-256 `B95B87CA...` `153/153` PASS; FC27 ~3 min controlled unplugged: Native 60 `59.87 FPS / 5.46 W`, Native 30 `30.03 FPS / 4.06 W`, ZeroFG x2 `29.89->59.7 FPS / 4.30 W / drop=0 / 0/300/0/0` vsync pacing; Stray `30.02 FPS`, BOTW M11C clean, `0` crashes — see [FIDELITY_FG_IMPLEMENTATION_REPORT.md](FIDELITY_FG_IMPLEMENTATION_REPORT.md)). Previous `m10c-validated` (`5e7e5dc6`) & APK preserved.
 
 ## 1. Git & Workspace Verification
 

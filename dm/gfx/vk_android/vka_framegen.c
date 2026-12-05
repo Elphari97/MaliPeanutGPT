@@ -549,7 +549,11 @@ static int zfg_frame(uint64_t serial, const int *crop, double period, uint64_t f
                     Z.next_out_t += T_out;
                     break;
                 }
-                if (ph < 0.08) ph = 0.08;
+                if (ph < 0.05) ph = 0.05;
+                if (fg_mode == 1 && Z.gpu_ms_ema > 0.0 && (Z.gpu_ms_ema / 1000.0) * (double)(ng + 1) > T_out * 0.85 && ng > 0) {
+                    Z.next_out_t += T_out;
+                    continue;
+                }
                 vka_zfg_img_t zo = {Z.out[ng]->img, Z.out_view[ng], VK_IMAGE_LAYOUT_GENERAL, Z.out_fmt, e.width, e.height, Z.out[ng]->usage, 0};
                 if (!ts_started && Z.fr[k].qp && Z.q_reset && Z.q_ts) {
                     Z.q_reset(cb, Z.fr[k].qp, 0, 2);

@@ -534,11 +534,14 @@ final class SidePanel extends FrameLayout {
                 int tgt = (gm == Prefs.FG_MODE_FIXED) ? 0 : 60;
                 int m = zrg.getCheckedRadioButtonId() - 300;
                 if (m < 0 || m >= Prefs.ZFG_MODES.length) m = 0;
+                int baseIdx = (p == 1) ? 3 : (p == 2) ? 4 : (p == 3) ? 5 : (p == 0) ? 2 : 0;
                 Prefs.fgEngine(act, game(), eng);
                 Prefs.fgMode(act, game(), gm);
+                Prefs.fgBaseFpsIdx(act, game(), baseIdx);
+                Prefs.fgTargetIdx(act, game(), 0);
                 Prefs.zfgMode(act, game(), m);
                 if (on && base > 0) Native.fpsLimitSet(base);
-                else if (!on) Native.fpsLimitSet(60);
+                else Native.fpsLimitSet(60);
                 Native.frameGenSet3(eng, gm, gm == Prefs.FG_MODE_FIXED ? 2 : 4, tgt, 50, m);
                 refresh();
             };

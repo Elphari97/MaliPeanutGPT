@@ -112,6 +112,7 @@ final class Native {
 
     /** "<state> <reason>": state 0 off, 1 generating, 2 on and not generating, -1 unavailable, -2 not in this host. */
     static native String frameGenStatus();
+    static native String srStats();
     /** PEANUTS: requested running FG state, including warm-up: 0 off, 1 enabled, -1 unavailable interface. */
     static native int frameGenEnabled();
 

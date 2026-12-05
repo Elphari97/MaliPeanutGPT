@@ -759,6 +759,39 @@ final class Prefs {
         of(c).edit().putBoolean(gameKey("fg_hud", titleId), on).commit();
     }
 
+    static final int SR_OFF = 0, SR_FSR1 = 1, SR_SGSR1 = 2;
+    static final String[] SR_MODES = {"OFF", "FSR 1 (EASU+RCAS)", "SGSR 1 (1-Pass)"};
+    static int srMode(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("sr_mode", titleId), SR_OFF);
+        return v >= 0 && v < SR_MODES.length ? v : SR_OFF;
+    }
+    static void srMode(Context c, String titleId, int mode) {
+        int v = mode >= 0 && mode < SR_MODES.length ? mode : SR_OFF;
+        of(c).edit().putInt(gameKey("sr_mode", titleId), v).commit();
+    }
+    static int srSharpPct(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("sr_sharp_pct", titleId), 75);
+        return Math.max(0, Math.min(100, v));
+    }
+    static void srSharpPct(Context c, String titleId, int pct) {
+        int v = Math.max(0, Math.min(100, pct));
+        of(c).edit().putInt(gameKey("sr_sharp_pct", titleId), v).commit();
+    }
+    static float srSharpStops(int pct) {
+        if (pct <= 0) return -1.0f;
+        return (float)(2.0 * (1.0 - (Math.min(100, pct) / 100.0)));
+    }
+    static void srPushCtl(Context c, String titleId) {
+        java.io.File ext = c.getExternalFilesDir(null);
+        if (ext == null) return;
+        int m = srMode(c, titleId);
+        float st = srSharpStops(srSharpPct(c, titleId));
+        try (java.io.FileWriter w = new java.io.FileWriter(new java.io.File(ext, "ctl.txt"), true)) {
+            w.write("env DM_VK_SR_MODE=" + m + "\n");
+            if (m == SR_FSR1) w.write("env DM_VK_FSR_SHARP=" + String.format(java.util.Locale.ROOT, "%.2f", st) + "\n");
+        } catch (java.io.IOException ignored) {}
+    }
+
     /** Whether the launcher takes the adb control commands of the intents that start it (AdbControl: add a game, start Prepare, install or pick a GPU driver, export or
      *  import a pack; android/TESTING.md): a test build always; a play or release build only while Settings › Help › ADB control (debug) is on, off by default */
     // PEANUTS: the Peanuts Native release counts as a release here too. It is built with -PnxApp=peanuts, which made it a "test build" for this gate: its exported

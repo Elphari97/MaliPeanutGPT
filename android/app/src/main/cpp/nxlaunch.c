@@ -68,6 +68,8 @@ void nxhost_framegen_set2(int engine, int multiplier, int target_rate, int flow_
 #pragma weak nxhost_framegen_set3
 void nxhost_framegen_set3(int engine, int fg_mode, int multiplier, int target_rate, int flow_pct, int zfg_mode);
 #pragma weak nxhost_framegen_status
+#pragma weak nxhost_sr_stats
+int nxhost_sr_stats(char *out, int cap);
 #pragma weak nxhost_framegen_enabled   // PEANUTS: requested state for the running display policy
 #pragma weak nxhost_picture_place
 #pragma weak nxhost_fps_cap_set
@@ -480,6 +482,11 @@ JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_frameGenStatus(JNIEnv
     int st = nxhost_framegen_status(buf, sizeof buf);
     snprintf(out, sizeof out, "%d %s", st, buf);
     return (*env)->NewStringUTF(env, out);
+}
+JNIEXPORT jstring JNICALL Java_dev_nxnative_android_Native_srStats(JNIEnv *env, jclass cls) {
+    (void)cls; char buf[256] = {0};
+    if (!nxhost_sr_stats || !nxhost_sr_stats(buf, sizeof buf)) return (*env)->NewStringUTF(env, "SR: OFF");
+    return (*env)->NewStringUTF(env, buf);
 }
 
 // PEANUTS: an unavailable requested-FG interface leaves display selection unrestricted.

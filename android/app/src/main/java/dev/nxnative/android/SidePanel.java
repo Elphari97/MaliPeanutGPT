@@ -38,7 +38,7 @@ final class SidePanel extends FrameLayout {
     private final View sheet;
     private final ScrollView scroll;
     private final Rows rows;
-    private TextView fpsNow, lsfgNow;
+    private TextView fpsNow, lsfgNow, srNow;
     private RadioGroup caps;
     private boolean open;
     private final Runnable tick = this::refresh;
@@ -390,7 +390,7 @@ final class SidePanel extends FrameLayout {
     /** The tab's rows (TAB_NAMES); Performance's here: the frame rate cap, the Upscaler, the dynamic resolution and frame generation */
     private void build() {
         tabBar();
-        fpsNow = lsfgNow = null;
+        fpsNow = lsfgNow = srNow = null;
         caps = null;
         if (ModsPanel.build(this, act, box, tab)) return;   // PEANUTS: the Mods tab (dev.peanuts.mods.ModsTab); keeps which tab shows
         if (tab == TAB_DISPLAY) { display(); return; }
@@ -552,6 +552,48 @@ final class SidePanel extends FrameLayout {
         } else {
             lsfgNow = Lsfg.rows(act, box, "", () -> { Lsfg.push(act); refresh(); });
         }
+
+        head("Super Resolution");
+        android.widget.RadioGroup srg = new android.widget.RadioGroup(act);
+        for (int k = 0; k < Prefs.SR_MODES.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(act);
+            rb.setText(Prefs.SR_MODES[k]);
+            rb.setId(350 + k);
+            srg.addView(rb);
+        }
+        srg.check(350 + Prefs.srMode(act, game()));
+        box.addView(srg);
+
+        int curSharp = Prefs.srSharpPct(act, game());
+        TextView srSharpLbl = note("Sharpening: " + curSharp + "%");
+        android.widget.SeekBar srSharpSb = new android.widget.SeekBar(act);
+        srSharpSb.setMax(100);
+        srSharpSb.setProgress(curSharp);
+        box.addView(srSharpSb);
+        Runnable syncSrVis = () -> {
+            int vis = Prefs.srMode(act, game()) == Prefs.SR_FSR1 ? VISIBLE : GONE;
+            srSharpLbl.setVisibility(vis);
+            srSharpSb.setVisibility(vis);
+        };
+        syncSrVis.run();
+        srg.setOnCheckedChangeListener((g, id) -> {
+            int m = id - 350;
+            if (m >= 0 && m < Prefs.SR_MODES.length) {
+                Prefs.srMode(act, game(), m);
+                Prefs.srPushCtl(act, game());
+                syncSrVis.run();
+                refresh();
+            }
+        });
+        srSharpSb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
+                srSharpLbl.setText("Sharpening: " + p + "%");
+                if (fromUser) { Prefs.srSharpPct(act, game(), p); Prefs.srPushCtl(act, game()); }
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar s) {}
+        });
+        srNow = note("SR: OFF");
 
         Profile prof = Profile.of(game());
         if (prof != null) {
@@ -1013,6 +1055,7 @@ final class SidePanel extends FrameLayout {
             fpsNow.setText(dev.peanuts.smooth.DevView.panel(act, s));   // PEANUTS: Developer view off: player words
         }
         if (lsfgNow != null) { String st = Native.frameGenStatus(); int sp = st.indexOf(' '); lsfgNow.setText(dev.peanuts.smooth.DevView.frameGen(act, st, "Now: " + (sp > 0 ? st.substring(sp + 1) : st))); }   // PEANUTS: Developer view off: the state in player words
+        if (srNow != null) srNow.setText(Native.srStats());
         removeCallbacks(tick);   // a change calls refresh too: one loop, not one more per change
         postDelayed(tick, 500);
     }

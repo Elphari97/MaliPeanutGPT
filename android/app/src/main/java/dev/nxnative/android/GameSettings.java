@@ -199,6 +199,12 @@ final class GameSettings {
         }
         { Ui.Setting cm = ScreenMode.row(a, g, again); if (cm != null) picture.add(cm); }   // PEANUTS: Console mode (Docked / Handheld)
         { Ui.Setting rs = ResScale.row(a, g, again); if (rs != null) picture.add(rs); }   // PEANUTS: Resolution scale (the host's DM_RES_SCALE)
+        {
+            int srM = Prefs.srMode(a, id), q = ResScale.quarters(a, id);
+            String rsLbl = q == 2 ? "0.5x (640x360)" : q == 3 ? "0.75x (960x540)" : "1.0x (Native)";
+            String srVal = rsLbl + " · " + Prefs.SR_MODES[srM] + (srM == Prefs.SR_FSR1 ? " (" + Prefs.srSharpPct(a, id) + "%)" : "");
+            picture.add(new Ui.Setting(a, "🔎", "Super Resolution", v -> superResDialog(a, g, again)).value(srVal).chevron(a));
+        }
         if (prof != null && prof.renderCfg()) renderRows(a, g, prof, picture, again);   // Resolution, Upscaling quality, Graphics quality instead of Resolution (a render_cfg row)
         if (simple) {   // the Upscaler stays as stored (GameActivity reads the preference); only testers change it for a game with Resolution presets
         } else if (Prefs.dlssGame(id)) {   // a game on the DLSS stand-in (game.tsv dlss_standin): its Upscaler is the stand-in (GSR2's sliders under GSR 2, the sharpness under FSR 1)
@@ -894,6 +900,76 @@ final class GameSettings {
                     if (baseIdx >= 0) Prefs.fgBaseFpsIdx(a, id, baseIdx);
                     if (tgtIdx >= 0) Prefs.fgTargetIdx(a, id, tgtIdx);
                     if (zmode >= 0) Prefs.zfgMode(a, id, zmode);
+                    done.run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void superResDialog(MainActivity a, Game g, Runnable done) {
+        String id = g.titleId;
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(Ui.small(a, "Internal Resolution Scale (next start) + Presentation Super Resolution (live). Native 1.0x bypasses SR."));
+
+        box.addView(Ui.small(a, "\nInternal Resolution Scale"));
+        android.widget.RadioGroup rgScale = new android.widget.RadioGroup(a);
+        int[] scaleVals = {2, 3, 4};
+        String[] scaleLabels = {"0.5x (640x360 -> 1.0x)", "0.75x (960x540 -> 1.0x)", "1.0x (Native bypass)"};
+        int curQ = ResScale.quarters(a, id);
+        int curScaleIdx = (curQ == 2) ? 0 : (curQ == 3) ? 1 : 2;
+        for (int k = 0; k < scaleVals.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText(scaleLabels[k]);
+            rb.setId(400 + k);
+            rgScale.addView(rb);
+        }
+        rgScale.check(400 + curScaleIdx);
+        box.addView(rgScale);
+
+        box.addView(Ui.small(a, "\nSuper Resolution Algorithm"));
+        android.widget.RadioGroup rgSr = new android.widget.RadioGroup(a);
+        for (int k = 0; k < Prefs.SR_MODES.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText(Prefs.SR_MODES[k]);
+            rb.setId(420 + k);
+            rgSr.addView(rb);
+        }
+        rgSr.check(420 + Prefs.srMode(a, id));
+        box.addView(rgSr);
+
+        LinearLayout sharpBox = new LinearLayout(a);
+        sharpBox.setOrientation(LinearLayout.VERTICAL);
+        int curSharp = Prefs.srSharpPct(a, id);
+        TextView sharpHdr = Ui.small(a, "\nSharpening Strength: " + curSharp + "%");
+        sharpBox.addView(sharpHdr);
+        android.widget.SeekBar sb = new android.widget.SeekBar(a);
+        sb.setMax(100);
+        sb.setProgress(curSharp);
+        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar s, int p, boolean fromUser) {
+                sharpHdr.setText("\nSharpening Strength: " + p + "%");
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar s) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar s) {}
+        });
+        sharpBox.addView(sb);
+        box.addView(sharpBox);
+
+        Runnable syncVis = () -> {
+            int m = rgSr.getCheckedRadioButtonId() - 420;
+            sharpBox.setVisibility(m == Prefs.SR_FSR1 ? android.view.View.VISIBLE : android.view.View.GONE);
+        };
+        rgSr.setOnCheckedChangeListener((g0, w) -> syncVis.run());
+        syncVis.run();
+
+        Ui.sheet(a, "Super Resolution · " + g.name, box)
+                .setPositiveButton("Apply", (dlg, w) -> {
+                    int si = rgScale.getCheckedRadioButtonId() - 400;
+                    if (si >= 0 && si < scaleVals.length) ResScale.set(a, id, scaleVals[si]);
+                    int sm = rgSr.getCheckedRadioButtonId() - 420;
+                    if (sm >= 0 && sm < Prefs.SR_MODES.length) Prefs.srMode(a, id, sm);
+                    Prefs.srSharpPct(a, id, sb.getProgress());
                     done.run();
                 })
                 .setNegativeButton("Cancel", null)

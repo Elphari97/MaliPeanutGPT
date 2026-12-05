@@ -97,7 +97,36 @@ void vka_guest_end_wsi(void) {
 enum { NFRAME = 3, MAXIMG = 8, PQ = 8, PRING = 512 };
 static ANativeWindow *g_win; static VkSurfaceKHR g_surf; static VkSwapchainKHR g_swap; static VkFormat g_swap_fmt; static VkExtent2D g_ext;
 static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32_t g_nimg;
-static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int used; } g_fr[NFRAME];
+static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int used; VkQueryPool sr_qp; int sr_has_ts; } g_fr[NFRAME];
+static struct {
+    PFN_vkCreateQueryPool q_create; PFN_vkDestroyQueryPool q_destroy;
+    PFN_vkCmdResetQueryPool q_reset; PFN_vkCmdWriteTimestamp q_ts; PFN_vkGetQueryPoolResults q_res;
+    int q_inited;
+    int algo, in_w, in_h, out_w, out_h, passes;
+    double gpu_ms_ema, cpu_ms_ema, sharp;
+    uint64_t vram_bytes, last_log_ns;
+    _Atomic int pub_algo, pub_in_w, pub_in_h, pub_out_w, pub_out_h, pub_passes;
+    _Atomic float pub_gpu_ms, pub_cpu_ms;
+} g_sr_diag;
+static void sr_q_init(void) {
+    if (g_sr_diag.q_inited) return;
+    g_sr_diag.q_inited = 1;
+    g_sr_diag.q_create = (PFN_vkCreateQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCreateQueryPool");
+    g_sr_diag.q_destroy = (PFN_vkDestroyQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkDestroyQueryPool");
+    g_sr_diag.q_reset = (PFN_vkCmdResetQueryPool)vk.vkGetDeviceProcAddr(V.dev, "vkCmdResetQueryPool");
+    g_sr_diag.q_ts = (PFN_vkCmdWriteTimestamp)vk.vkGetDeviceProcAddr(V.dev, "vkCmdWriteTimestamp");
+    g_sr_diag.q_res = (PFN_vkGetQueryPoolResults)vk.vkGetDeviceProcAddr(V.dev, "vkGetQueryPoolResults");
+}
+int nxhost_sr_stats(char *out, int cap) {
+    if (!out || cap <= 0) return 0;
+    int a = atomic_load(&g_sr_diag.pub_algo);
+    if (a == 0) return snprintf(out, (size_t)cap, "SR: OFF") > 0;
+    return snprintf(out, (size_t)cap, "SR: %s %dx%d->%dx%d %.2fms (%dP)",
+                    a == 1 ? "FSR1" : "SGSR1",
+                    atomic_load(&g_sr_diag.pub_in_w), atomic_load(&g_sr_diag.pub_in_h),
+                    atomic_load(&g_sr_diag.pub_out_w), atomic_load(&g_sr_diag.pub_out_h),
+                    atomic_load(&g_sr_diag.pub_gpu_ms), atomic_load(&g_sr_diag.pub_passes)) > 0;
+}
 static VkCommandPool g_ppool; static unsigned g_fi;
 static uint64_t g_refresh_ns, g_last_desired, g_drawable_ns;
 static uint64_t g_fg_acq_ns, g_fg_gpu_ns;   // PEANUTS(upstream-candidate): present-thread only: swapchain acquire and game GPU-fence waits over one game frame
@@ -269,7 +298,18 @@ static void rot_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
 static struct { int state; VkFormat fmt; VkPipeline easu, rcas, easu_sc; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME][2]; VkSampler samp;
                 VkImage mid[NFRAME]; VkDeviceMemory mem[NFRAME]; VkImageView view[NFRAME]; uint32_t mw[NFRAME], mh[NFRAME]; } g_fsr;
 static int g_sgsr_failed;   // PEANUTS: SGSR 1's pipeline could not be made (sgsr_ready): DM_VK_PRESENT_SGSR then falls back to FSR 1, the upscale the SGSR 1 choice had before
-static int fsr_wanted(void) { return VKA_ENV("DM_VK_FSR", 0) != 0 || (g_sgsr_failed && VKA_ENV("DM_VK_PRESENT_SGSR", 0) != 0); }   // PEANUTS: the fallback
+static int sr_mode_env(void) {
+    const char *m = getenv("DM_VK_SR_MODE");
+    if (m && *m) return atoi(m);
+    if (VKA_ENV("DM_VK_PRESENT_SGSR", 0) != 0) return 2;
+    if (VKA_ENV("DM_VK_FSR", 0) != 0) return 1;
+    return 0;
+}
+static int fsr_wanted(void) { int m = sr_mode_env(); return m == 1 || (g_sgsr_failed && m == 2); }
+static int sr_bypass_native(const vka_img *im, int cw, int ch) {
+    if (VKA_ENV("DM_VK_SR_NATIVE", 0) != 0) return 0;
+    return !vka_rs_on() || (im && cw >= (int)im->w && ch >= (int)im->h && cw >= 1280);
+}
 static VkPipeline fsr_pipe_lay(const uint32_t *frag, size_t fsize, VkFormat fmt, VkPipelineLayout lay, const char *what);
 #define fsr_pipe(frag, fsize, fmt) fsr_pipe_lay(frag, fsize, fmt, g_fsr.lay, "FSR")
 // A covering-triangle pipeline (fsr.vert) with one fragment shader that writes its target as it is, for the layout lay (the FSR passes, the CRT look). PEANUTS: lay and what
@@ -535,7 +575,7 @@ static int crt_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, i
 // DM_VK_PRESENT_SGSR=1 (live; the launcher's Upscaler "SGSR 1") replaces the blit, the rotated copy or FSR when the picture is scaled up: one full-screen pass (a bilinear
 // sample, and on edges four gathers), its own sharpening, no intermediate image. Below the CRT look, above FSR. Qualcomm's shader is BSD-3-Clause (the notice in the source)
 static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp; } g_sgp;
-static int sgsr_wanted(void) { return VKA_ENV("DM_VK_PRESENT_SGSR", 0) != 0; }
+static int sgsr_wanted(void) { return sr_mode_env() == 2; }
 // The layout, sets and sampler once, the pipeline per swapchain format: 1 = ready. A failure is logged once and leaves the present's own scaling
 static int sgsr_ready(VkFormat fmt) {
     if (g_sgp.state > 0 && g_sgp.fmt == fmt) return 1;
@@ -956,11 +996,25 @@ static int present_one(const pq_item *it) {
         VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_ppool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
         VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT}; VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         vk.vkAllocateCommandBuffers(V.dev, &ai, &g_fr[k].cb); vk.vkCreateFence(V.dev, &fi, NULL, &g_fr[k].fence); vk.vkCreateSemaphore(V.dev, &sci, NULL, &g_fr[k].acq);
+        sr_q_init();
+        if (g_sr_diag.q_create && V.props.limits.timestampComputeAndGraphics) {
+            VkQueryPoolCreateInfo qpi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2};
+            g_sr_diag.q_create(V.dev, &qpi, NULL, &g_fr[k].sr_qp);
+        }
     }
     // The frame's last copy done, bounded: after a GPU hang (vka_dev.c) nothing more is presented
     VkResult rb_fw = VK_SUCCESS;   // PEANUTS: the wait's result is kept for the texture readback below (it was a variable of the loop)
     for (; !vka_hung() && (rb_fw = vk.vkWaitForFences(V.dev, 1, &g_fr[k].fence, VK_TRUE, 100000000ull)) == VK_TIMEOUT;) {}
     if (vka_hung()) { VRED_ONCE("GPU hang: nothing more is presented"); vka_tex_drop(im); return 0; }
+    if (g_fr[k].sr_has_ts && g_fr[k].sr_qp && g_sr_diag.q_res) {
+        uint64_t ts[2] = {0, 0};
+        if (g_sr_diag.q_res(V.dev, g_fr[k].sr_qp, 0, 2, sizeof ts, ts, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && ts[1] > ts[0]) {
+            double ms = (double)(ts[1] - ts[0]) * V.props.limits.timestampPeriod / 1e6;
+            g_sr_diag.gpu_ms_ema = g_sr_diag.gpu_ms_ema > 0.0 ? (g_sr_diag.gpu_ms_ema * 0.85 + ms * 0.15) : ms;
+            atomic_store(&g_sr_diag.pub_gpu_ms, (float)g_sr_diag.gpu_ms_ema);
+        }
+        g_fr[k].sr_has_ts = 0;
+    }
     // PEANUTS: texture readback for the companion runtime (vka_readback.inc): rb is 0 unless a companion's request is queued or its copy in flight, and then this
     // present hands over the copies that rode on frame k's fence (just waited for: rb_fw says how that ended), records the queued ones below and notes their fence
     int rb = atomic_load_explicit(&vka_rb_on, memory_order_relaxed);
@@ -1002,9 +1056,10 @@ static int present_one(const pq_item *it) {
     int blit = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT);
     // FSR in place of the blit or the rotated copy for a picture scaled up; switched on live, the swapchain has no attachment views yet: blitted once, and the next swapchain has them.
     // A view that failed on a swapchain made for FSR is not asked for again: each present would make a new swapchain (a queue idle) and fail the same way
-    int fsr = blit > 0 && fsr_wanted() && (dw > cw || dh > ch) && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+    int sr_bypass = sr_bypass_native(im, cw, ch);
+    int fsr = !sr_bypass && blit > 0 && fsr_wanted() && (dw > cw || dh > ch) && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
-    if (!fsr && fsr_wanted() && im) { static int told; if (!told++) VLOG("FSR wanted but not used: blit %d, picture %dx%d -> %dx%d, usage %#x, linear filter %d", blit, cw, ch, dw, dh,
+    if (!fsr && !sr_bypass && fsr_wanted() && im) { static int told; if (!told++) VLOG("FSR wanted but not used: blit %d, picture %dx%d -> %dx%d, usage %#x, linear filter %d", blit, cw, ch, dw, dh,
                                                                    (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0); }
     if (fsr && !g_sview[idx]) {
         if (!g_sview_fsr) g_recreate = 1;
@@ -1017,16 +1072,24 @@ static int present_one(const pq_item *it) {
     if (crt_mode() && im && !crt) { static int told; if (!told++) VLOG("CRT wanted but not used: usage %#x, linear filter %d, attachment view %d", (unsigned)im->usage,
                                                                         (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sview[idx] != VK_NULL_HANDLE); }
     // PEANUTS begin: SGSR 1 for a picture scaled up (sgsr_copy), on the same conditions as FSR; a texture it cannot sample keeps the present's own path
-    int sgsr = !crt && sgsr_wanted() && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+    int sgsr = !sr_bypass && !crt && sgsr_wanted() && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
                && (dw > cw || dh > ch) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sview[idx];
-    if (!crt && sgsr_wanted() && im && !sgsr && (dw > cw || dh > ch) && !g_sgsr_failed) { static int told; if (!told++) VLOG("SGSR 1 wanted but not used: picture %dx%d -> %dx%d, usage %#x, linear filter %d, attachment view %d", cw, ch, dw, dh,
+    if (!sr_bypass && !crt && sgsr_wanted() && im && !sgsr && (dw > cw || dh > ch) && !g_sgsr_failed) { static int told; if (!told++) VLOG("SGSR 1 wanted but not used: picture %dx%d -> %dx%d, usage %#x, linear filter %d, attachment view %d", cw, ch, dw, dh,
                                                                                 (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sview[idx] != VK_NULL_HANDLE); }
+    int sr_used = 0, sr_passes = 0; uint64_t sr_vram = 0; double sr_sharp = 0.0;
+    uint64_t sr_cpu_t0 = now_ns();
+    int sr_ts = !crt && ((sgsr && g_sview[idx]) || (fsr && g_sview[idx])) && g_fr[k].sr_qp && g_sr_diag.q_reset && g_sr_diag.q_ts;
+    if (sr_ts) { g_sr_diag.q_reset(cb, g_fr[k].sr_qp, 0, 2); g_sr_diag.q_ts(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_fr[k].sr_qp, 0); }
     if (crt && crt_ready(g_swap_fmt) && crt_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
         blit = -1;
     } else if (sgsr && sgsr_ready(g_swap_fmt) && sgsr_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {   // PEANUTS end
-        blit = -1;
+        blit = -1; sr_used = 2; sr_passes = 1;
     } else if (fsr && fsr_ready(g_swap_fmt) && fsr_mid(k, (uint32_t)dw, (uint32_t)dh) && fsr_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
-        blit = -1;
+        blit = -1; sr_used = 1;
+        sr_sharp = VKA_ENVF("DM_VK_FSR_SHARP", 0.25);
+        int single_pass = (sr_sharp < 0.0 && g_fsr.easu_sc && (g_pre == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR || !g_pre));
+        sr_passes = single_pass ? 1 : 2;
+        sr_vram = single_pass ? 0 : (uint64_t)NFRAME * (uint64_t)dw * (uint64_t)dh * 4ull;
     } else if (rot_rotates(g_pre) || vka_swap_rb() || (ownfmt && g_sview[idx])) {
         int ok = im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT) && g_sview[idx];
         if (ok) vka_barrier(cb);   // the replay's writes to the window texture (earlier submissions, in submission order)
@@ -1034,6 +1097,24 @@ static int present_one(const pq_item *it) {
         rot_copy(cb, k, idx, im, ok, cx, cy, cw, ch, dx, dy, dw, dh, !!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT));
         blit = -1;
     } else vka_img_barrier(cb, g_simg[idx], VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    if (sr_ts && sr_used) { g_sr_diag.q_ts(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_fr[k].sr_qp, 1); g_fr[k].sr_has_ts = 1; }
+    if (sr_used) {
+        double c_ms = (double)(now_ns() - sr_cpu_t0) / 1e6;
+        g_sr_diag.cpu_ms_ema = g_sr_diag.cpu_ms_ema > 0.0 ? (g_sr_diag.cpu_ms_ema * 0.85 + c_ms * 0.15) : c_ms;
+        atomic_store(&g_sr_diag.pub_cpu_ms, (float)g_sr_diag.cpu_ms_ema);
+    }
+    atomic_store(&g_sr_diag.pub_algo, sr_used);
+    atomic_store(&g_sr_diag.pub_in_w, cw); atomic_store(&g_sr_diag.pub_in_h, ch);
+    atomic_store(&g_sr_diag.pub_out_w, dw); atomic_store(&g_sr_diag.pub_out_h, dh);
+    atomic_store(&g_sr_diag.pub_passes, sr_passes);
+    uint64_t sr_now = now_ns();
+    if (sr_used != g_sr_diag.algo || cw != g_sr_diag.in_w || ch != g_sr_diag.in_h || dw != g_sr_diag.out_w || dh != g_sr_diag.out_h || (sr_used && sr_now - g_sr_diag.last_log_ns >= 15000000000ull)) {
+        g_sr_diag.algo = sr_used; g_sr_diag.in_w = cw; g_sr_diag.in_h = ch; g_sr_diag.out_w = dw; g_sr_diag.out_h = dh;
+        g_sr_diag.passes = sr_passes; g_sr_diag.vram_bytes = sr_vram; g_sr_diag.sharp = sr_sharp; g_sr_diag.last_log_ns = sr_now;
+        VLOG("[mali-diag] sr: algo=%s in=%dx%d out=%dx%d sr_gpu=%.2fms sr_cpu=%.2fms sharp=%.2f vram=%lluKB passes=%d copies=0 bypass=%d",
+             sr_used == 1 ? "FSR1" : sr_used == 2 ? "SGSR1" : "OFF", cw, ch, dw, dh,
+             g_sr_diag.gpu_ms_ema, g_sr_diag.cpu_ms_ema, sr_sharp, (unsigned long long)(sr_vram / 1024ull), sr_passes, sr_bypass);
+    }
     if (blit < 0) {}
     else if (!blit || dw < ew || dh < eh) {   // the bars: dx or dy is 0 for a picture against an edge
         VkClearColorValue black = {{0, 0, 0, 1}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};

@@ -1397,6 +1397,7 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     vka_img *im = to_tex ? vka_tex_get(c->tex, g_cb) : vka_tex_get_src(c->tex, g_cb);   // PEANUTS: a texture → buffer copy reads it (vka_tex_get_src)
     if (!im) return;
     if (to_tex) vka_tex_own(im, g_cb);
+    if (VKA_ENV("DM_VK_R16_LOG", 0) && im->d.format == 0x6 && im->w == 1024) { static _Atomic int n_; if (atomic_fetch_add(&n_, 1) < 32) VLOG("r16 copy_bt to_tex=%d serial=%llu %ux%u lv=%u l0=%u reg=(%d,%d %ux%u)", to_tex, (unsigned long long)im->serial, im->w, im->h, c->has_view ? c->view.base_level : 0, c->has_view ? c->view.min_layer : 0, c->r.xoffset, c->r.yoffset, c->r.width, c->r.height); }
     // PEANUTS: DM_RES_SCALE: the buffer's texels are the texture's size, so a scaled image is made 1x first (and its shape stays 1x: vka_resscale.inc)
     if (im->rsc && !vka_tex_rs_down(im, g_cb, to_tex ? RS_WHY_B2T : RS_WHY_T2B)) { vka_rs_st.skip++; VRED_ONCE("res scale: a buffer copy with scaled texture serial %llu was left out (it could not be made 1x then)", (unsigned long long)im->serial); return; }
     VkImageAspectFlags asp = copy_aspect(im, to_tex ? "buffer → texture copy" : "texture → buffer copy"); if (!asp) return;
@@ -1893,6 +1894,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     vka_img *s = vka_tex_get_src(c->src, g_cb), *d = vka_tex_get(c->dst, g_cb);   // PEANUTS: the source is read (vka_tex_get_src)
     if (!s || !d) return;
     vka_tex_own(d, g_cb);
+    if (VKA_ENV("DM_VK_R16_LOG", 0) && d->d.format == 0x6 && d->w == 1024) { static _Atomic int n_; if (atomic_fetch_add(&n_, 1) < 32) VLOG("r16 copy_t2t src=%llu(fmt=%#x %ux%u) dst=%llu(%ux%u) sr=(%d,%d %ux%u) dr=(%d,%d %ux%u)", (unsigned long long)s->serial, s->d.format, s->w, s->h, (unsigned long long)d->serial, d->w, d->h, c->sr.xoffset, c->sr.yoffset, c->sr.width, c->sr.height, c->dr.xoffset, c->dr.yoffset, c->dr.width, c->dr.height); }
     // PEANUTS: the copy goes by the formats of the two textures the game named, not by their images'. A texture may be a view of an image of another format (textures of
     // two formats over one memory share an image: vka_tex.c, Learned view formats), and judged by the images a copy between two R11G11B10 textures, the second sharing an
     // R32 float texture's image, was a "format-changing" one: the blit converted the colour into the float image (red only), and what read the texture afterwards saw those

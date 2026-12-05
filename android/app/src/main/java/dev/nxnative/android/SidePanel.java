@@ -494,11 +494,12 @@ final class SidePanel extends FrameLayout {
 
         optionGroupRows();   // PEANUTS: option groups, above frame generation
 
-        if (Prefs.fgEngine(act, game()) == Prefs.FG_ZEROFG) {
+        {
+            boolean zfgActive = Prefs.fgEngine(act, game()) == Prefs.FG_ZEROFG;
             head("Frame generation (ZeroFG)");
             android.widget.CheckBox zfgOn = new android.widget.CheckBox(act);
             zfgOn.setText("ZeroFG Enabled");
-            zfgOn.setChecked(true);
+            zfgOn.setChecked(zfgActive);
             box.addView(zfgOn);
 
             String[] quickPresets = {"Fixed x2 (30→60)", "Custom 40→60", "Custom 45→60", "Custom 50→60", "Auto Target 60"};
@@ -513,6 +514,7 @@ final class SidePanel extends FrameLayout {
             int curBase = Prefs.FG_BASE_FPS_VALS[Prefs.fgBaseFpsIdx(act, game())];
             int initP = (curGm == Prefs.FG_MODE_AUTO) ? 4 : (curGm == Prefs.FG_MODE_CUSTOM && curBase == 40) ? 1 : (curGm == Prefs.FG_MODE_CUSTOM && curBase == 45) ? 2 : (curGm == Prefs.FG_MODE_CUSTOM && curBase == 50) ? 3 : 0;
             prg.check(250 + initP);
+            prg.setVisibility(zfgActive ? View.VISIBLE : View.GONE);
             box.addView(prg);
 
             android.widget.RadioGroup zrg = new android.widget.RadioGroup(act);
@@ -523,6 +525,7 @@ final class SidePanel extends FrameLayout {
                 zrg.addView(rb);
             }
             zrg.check(300 + Prefs.zfgMode(act, game()));
+            zrg.setVisibility(zfgActive ? View.VISIBLE : View.GONE);
             box.addView(zrg);
 
             Runnable pushZfg = () -> {
@@ -540,6 +543,8 @@ final class SidePanel extends FrameLayout {
                 Prefs.fgBaseFpsIdx(act, game(), baseIdx);
                 Prefs.fgTargetIdx(act, game(), 0);
                 Prefs.zfgMode(act, game(), m);
+                prg.setVisibility(on ? View.VISIBLE : View.GONE);
+                zrg.setVisibility(on ? View.VISIBLE : View.GONE);
                 if (on && base > 0) Native.fpsLimitSet(base);
                 else Native.fpsLimitSet(60);
                 Native.frameGenSet3(eng, gm, gm == Prefs.FG_MODE_FIXED ? 2 : 4, tgt, 50, m);
@@ -548,9 +553,7 @@ final class SidePanel extends FrameLayout {
             zfgOn.setOnCheckedChangeListener((b, on) -> pushZfg.run());
             prg.setOnCheckedChangeListener((g, id) -> pushZfg.run());
             zrg.setOnCheckedChangeListener((g, id) -> pushZfg.run());
-            lsfgNow = note("Now: ZeroFG live.");
-        } else {
-            lsfgNow = Lsfg.rows(act, box, "", () -> { Lsfg.push(act); refresh(); });
+            lsfgNow = note(zfgActive ? "Now: ZeroFG live." : "Now: Native rendering (ZeroFG off).");
         }
 
         head("Super Resolution");

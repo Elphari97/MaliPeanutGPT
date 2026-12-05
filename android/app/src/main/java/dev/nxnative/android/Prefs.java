@@ -682,20 +682,24 @@ final class Prefs {
         of(c).edit().putInt(gameKey("tex_output", titleId), v).commit();
     }
 
-    // F1F: Per-game Frame Generation (0=OFF default, 1=LSFG, 2=ZeroFG Experimental)
+    // F1F: Per-game Frame Generation (0=OFF default, 2=ZeroFG; legacy 1=LSFG migrated to OFF)
     static final int FG_OFF = 0, FG_LSFG = 1, FG_ZEROFG = 2;
-    static final String[] FG_ENGINES = {"OFF (Default)", "LSFG", "ZeroFG (Experimental)"};
+    static final String[] FG_ENGINES = {"OFF (Default)", "LSFG", "ZeroFG"};
     static boolean hasFgEngine(Context c, String titleId) {
         return of(c).contains(gameKey("fg_engine", titleId));
     }
     static int fgEngine(Context c, String titleId) {
         String k = gameKey("fg_engine", titleId);
-        if (!of(c).contains(k)) return Lsfg.on(c) ? FG_LSFG : FG_OFF;
+        if (!of(c).contains(k)) return FG_OFF;
         int v = of(c).getInt(k, FG_OFF);
-        return v >= 0 && v < FG_ENGINES.length ? v : FG_OFF;
+        if (v == FG_LSFG) {
+            of(c).edit().putInt(k, FG_OFF).commit();
+            return FG_OFF;
+        }
+        return v == FG_ZEROFG ? FG_ZEROFG : FG_OFF;
     }
     static void fgEngine(Context c, String titleId, int engine) {
-        int v = engine >= 0 && engine < FG_ENGINES.length ? engine : FG_OFF;
+        int v = engine == FG_ZEROFG ? FG_ZEROFG : FG_OFF;
         of(c).edit().putInt(gameKey("fg_engine", titleId), v).commit();
     }
 

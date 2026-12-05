@@ -45,8 +45,8 @@ static void settings_init(void) {
     if ((e = getenv("DM_LSFG_FLOW"))) atomic_store(&g_flow, atoi(e));
     if ((e = getenv("DM_ZEROFG_MODE"))) atomic_store(&g_zfg_mode, atoi(e));
     const char *eng = getenv("DM_FG_ENGINE");
-    int req_eng = (eng && *eng) ? atoi(eng) : ((e = getenv("DM_LSFG")) && atoi(e) ? 1 : 0);
-    if (req_eng < 0 || req_eng > 2) req_eng = 0;
+    int req_eng = (eng && *eng) ? atoi(eng) : 0;
+    if (req_eng != 2) req_eng = 0;   // MaliPeanutGPT: ZeroFG (2) or OFF (0) only; LSFG dormant
     atomic_store(&g_on, req_eng > 0 ? 1 : 0);
     atomic_compare_exchange_strong(&g_engine, &exp, req_eng);
 }
@@ -59,7 +59,7 @@ void nxhost_framegen_set(int on, int multiplier, int target_rate, int flow_pct) 
     atomic_store(&g_target, target_rate < 0 ? 0 : target_rate);
     atomic_store(&g_flow, flow_pct <= 0 ? 0 : flow_pct < 25 ? 25 : flow_pct > 100 ? 100 : flow_pct);
     atomic_store(&g_on, on ? 1 : 0);
-    atomic_store(&g_engine, on ? 1 : 0);
+    atomic_store(&g_engine, on ? 2 : 0);
     VLOG("frame generation: %s, x%d, target %d fps, flow %d%%", on ? "on" : "off", atomic_load(&g_mult), atomic_load(&g_target), atomic_load(&g_flow));
 }
 
@@ -68,7 +68,7 @@ void nxhost_framegen_set2(int engine, int multiplier, int target_rate, int flow_
 }
 
 void nxhost_framegen_set3(int engine, int fg_mode, int multiplier, int target_rate, int flow_pct, int zfg_mode) {
-    if (engine < 0 || engine > 2) engine = 0;
+    if (engine != 2) engine = 0;   // ZeroFG (2) or OFF (0) only; LSFG dormant
     if (fg_mode < 0 || fg_mode > 2) fg_mode = 0;
     atomic_store(&g_fg_mode, fg_mode);
     atomic_store(&g_mult, multiplier < 2 ? 2 : multiplier > 4 ? 4 : multiplier);

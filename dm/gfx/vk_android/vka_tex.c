@@ -3840,13 +3840,34 @@ void vka_tex_writeback(VkCommandBuffer cb) {
             continue;
         }
         uint32_t bpb = im->f.bpb, h = im->h; size_t row = im->d.stride ? im->d.stride : (size_t)im->w * bpb;
+        uint64_t wb_bytes = (uint64_t)row * (h - 1) + (uint64_t)im->w * bpb;
         VkBuffer b; VkDeviceSize o;
-        if ((im->pgen && nvn_pool_live(im->pool, NULL, NULL) != im->pgen) || row % bpb || !vka_addr((uint64_t)(uintptr_t)im->mem, (uint64_t)row * (h - 1) + (uint64_t)im->w * bpb, &b, &o, NULL) || o % (bpb % 4 ? 4 * bpb : bpb)) {
+        if ((im->pgen && nvn_pool_live(im->pool, NULL, NULL) != im->pgen) || row % bpb || !vka_addr((uint64_t)(uintptr_t)im->mem, wb_bytes, &b, &o, NULL) || o % (bpb % 4 ? 4 * bpb : bpb)) {
             VRED_ONCE("linear texture serial %llu (format %#x, row %zu) cannot be copied back into its storage: the CPU reads what it held", (unsigned long long)im->serial, im->d.format, row); unref_locked(im); continue; }
         if (!any) { vka_barrier(cb); any = 1; }
         VkBufferImageCopy c = {o, (uint32_t)(row / bpb), h, {im->aspect, 0, 0, 1}, {0, 0, 0}, {im->w, h, 1}};
         vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &c);
         im->wb_fence = vka_fence_last();   // (the submission this copy is recorded in, as vka_img_written's last_fence: vka_wbfollow.h)
+        if (V.mali_staging && VKA_ENV("DM_VK_WB_MALI_SYNC", 1)) {
+            uint64_t dst = (uint64_t)(uintptr_t)im->mem;
+            atomic_fetch_add_explicit(&g_gw_other, 1, memory_order_relaxed);
+            vka_tbuf_wrote(dst, wb_bytes);
+            gw_add_locked(GW_OPAQUE, dst, wb_bytes, 0, 0, NULL);
+            static uint64_t wb_reg, wb_reg_bytes, wb_1x1, wb_cna, wb_last_f;
+            wb_reg++; wb_reg_bytes += wb_bytes;
+            int is_1x1 = (im->w == 1 && h == 1);
+            if (is_1x1) wb_1x1++;
+            int is_cna = vka_mem_is_cpu_no_access(dst, wb_bytes);
+            if (is_cna) wb_cna++;
+            uint64_t f = vka_frame();
+            if ((is_1x1 && wb_1x1 <= 4) || (VKA_ENV("DM_VK_WB_LOG", 0) && f >= wb_last_f + 300)) {
+                wb_last_f = f;
+                VLOG("wb_mali_sync: frame %llu serial %llu %ux%u fmt %#x bpb %u row %zu bytes %llu addr %#llx seq %llu done %llu cna %d (reg=%llu 1x1=%llu cna_tot=%llu tot_bytes=%llu)",
+                     (unsigned long long)f, (unsigned long long)im->serial, im->w, h, im->d.format, bpb, row, (unsigned long long)wb_bytes,
+                     (unsigned long long)dst, (unsigned long long)(g_gwseq - 1), (unsigned long long)vka_done(), is_cna,
+                     (unsigned long long)wb_reg, (unsigned long long)wb_1x1, (unsigned long long)wb_cna, (unsigned long long)wb_reg_bytes);
+            }
+        }
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("linear texture serial %llu %ux%u format %#x: the GPU's content copied back into its storage", (unsigned long long)im->serial, im->w, h, im->d.format);
         unref_locked(im);
     }

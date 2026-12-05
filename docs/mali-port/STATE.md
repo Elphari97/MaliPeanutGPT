@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-05` (**Operation Fidelity: Graphics Unification GU-A..G** on `operation-fidelity-unification` [`f60eb250`]; APK `MaliPeanutGPT-0.11-fidelity-unified-debug.apk` SHA-256 `12619218...` `153/153` PASS; unified `Graphics` tab + Quick Settings, `Game Native (1.0x)` vs `Screen`, `1.0x->Screen` `SGSR 1` `0.50–0.59 ms`, Fusion `0.75x + FSR 1 + ZeroFG 30->60` `60.1–60.3 FPS` / `0/300/0/0` / `drop=0` / `4.55 W` mixed `chg=0` — see [FIDELITY_GRAPHICS_UNIFICATION_REPORT.md](FIDELITY_GRAPHICS_UNIFICATION_REPORT.md) & [FIDELITY_FUSION_BENCHMARK.md](FIDELITY_FUSION_BENCHMARK.md)). Previous `fidelity-tsr-checkpoint` (`1a41b1b1`), `fidelity-fluidmotion-checkpoint` (`1e2e216a`), `fidelity-fg-x2-validated` (`28ba2331`), and `m10c-validated` (`5e7e5dc6`) preserved.
+Last verified: `2026-12-05` (**Operation Hyrule II — H2A: Geometry & Terrain Correctness + ZeroFG Selection** on `operation-hyrule-ii`, tag `h2a-writeback-validated`; BOTW feet-sinking root cause fixed via `DM_VK_WB_MALI_SYNC=1` default in `vka_tex_writeback()`, A-B-A device-verified on Xiaomi 15T Pro; ZeroFG sole FG engine with LSFG UI/auto-select removed; `153/153` bundled game profiles verified — see [H2A_FINAL_REPORT.md](H2A_FINAL_REPORT.md)). Previous `fidelity-unified-checkpoint` (`b828064b`), `fidelity-tsr-checkpoint` (`1a41b1b1`), `fidelity-fluidmotion-checkpoint` (`1e2e216a`), `fidelity-fg-x2-validated` (`28ba2331`), and `m10c-validated` (`5e7e5dc6`) preserved.
 
 ## 1. Git & Workspace Verification
 

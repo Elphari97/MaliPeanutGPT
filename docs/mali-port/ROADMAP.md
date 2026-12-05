@@ -80,6 +80,13 @@ Only execute the currently assigned milestone. Do not advance automatically with
   - **GU-A..G (DONE)**: `Game Native (1.0x)` vs `Screen` SR target, `1.0x` SR support, unified `Graphics` tab, legacy `Upscaler`/duplicate `ResScale` UI removal, Quick Settings `Render/SR/Out` readout, and verified `Render -> ZeroFG -> SR -> Present` Fusion ([FIDELITY_GRAPHICS_UNIFICATION_REPORT.md](FIDELITY_GRAPHICS_UNIFICATION_REPORT.md), [FIDELITY_FUSION_BENCHMARK.md](FIDELITY_FUSION_BENCHMARK.md)).
 - **Operation Fidelity SR — True Resolution Upscaling (DEFERRED)**: Render internally at `0.75x`/`0.5x` and reconstruct to `1x` output (auditing `FSR`, `SGSR`, `NDSR`, `DM_RES_SCALE`, and HUD/text preservation; primary future target: FC27 `0.75x -> 1x` at real `60 FPS` without FG).
 
+## Operation Hyrule II (H2A DONE — `h2a-writeback-validated`, H2B PENDING)
+- **H2A — Geometry & Terrain Correctness (`h2a-writeback-validated`, DONE)**:
+  - Fixed BOTW Link feet-sinking on grassy terrain by registering `vka_tex_writeback()` linear render-target copy-backs in `g_gw` when `V.mali_staging` is enabled (`DM_VK_WB_MALI_SYNC=1` default, `=0` diagnostic override retained). Verified A-B-A on Xiaomi 15T Pro (grass, rock, grass-rock transition, jump/land, force-close repeat).
+  - Finalized ZeroFG as the sole active FG engine (removed LSFG from Quick Settings & per-game Graphics UI, migrated legacy LSFG prefs to `FG_OFF`, retained dormant LSFG backend source, preserved SR & FG+SR).
+  - See [H2A_FINAL_REPORT.md](H2A_FINAL_REPORT.md).
+- **H2B — Operation Eclipse (PENDING)**: Separate lighting flicker (FC27) and overexposure (Stray/BOTW) investigation (smoke tests confirmed `vka_tex_writeback` is not invoked by Stray or FC27; `DM_VK_MALI_READBACK_OPT=0` / `DM_VK_MALI_BATCH_READBACK=0` and lighting/exposure passes remain for H2B).
+
 ## Operation 4W (PLANNED — Deferred Optimization Candidates)
 - **Goal**: FC27 native `1x`, sustained `60 FPS`, `~4 W`, `< 40°C`. Deferred candidates: BCn/ASTC decode/transcode deduplication, texture lifetime & cache reuse, memory bandwidth reduction, GPU/CPU scheduling & affinity, hardware counter profiling, render-pass optimization (`nlclear`, `depth_none_on`, `DETACH`), readback/upload reduction, and `xendroid-mali` research.
 

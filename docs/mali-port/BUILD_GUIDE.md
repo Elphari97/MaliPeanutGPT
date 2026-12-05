@@ -99,3 +99,7 @@ Before installing any build over ADB:
 3. **Preserve saves and prepared packs**:
    - External app data for `dev.nxnative.peanutmali.gpt` lives under `/sdcard/Android/data/dev.nxnative.peanutmali.gpt/files/`.
    - Shared game dumps/packs/saves outside app storage (e.g. `/sdcard/Switch2/` or `/sdcard/SW2/`) remain untouched as long as we never overwrite or delete them.
+4. **Mandatory Full Game Profile Packaging (Permanent Rule)**:
+   - Every production/unified APK build MUST set `-PnxGenericHost=true` without `-PnxDevSingleGame=true` and bundle all `peanuts/release-titles.txt` profiles (`153` profiles, covering all `138+` baseline titles).
+   - Always run `python dm/tools/verify_apk.py <apk_path> --pack-engine <fake|native>` before installing and verify `Profiles: 153/153` (no reduced profile database).
+   - Always install with `adb install -r` (never `adb uninstall` or `pm clear`) so user-created profiles, saves, and preferences are preserved.

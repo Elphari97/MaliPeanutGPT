@@ -217,9 +217,9 @@ final class GameSettings {
         {
             int fgEng = Prefs.fgEngine(a, id);
             int fgMode = Prefs.fgMode(a, id);
-            String fgVal = fgEng == Prefs.FG_OFF ? "OFF"
-                    : fgEng == Prefs.FG_LSFG ? ("LSFG (" + Prefs.FG_MODES[fgMode] + ")")
-                    : ("ZeroFG · " + Prefs.FG_MODES[fgMode] + " · " + Prefs.ZFG_MODES[Prefs.zfgMode(a, id)]);
+            String fgVal = fgEng == Prefs.FG_ZEROFG
+                    ? ("ZeroFG · " + Prefs.FG_MODES[fgMode] + " · " + Prefs.ZFG_MODES[Prefs.zfgMode(a, id)])
+                    : "OFF";
             picture.add(new Ui.Setting(a, "🎞️", "Frame Generation", v -> frameGenDialog(a, g, again))
                     .value(fgVal).chevron(a));
             if (fgEng != Prefs.FG_OFF) {
@@ -761,13 +761,11 @@ final class GameSettings {
         engHdr.setPadding(0, 10, 0, 4);
         box.addView(engHdr);
         android.widget.RadioGroup rgEng = new android.widget.RadioGroup(a);
-        for (int k = 0; k < Prefs.FG_ENGINES.length; k++) {
+        int[] engChoices = {Prefs.FG_OFF, Prefs.FG_ZEROFG};
+        for (int k : engChoices) {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
             String label = Prefs.FG_ENGINES[k];
-            if (k == Prefs.FG_LSFG && !nullDescOk) {
-                label += " (Unavailable: no nullDescriptor)";
-                rb.setEnabled(false);
-            } else if (k == Prefs.FG_ZEROFG && !vk13Ok) {
+            if (k == Prefs.FG_ZEROFG && !vk13Ok) {
                 label += " (Unavailable: requires Vulkan 1.3)";
                 rb.setEnabled(false);
             }

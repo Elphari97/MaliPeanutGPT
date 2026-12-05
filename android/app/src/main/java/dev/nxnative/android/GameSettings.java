@@ -206,7 +206,7 @@ final class GameSettings {
             picture.add(new Ui.Setting(a, "🔎", "Super Resolution", v -> superResDialog(a, g, again)).value(srVal).chevron(a));
         }
         if (prof != null && prof.renderCfg()) renderRows(a, g, prof, picture, again);   // Resolution, Upscaling quality, Graphics quality instead of Resolution (a render_cfg row)
-        if (simple) {   // the Upscaler stays as stored (GameActivity reads the preference); only testers change it for a game with Resolution presets
+        if (simple) {
         } else if (Prefs.dlssGame(id)) {   // a game on the DLSS stand-in (game.tsv dlss_standin): its Upscaler is the stand-in (GSR2's sliders under GSR 2, the sharpness under FSR 1)
             int dm = GameUpscaler.dlssMode(a, id);
             picture.add(track(recRows, Recommend.UPSCALER, new Ui.Setting(a, "🔍", "Upscaler", v -> dlssMode(a, g, again)).value(shortName(DlssTune.MODE_NAMES[dm])).chevron(a)));
@@ -214,10 +214,19 @@ final class GameSettings {
                 picture.add(new Ui.Setting(a, "🌀", "Motion clarity", v -> clarity(a, g, again)).value(dflt(GameUpscaler.ownClarity(a, id), DlssTune.clarityName(GameUpscaler.clarity(a, id)))).chevron(a).sub());
             if (DlssTune.showsSharp(dm))
                 picture.add(new Ui.Setting(a, "✨", DlssTune.sharpTitle(dm), v -> dlssSharp(a, g, again)).value(dflt(GameUpscaler.ownDlssSharp(a, id), DlssTune.sharpName(GameUpscaler.dlssSharp(a, id)))).chevron(a).sub());
-        } else {
-            picture.add(track(recRows, Recommend.UPSCALER, new Ui.Setting(a, "🔍", "Upscaler", v -> upscaler(a, g, again)).value(shortName(GameUpscaler.MODES[GameUpscaler.mode(a, id)])).chevron(a)));
-            if (GameUpscaler.mode(a, id) == GameUpscaler.MODE_FSR)   // only with FSR 1 chosen
-                picture.add(new Ui.Setting(a, "✨", "FSR sharpness", v -> sharpness(a, g, again)).value(dflt(GameUpscaler.ownSharp(a, id), GameUpscaler.sharpName(a, id))).chevron(a).sub());
+        }
+        {
+            int fgEng = Prefs.fgEngine(a, id);
+            int fgMode = Prefs.fgMode(a, id);
+            String fgVal = fgEng == Prefs.FG_OFF ? "OFF"
+                    : fgEng == Prefs.FG_LSFG ? ("LSFG (" + Prefs.FG_MODES[fgMode] + ")")
+                    : ("ZeroFG · " + Prefs.FG_MODES[fgMode] + " · " + Prefs.ZFG_MODES[Prefs.zfgMode(a, id)]);
+            picture.add(new Ui.Setting(a, "🎞️", "Frame Generation", v -> frameGenDialog(a, g, again))
+                    .value(fgVal).chevron(a));
+            if (fgEng != Prefs.FG_OFF) {
+                picture.add(new Ui.Setting(a, "📊", "Frame Generation HUD", null)
+                        .toggle(a, Prefs.fgHud(a, id), (b, on) -> Prefs.fgHud(a, id, on)).sub());
+            }
         }
         picture.add(new Ui.Setting(a, "📺", "Display", v -> display(a, g, again)).value(displayLabel(a, id)).chevron(a));   // PEANUTS: displayLabel (Fill)
         picture.add(new Ui.Setting(a, "📼", "CRT filter", v -> crt(a, g, again)).value(CrtFilter.label(CrtFilter.mode(a, id))).chevron(a));   // PEANUTS: CrtFilter
@@ -338,27 +347,7 @@ final class GameSettings {
                 .note("ASTC texture compression may reduce GPU memory usage and texture bandwidth. Experimental; compatibility and performance may vary by game and driver.").chevron(a));
         int fgEng = Prefs.fgEngine(a, id);
         int fgMode = Prefs.fgMode(a, id);
-        int fgMult = Prefs.FG_MULTS[Prefs.fgMultIdx(a, id)];
-        int fgTarget = Prefs.FG_TARGET_VALS[Prefs.fgTargetIdx(a, id)];
-        String fgVal = Prefs.FG_ENGINES[fgEng];
-        if (fgEng != Prefs.FG_OFF) {
-            if (fgMode == Prefs.FG_MODE_FIXED) fgVal += " · x" + fgMult;
-            else if (fgMode == Prefs.FG_MODE_AUTO) fgVal += " · Auto " + fgTarget;
-            else fgVal += " · " + Prefs.FG_BASE_FPS_LABELS[Prefs.fgBaseFpsIdx(a, id)] + "→" + fgTarget;
-        }
-        String fgDesc = fgEng == Prefs.FG_ZEROFG
-                ? "ZeroFG (" + Prefs.FG_MODES[fgMode] + "): Quality " + Prefs.ZFG_MODES[Prefs.zfgMode(a, id)] + ". Supports Fixed x2/x3/x4, Auto Target, and fractional Custom Base/Target (40→60, 45→60)."
-                : fgEng == Prefs.FG_LSFG
-                ? "LSFG: Lossless Scaling frame generation (requires Lossless.dll and null descriptors)."
-                : "Frame Generation is OFF (native presentation). Tap to configure Engine, Mode, Base FPS, and Target FPS.";
-        advanced.add(new Ui.Setting(a, "🎞️", "Frame Generation", v -> frameGenDialog(a, g, again))
-                .value(fgVal)
-                .note(fgDesc).chevron(a));
-        if (fgEng != Prefs.FG_OFF) {
-            advanced.add(new Ui.Setting(a, "📊", "Frame Generation HUD", null)
-                    .toggle(a, Prefs.fgHud(a, id), (b, on) -> Prefs.fgHud(a, id, on))
-                    .says("Compact FG HUD (REAL / GEN / OUT / FG ms / PWR / TEMP)", "Standard overlay"));
-        }
+        // Frame Generation moved to Graphics (picture) tab (GU-C)
         advanced.add(new Ui.Setting(a, "⏲️", "GPU timing", v -> gpuTiming(a, g, again)).value(gpuTsLabel(a, id)).note("What the game's GPU timestamps measure: per segment lets its dynamic resolution see the real GPU time").chevron(a));
         // Speed-ups that pay off most on Qualcomm's driver (fewer draws for the GPU, less CPU a render pass); off by default (with either on, a tester lost the GPU on Adreno 830
         // with Turnip in 1-2 of 5 starts: open), each one can be turned on alone
@@ -938,6 +927,17 @@ final class GameSettings {
         rgSr.check(420 + Prefs.srMode(a, id));
         box.addView(rgSr);
 
+        box.addView(Ui.small(a, "\nOutput Resolution"));
+        android.widget.RadioGroup rgTgt = new android.widget.RadioGroup(a);
+        for (int k = 0; k < Prefs.SR_TARGETS.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(a);
+            rb.setText(Prefs.SR_TARGETS[k]);
+            rb.setId(440 + k);
+            rgTgt.addView(rb);
+        }
+        rgTgt.check(440 + Prefs.srTarget(a, id));
+        box.addView(rgTgt);
+
         LinearLayout sharpBox = new LinearLayout(a);
         sharpBox.setOrientation(LinearLayout.VERTICAL);
         int curSharp = Prefs.srSharpPct(a, id);
@@ -969,6 +969,8 @@ final class GameSettings {
                     if (si >= 0 && si < scaleVals.length) ResScale.set(a, id, scaleVals[si]);
                     int sm = rgSr.getCheckedRadioButtonId() - 420;
                     if (sm >= 0 && sm < Prefs.SR_MODES.length) Prefs.srMode(a, id, sm);
+                    int st = rgTgt.getCheckedRadioButtonId() - 440;
+                    if (st >= 0 && st < Prefs.SR_TARGETS.length) Prefs.srTarget(a, id, st);
                     Prefs.srSharpPct(a, id, sb.getProgress());
                     done.run();
                 })

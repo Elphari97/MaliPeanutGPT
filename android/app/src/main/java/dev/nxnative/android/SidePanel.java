@@ -564,6 +564,25 @@ final class SidePanel extends FrameLayout {
         srg.check(350 + Prefs.srMode(act, game()));
         box.addView(srg);
 
+        android.widget.RadioGroup strg = new android.widget.RadioGroup(act);
+        strg.setOrientation(android.widget.RadioGroup.HORIZONTAL);
+        for (int k = 0; k < Prefs.SR_TARGETS.length; k++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(act);
+            rb.setText(k == 0 ? "Screen" : "Game Native");
+            rb.setId(370 + k);
+            strg.addView(rb);
+        }
+        strg.check(370 + Prefs.srTarget(act, game()));
+        strg.setOnCheckedChangeListener((g, id) -> {
+            int t = id - 370;
+            if (t >= 0 && t < Prefs.SR_TARGETS.length) {
+                Prefs.srTarget(act, game(), t);
+                Prefs.srPushCtl(act, game());
+                refresh();
+            }
+        });
+        box.addView(strg);
+
         int curSharp = Prefs.srSharpPct(act, game());
         TextView srSharpLbl = note("Sharpening: " + curSharp + "%");
         android.widget.SeekBar srSharpSb = new android.widget.SeekBar(act);

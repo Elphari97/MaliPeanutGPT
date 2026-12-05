@@ -705,6 +705,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         GameUpscaler.env(this, id, env);   // the Upscaler (Game settings, the in-game panel): the game's own upscaler and the present's scaling
         int srM = Prefs.srMode(this, id);
         env.add("DM_VK_SR_MODE=" + srM);
+        env.add("DM_VK_SR_TARGET=" + Prefs.srTarget(this, id));
         if (srM == Prefs.SR_FSR1) env.add("DM_VK_FSR_SHARP=" + String.format(java.util.Locale.ROOT, "%.2f", Prefs.srSharpStops(Prefs.srSharpPct(this, id))));
         env.add(CrtFilter.line(this, id));   // PEANUTS: the CRT filter (Settings › Display, Game settings, the in-game panel; CrtFilter)
         if (Prefs.drsGame(id)) { int[] drs = Prefs.DRS[Prefs.drs(this, id)]; env.add("DM_DRS=" + drs[0] + "," + drs[1]); }   // dynamic resolution range (Prefs.DRS)

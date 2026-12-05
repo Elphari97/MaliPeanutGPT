@@ -761,6 +761,8 @@ final class Prefs {
 
     static final int SR_OFF = 0, SR_FSR1 = 1, SR_SGSR1 = 2;
     static final String[] SR_MODES = {"OFF", "FSR 1 (EASU+RCAS)", "SGSR 1 (1-Pass)"};
+    static final int SR_TARGET_SCREEN = 0, SR_TARGET_NATIVE = 1;
+    static final String[] SR_TARGETS = {"Screen Resolution", "Game Native (1.0x)"};
     static int srMode(Context c, String titleId) {
         int v = of(c).getInt(gameKey("sr_mode", titleId), SR_OFF);
         return v >= 0 && v < SR_MODES.length ? v : SR_OFF;
@@ -768,6 +770,14 @@ final class Prefs {
     static void srMode(Context c, String titleId, int mode) {
         int v = mode >= 0 && mode < SR_MODES.length ? mode : SR_OFF;
         of(c).edit().putInt(gameKey("sr_mode", titleId), v).commit();
+    }
+    static int srTarget(Context c, String titleId) {
+        int v = of(c).getInt(gameKey("sr_target", titleId), SR_TARGET_SCREEN);
+        return v >= 0 && v < SR_TARGETS.length ? v : SR_TARGET_SCREEN;
+    }
+    static void srTarget(Context c, String titleId, int target) {
+        int v = target >= 0 && target < SR_TARGETS.length ? target : SR_TARGET_SCREEN;
+        of(c).edit().putInt(gameKey("sr_target", titleId), v).commit();
     }
     static int srSharpPct(Context c, String titleId) {
         int v = of(c).getInt(gameKey("sr_sharp_pct", titleId), 75);
@@ -785,9 +795,11 @@ final class Prefs {
         java.io.File ext = c.getExternalFilesDir(null);
         if (ext == null) return;
         int m = srMode(c, titleId);
+        int t = srTarget(c, titleId);
         float st = srSharpStops(srSharpPct(c, titleId));
         try (java.io.FileWriter w = new java.io.FileWriter(new java.io.File(ext, "ctl.txt"), true)) {
             w.write("env DM_VK_SR_MODE=" + m + "\n");
+            w.write("env DM_VK_SR_TARGET=" + t + "\n");
             if (m == SR_FSR1) w.write("env DM_VK_FSR_SHARP=" + String.format(java.util.Locale.ROOT, "%.2f", st) + "\n");
         } catch (java.io.IOException ignored) {}
     }

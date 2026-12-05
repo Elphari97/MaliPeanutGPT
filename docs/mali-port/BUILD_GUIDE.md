@@ -99,7 +99,10 @@ Before installing any build over ADB:
 3. **Preserve saves and prepared packs**:
    - External app data for `dev.nxnative.peanutmali.gpt` lives under `/sdcard/Android/data/dev.nxnative.peanutmali.gpt/files/`.
    - Shared game dumps/packs/saves outside app storage (e.g. `/sdcard/Switch2/` or `/sdcard/SW2/`) remain untouched as long as we never overwrite or delete them.
-4. **Mandatory Full Game Profile Packaging (Permanent Rule)**:
-   - Every production/unified APK build MUST set `-PnxGenericHost=true` without `-PnxDevSingleGame=true` and bundle all `peanuts/release-titles.txt` profiles (`153` profiles, covering all `138+` baseline titles).
-   - Always run `python dm/tools/verify_apk.py <apk_path> --pack-engine <fake|native>` before installing and verify `Profiles: 153/153` (no reduced profile database).
-   - Always install with `adb install -r` (never `adb uninstall` or `pm clear`) so user-created profiles, saves, and preferences are preserved.
+4. **Mandatory Full Game Profile & Package Identity Rule (Permanent Rule)**:
+   - Every diagnostic/unified/production APK build MUST pass:
+     - `"-PnxFullPackageId=dev.nxnative.peanutmali.m9b4.test"` (never rely on Gradle's default `dev.nxnative.peanutmali.gpt`!)
+     - `"-PnxGenericHost=true"` without `-PnxDevSingleGame=true` (`153/153` profiles from `peanuts/release-titles.txt`)
+     - `"-PnxPackEngine=fake"` (or `native` for full pack builds)
+   - Use `scripts\mali_diag_install.ps1` (or manually verify `aapt2 dump badging`, `apksigner verify --print-certs` against `.mali-dev/artifacts/MaliPeanutGPT-0.12-h2a-validated-debug.apk`, and `python dm/tools/verify_apk.py <apk_path> --pack-engine <fake|native>`).
+   - Always install with `adb install -r` (never `adb uninstall` or `pm clear`) so `vk_pipelines-fp0.bin`, user-created profiles, saves, and preferences are preserved.

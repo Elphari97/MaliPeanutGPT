@@ -20,6 +20,13 @@
 ### ADR-005: Operation Fidelity Workstreams & M10C Texture Control (`2026-12-04`)
 - **Decision**: Expose `Texture Output` (`Uncompressed (Default)` / `ASTC 4x4 (Experimental)`) independently of `BCn Decoder` (`CPU`/`GPU`/`Auto`) and `BCn Alias` (`OFF`/`ON`), using `DM_VK_MALI_TEX_OUTPUT` as the sole runtime switch. Separate future **Operation Fidelity** into **SR (True Resolution Upscaling)** and **FG (ZeroFG / LSFG)** workstreams (planning only during M10C).
 
+### ADR-006: Mandatory Package Identity & Cache-Preserving Incremental Installs (`2026-12-05`)
+- **Context**: Omitting `-PnxFullPackageId=dev.nxnative.peanutmali.m9b4.test` caused `build.gradle` to fall back to `dev.nxnative.peanutmali.gpt`, creating a separate app with empty caches instead of upgrading the existing `0.12-h2a-validated` installation.
+- **Decision**: All diagnostic and release builds targeting the existing Xiaomi 15T Pro installation MUST pass `-PnxFullPackageId=dev.nxnative.peanutmali.m9b4.test`, `-PnxGenericHost=true`, and verify `aapt2 dump badging`, `apksigner verify --print-certs`, and `verify_apk.py` (`153/153`) via `scripts/mali_diag_install.ps1` before `adb install -r`.
+
+### ADR-007: Default `DM_VK_TBUF_GW=0` on Mali (`2026-12-05`)
+- **Decision**: Default `DM_VK_TBUF_GW` to `0` on Mali (`V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.mali_staging`) via `tbuf_gw_on()` in `vka_draw.c` to eliminate Stray and FC27 lighting flicker, while preserving `1` on non-Mali GPUs and explicit env overrides.
+
 ## Git Checkpoints
 
 | Commit | Branch | Milestone | Summary | Verification |

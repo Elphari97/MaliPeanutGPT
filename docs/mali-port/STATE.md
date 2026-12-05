@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-05` (**Operation Hyrule II — H2A: Geometry & Terrain Correctness + ZeroFG Selection** on `operation-hyrule-ii`, tag `h2a-writeback-validated`; BOTW feet-sinking root cause fixed via `DM_VK_WB_MALI_SYNC=1` default in `vka_tex_writeback()`, A-B-A device-verified on Xiaomi 15T Pro; ZeroFG sole FG engine with LSFG UI/auto-select removed; `153/153` bundled game profiles verified — see [H2A_FINAL_REPORT.md](H2A_FINAL_REPORT.md)). Previous `fidelity-unified-checkpoint` (`b828064b`), `fidelity-tsr-checkpoint` (`1a41b1b1`), `fidelity-fluidmotion-checkpoint` (`1e2e216a`), `fidelity-fg-x2-validated` (`28ba2331`), and `m10c-validated` (`5e7e5dc6`) preserved.
+Last verified: `2026-12-05` (**Operation Hyrule II — H2B: Operation Eclipse** on `operation-hyrule-ii`, tag `h2b-eclipse-validated`; Stray and FC27 lighting flicker eliminated via `tbuf_gw_on()` defaulting `DM_VK_TBUF_GW=0` on Mali in `vka_draw.c`, visually validated by user, `153/153` profiles, see [H2B_FINAL_REPORT.md](H2B_FINAL_REPORT.md)). **Operation Infinity Castle (IC-A)** active for Demon Slayer (`0100AD80208A8000`). Previous `h2a-writeback-validated` (`0343c916`), `fidelity-unified-checkpoint` (`b828064b`), `fidelity-tsr-checkpoint` (`1a41b1b1`), `fidelity-fluidmotion-checkpoint` (`1e2e216a`), `fidelity-fg-x2-validated` (`28ba2331`), and `m10c-validated` (`5e7e5dc6`) preserved.
 
 ## 1. Git & Workspace Verification
 

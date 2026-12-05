@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-05` (**Operation Fidelity: FluidMotion FM-A/B/E/G** on `operation-fidelity-fluidmotion` [`c7f68e26`]; APK `MaliPeanutGPT-0.9-fidelity-fluidmotion-debug.apk` SHA-256 `82021BB4...` `153/153` PASS; direct `A2B10G10R10` output reduced `Zero Full` `fg_gpu` to `4.01–5.64 ms`; fractional `40→60` / `45→60` / `50→60` & `Auto Target 60` verified on FC27 with `out_fps=59.8–60.7`, `fg_pace=0/300/0/0`, `drop=0`, `0` crashes — see [FIDELITY_FLUIDMOTION_REPORT.md](FIDELITY_FLUIDMOTION_REPORT.md) & [FIDELITY_FLUIDMOTION_BENCHMARK.md](FIDELITY_FLUIDMOTION_BENCHMARK.md)). Previous `fidelity-fg-x2-validated` (`28ba2331`) and `m10c-validated` (`5e7e5dc6`) & their APKs preserved.
+Last verified: `2026-12-05` (**Operation Fidelity: True Super Resolution TSR-A..E, G** on `operation-fidelity-superresolution` [`ef3e6af3`]; APK `MaliPeanutGPT-0.10-fidelity-superresolution-debug.apk` SHA-256 `C7491861...` `153/153` PASS; FC27 `0.75x`/`0.5x`/`1.0x` bypass verified: `FSR 1` `2.34–3.80 ms` GPU, `SGSR 1` `2.30–2.51 ms` GPU / `0 KB` VRAM, `0.5x` `~60 FPS` at `4.38 W` `chg=0`, `0` crashes — see [FIDELITY_TSR_REPORT.md](FIDELITY_TSR_REPORT.md) & [FIDELITY_TSR_BENCHMARK.md](FIDELITY_TSR_BENCHMARK.md)). Previous `fidelity-fluidmotion-checkpoint` (`1e2e216a`), `fidelity-fg-x2-validated` (`28ba2331`), and `m10c-validated` (`5e7e5dc6`) preserved.
 
 ## 1. Git & Workspace Verification
 

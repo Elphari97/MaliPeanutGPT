@@ -1172,8 +1172,10 @@ static int present_one(const pq_item *it) {
     // FSR in place of the blit or the rotated copy for a picture scaled up; switched on live, the swapchain has no attachment views yet: blitted once, and the next swapchain has them.
     // A view that failed on a swapchain made for FSR is not asked for again: each present would make a new swapchain (a queue idle) and fail the same way
     int sr_nat_mode = (sr_target_env() == 1 && im) ? 1 : 0;
-    int sr_w = sr_nat_mode ? (int)im->w : dw;
-    int sr_h = sr_nat_mode ? (int)im->h : dh;
+    static int g_sr_guest_w = 1280, g_sr_guest_h = 720;
+    if (im && !it->src && (int)im->w >= 1280) { g_sr_guest_w = (int)im->w; g_sr_guest_h = (int)im->h; }
+    int sr_w = sr_nat_mode ? g_sr_guest_w : dw;
+    int sr_h = sr_nat_mode ? g_sr_guest_h : dh;
     int sr_bypass = sr_bypass_native(cw, ch, sr_w, sr_h);
     int fsr = !sr_bypass && blit > 0 && fsr_wanted() && (sr_w > cw || sr_h > ch) && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);

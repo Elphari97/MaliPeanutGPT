@@ -198,7 +198,6 @@ final class GameSettings {
                 picture.add(prepared(new Ui.Setting(a, "🎬", "3D scene", v -> scene(a, g, again)), sceneValue(a, g, SceneRes.presets(prof))).chevron(a));
         }
         { Ui.Setting cm = ScreenMode.row(a, g, again); if (cm != null) picture.add(cm); }   // PEANUTS: Console mode (Docked / Handheld)
-        { Ui.Setting rs = ResScale.row(a, g, again); if (rs != null) picture.add(rs); }   // PEANUTS: Resolution scale (the host's DM_RES_SCALE)
         {
             int srM = Prefs.srMode(a, id), q = ResScale.quarters(a, id);
             String rsLbl = q == 2 ? "0.5x (640x360)" : q == 3 ? "0.75x (960x540)" : "1.0x (Native)";

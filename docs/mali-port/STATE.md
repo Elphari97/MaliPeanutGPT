@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-04` (**Operation Fidelity Phase 1 Fixed x2 validated** on `operation-fidelity-fg` [`fidelity-fg-x2-validated`]; APK `MaliPeanutGPT-0.9-fidelity-zerofg-debug.apk` SHA-256 `B95B87CA...` `153/153` PASS; FC27 ~3 min controlled unplugged: Native 60 `59.87 FPS / 5.46 W`, Native 30 `30.03 FPS / 4.06 W`, ZeroFG x2 `29.89->59.7 FPS / 4.30 W / drop=0 / 0/300/0/0` vsync pacing; Stray `30.02 FPS`, BOTW M11C clean, `0` crashes — see [FIDELITY_FG_IMPLEMENTATION_REPORT.md](FIDELITY_FG_IMPLEMENTATION_REPORT.md)). Previous `m10c-validated` (`5e7e5dc6`) & APK preserved.
+Last verified: `2026-12-05` (**Operation Fidelity: FluidMotion FM-A/B/E/G** on `operation-fidelity-fluidmotion` [`c7f68e26`]; APK `MaliPeanutGPT-0.9-fidelity-fluidmotion-debug.apk` SHA-256 `82021BB4...` `153/153` PASS; direct `A2B10G10R10` output reduced `Zero Full` `fg_gpu` to `4.01–5.64 ms`; fractional `40→60` / `45→60` / `50→60` & `Auto Target 60` verified on FC27 with `out_fps=59.8–60.7`, `fg_pace=0/300/0/0`, `drop=0`, `0` crashes — see [FIDELITY_FLUIDMOTION_REPORT.md](FIDELITY_FLUIDMOTION_REPORT.md) & [FIDELITY_FLUIDMOTION_BENCHMARK.md](FIDELITY_FLUIDMOTION_BENCHMARK.md)). Previous `fidelity-fg-x2-validated` (`28ba2331`) and `m10c-validated` (`5e7e5dc6`) & their APKs preserved.
 
 ## 1. Git & Workspace Verification
 

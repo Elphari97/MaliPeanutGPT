@@ -17,10 +17,10 @@
   1. **Lower ZeroFG GPU cost & bandwidth**: ZeroFG operates on `56.25%` (`0.75x`) or `25%` (`0.5x`) of `720p` pixels instead of `100%`, reducing ZeroFG compute time and working VRAM proportionally.
   2. **Cleaner Optical Flow**: ZeroFG estimates motion on unsharpened pixels rather than RCAS/SGSR-sharpened edges, avoiding ringing-induced flow noise.
   3. **Zero extra intermediate copies**: `SGSR 1` (1-pass) and `FSR 1` write directly to the swapchain image `g_simg[idx]` in `present_one()`.
-- **Items to verify in the next Combined FG + SR operation**:
-  1. Verify `Z.out` (`VK_FORMAT_A2B10G10R10_UNORM_PACK32`, `VK_IMAGE_USAGE_SAMPLED_BIT`) creates a valid `VkImageView` in `sgsr_copy()` / `fsr_copy()` (`raw_unorm_twin` / `g_pfmt` check).
-  2. Verify `sr_bypass_native()` sees `gen[g]` (`cw == 960` or `640 < 1280`) as scaled and does **not** bypass SR on generated frames when `DM_RES_SCALE < 1.0`.
-  3. Profile combined `Render (0.75x / 0.5x) + ZeroFG (30->60 / 45->60) + SR (FSR 1 / SGSR 1)` against the `< 4 W` target at `60 FPS` output.
+- **Items verified in Graphics Unification (`GU-F`, `090131.log`)**:
+  1. `Z.out` (`VK_FORMAT_A2B10G10R10_UNORM_PACK32`, `out_fmt=64`) is consumed cleanly by `FSR 1` / `SGSR 1` (`60.1–60.3 FPS`, `drop=0`, `0/300/0/0` pacing).
+  2. `g_sr_guest_w x g_sr_guest_h` tracks unscaled guest resolution from real frames (`it->src == NULL`) so `Game Native (1.0x)` upscales both real frames and ZeroFG generated frames (`960x540 -> 1280x720`) instead of bypassing `gen[g]`.
+  3. `g_sr_nat` uses `g_rot.pipe` (`VK_FILTER_LINEAR`) for the final `Game Native -> Swapchain` blit so `g_pre` (`ROTATE_90/270`) is handled correctly on Android.
 
 ### Option B (Rejected): `Render (0.5x/0.75x) -> Super Resolution (1.0x) -> ZeroFG (at 1.0x) -> Present`
 - **Disadvantages**:

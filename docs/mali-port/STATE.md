@@ -1,6 +1,6 @@
 # Verified Project State & Audit
 
-Last verified: `2026-12-05` (**Operation Fidelity: True Super Resolution TSR-A..E, G** on `operation-fidelity-superresolution` [`ef3e6af3`]; APK `MaliPeanutGPT-0.10-fidelity-superresolution-debug.apk` SHA-256 `C7491861...` `153/153` PASS; FC27 `0.75x`/`0.5x`/`1.0x` bypass verified: `FSR 1` `2.34–3.80 ms` GPU, `SGSR 1` `2.30–2.51 ms` GPU / `0 KB` VRAM, `0.5x` `~60 FPS` at `4.38 W` `chg=0`, `0` crashes — see [FIDELITY_TSR_REPORT.md](FIDELITY_TSR_REPORT.md) & [FIDELITY_TSR_BENCHMARK.md](FIDELITY_TSR_BENCHMARK.md)). Previous `fidelity-fluidmotion-checkpoint` (`1e2e216a`), `fidelity-fg-x2-validated` (`28ba2331`), and `m10c-validated` (`5e7e5dc6`) preserved.
+Last verified: `2026-12-05` (**Operation Fidelity: Graphics Unification GU-A..G** on `operation-fidelity-unification` [`f60eb250`]; APK `MaliPeanutGPT-0.11-fidelity-unified-debug.apk` SHA-256 `12619218...` `153/153` PASS; unified `Graphics` tab + Quick Settings, `Game Native (1.0x)` vs `Screen`, `1.0x->Screen` `SGSR 1` `0.50–0.59 ms`, Fusion `0.75x + FSR 1 + ZeroFG 30->60` `60.1–60.3 FPS` / `0/300/0/0` / `drop=0` / `4.55 W` mixed `chg=0` — see [FIDELITY_GRAPHICS_UNIFICATION_REPORT.md](FIDELITY_GRAPHICS_UNIFICATION_REPORT.md) & [FIDELITY_FUSION_BENCHMARK.md](FIDELITY_FUSION_BENCHMARK.md)). Previous `fidelity-tsr-checkpoint` (`1a41b1b1`), `fidelity-fluidmotion-checkpoint` (`1e2e216a`), `fidelity-fg-x2-validated` (`28ba2331`), and `m10c-validated` (`5e7e5dc6`) preserved.
 
 ## 1. Git & Workspace Verification
 

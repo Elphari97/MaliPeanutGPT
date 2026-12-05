@@ -76,6 +76,8 @@ Only execute the currently assigned milestone. Do not advance automatically with
   - **FM-F (`Zero Adaptive`), FM-H (`Fixed x3/x4`, `90/120/144 FPS`), & Isolated Endurance (DEFERRED)**.
 - **Operation Fidelity: True Super Resolution (`operation-fidelity-superresolution`, `ef3e6af3`)**:
   - **TSR-A..E, G (DONE)**: Spatial GPU SR (`FSR 1 EASU+RCAS`, `SGSR 1 1-Pass`, `OFF` default), `1.0x` Native bypass, `VkQueryPool` GPU/CPU telemetry (`[mali-diag] sr:`), unified Game Settings + Quick Panel UI, and Combined FG+SR architecture ([FIDELITY_TSR_RESEARCH.md](FIDELITY_TSR_RESEARCH.md), [FIDELITY_TSR_REPORT.md](FIDELITY_TSR_REPORT.md), [FIDELITY_TSR_BENCHMARK.md](FIDELITY_TSR_BENCHMARK.md), [FIDELITY_TSR_KNOWN_ISSUES.md](FIDELITY_TSR_KNOWN_ISSUES.md), [FIDELITY_COMBINED_ARCHITECTURE.md](FIDELITY_COMBINED_ARCHITECTURE.md)).
+- **Operation Fidelity: Graphics Unification (`operation-fidelity-unification`, `f60eb250`)**:
+  - **GU-A..G (DONE)**: `Game Native (1.0x)` vs `Screen` SR target, `1.0x` SR support, unified `Graphics` tab, legacy `Upscaler`/duplicate `ResScale` UI removal, Quick Settings `Render/SR/Out` readout, and verified `Render -> ZeroFG -> SR -> Present` Fusion ([FIDELITY_GRAPHICS_UNIFICATION_REPORT.md](FIDELITY_GRAPHICS_UNIFICATION_REPORT.md), [FIDELITY_FUSION_BENCHMARK.md](FIDELITY_FUSION_BENCHMARK.md)).
 - **Operation Fidelity SR — True Resolution Upscaling (DEFERRED)**: Render internally at `0.75x`/`0.5x` and reconstruct to `1x` output (auditing `FSR`, `SGSR`, `NDSR`, `DM_RES_SCALE`, and HUD/text preservation; primary future target: FC27 `0.75x -> 1x` at real `60 FPS` without FG).
 
 ## Operation 4W (PLANNED — Deferred Optimization Candidates)

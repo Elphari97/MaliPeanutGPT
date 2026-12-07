@@ -27,6 +27,22 @@
 ### ADR-007: Default `DM_VK_TBUF_GW=0` on Mali (`2026-12-05`)
 - **Decision**: Default `DM_VK_TBUF_GW` to `0` on Mali (`V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.mali_staging`) via `tbuf_gw_on()` in `vka_draw.c` to eliminate Stray and FC27 lighting flicker, while preserving `1` on non-Mali GPUs and explicit env overrides.
 
+### ADR-008: Gate clipping emulation on validated modules and native guest state (`2026-12-05`)
+
+- **Decision** Keep runtime NOCLIP safety and hardware feature forwarding intact. Require a trace-proven guest enable mask and CLIP/CULL operation before choosing a runtime variant. Require validated offline modules and a depth/coverage comparison before using fragment rejection for any admitted draw class. The IC-G15 entry-point error is resolved offline in IC-G16. The native guest-state and device correctness gates remain open. Host NVN queue initialization does not establish native clipping state. [IC-G16 evidence](IC_G16_GUEST_CLIP_RECOVERY_REPORT.md)
+
+### ADR-009 — Bound clipping emulation by observed fragment ordering
+
+- Keep the guest-state gate in ADR-008. Treat Eden's unsupported-store omission as a negative control. A discard-first variant may be evaluated only for draw classes whose observed depth/stencil ordering and shader effects agree with the analytical clipping reference. IC-G18E found excess atomic writes when discard followed an atomic, and excess depth/stencil writes with forced early tests. Keep the Eden device-memory mapping evidence separate from the stock Mali pipeline crash until a correlated capture establishes a causal link. [IC-G18E results](IC_G18E_EDEN_DIFFERENTIAL_REPORT.md)
+
+### ADR-010 — IC-G18V independent verification & PanVK FS-lowering boundary (`2026-12-06`)
+
+- **Decision**: Retain IC-G19 LOCKED pending IC-G18F bounded Maxwell capture (`0x544`/`0x650`). Treat Faux123 (`609e653f61`) and PanVK G925 (`58f2c55854`) native `ClipDistance`/`CullDistance` as **FS-discard lowered**, not conforming pre-rasterization clipping references (proven by binary strings, `Da==Ea` byte-identity, `F_N_early` Early-ZS failure, and `P_N_vsonly`/`P_CULL_vsonly` failures). Any future CPU oracle must enforce Vulkan top-left tie-breaking and general positive `w` interpolation. Keep varying+discard (`E`) strictly excluded from `CULL` draws, `EarlyFragmentTests` draws, and pre-discard side effects. [IC-G18V report](IC_G18V_INDEPENDENT_VERIFICATION_REPORT.md) · [IC-G18F proposal](IC_G18F_GUEST_CAPTURE_PROPOSAL.md)
+
+### ADR-011 — IC-G18G-R Final Blade Verdict & Capability-Gated `ClipDistance` Lowering Architecture (`2026-12-07`)
+
+- **Decision**: Recommend **Option A — READY FOR IC-G19 GENERAL IMPLEMENTATION** (keeping **IC-G19 LOCKED** until explicit Project Owner & Technical Lead approval). Adopt general `!V.clip_dist` capability-gated SPIR-V `BuiltIn ClipDistance` → collision-free ordinary varying + fragment prologue-discard lowering (`vka_spvpatch.c` / `vka_shader.c` / `vka_pso.c` `pstate_fill()`, reversible via `DM_VK_MALI_CLIP_EMU=0/1`, zero `vka_gkey` layout change, `csm_pfb` late-Z twin enforcement, and 8 fail-closed admission guards rejecting `CullDistance`, dynamic indexing, MSAA `> 1`, GS/TES, `EarlyFragmentTests`, and FS `ClipDistance` reads). Reject per-shader whitelisting, unconditional clip stripping, and draw-time UBO neutralization as primary strategies. Preserve explicit documentation of the verified Mali-G925 `r49p1` nonfinite `NaN` smooth-varying discard limitation. [IC-G18G-R final report](IC_G18GR_FINAL_RESEARCH_REPORT.md) · [IC-G19 proposal](IC_G19_IMPLEMENTATION_PROPOSAL.md)
+
 ## Git Checkpoints
 
 | Commit | Branch | Milestone | Summary | Verification |

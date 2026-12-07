@@ -2885,9 +2885,8 @@ uint32_t *vka_spv_clip_lower_vs(const uint32_t *w, size_t nw, uint32_t loc, uint
     if (need_ptr) out_ptr = nb++;
 
     uint32_t pvar[4] = {0};
-    uint32_t nplanes = 0;
     for (uint32_t p = 0; p < 4u; p++) {
-        if (mask & (1u << p)) { pvar[p] = nb++; nplanes++; }
+        if (mask & (1u << p)) pvar[p] = nb++;
     }
 
     int drop_cull_member = (c.st_id && c.cull_m != ~0u && !info.has_cull_cap && !info.has_cull_use);

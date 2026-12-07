@@ -13,6 +13,7 @@
 #include "vka_tlsig.h"
 #include "vk_android.h"   // PEANUTS: vka_guest_enabled
 #include "vka_auto.h"
+#include "vka_crumb.h"
 _Static_assert(VKA_DRV_QCOM == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && VKA_DRV_TURNIP == VK_DRIVER_ID_MESA_TURNIP, "vka_auto.h driver IDs");
 
 // One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
@@ -212,7 +213,9 @@ static int init_once(void) {
     if (x_rob) dext[ndext++] = x_rob;
     if (x_i8) dext[ndext++] = x_i8;
     if (x_div) dext[ndext++] = x_div;
-    int x_gpl = has_ext(de, nde, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) && has_ext(de, nde, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+    int ext_gpl = has_ext(de, nde, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
+    int khr_gpl = has_ext(de, nde, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+    int x_gpl = ext_gpl && khr_gpl;
     if (x_gpl) { dext[ndext++] = VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME; dext[ndext++] = VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME; }
     int mesh_ext = has_ext(de, nde, VK_EXT_MESH_SHADER_EXTENSION_NAME); const char *mesh_env = getenv("DM_VK_MESH");   // restart only: the device's extensions
     // Qualcomm's own driver takes NVN2 mesh draws through compute (vka_memu) by default, not its VK_EXT_mesh_shader: its mesh pipelines draw foliage wrong, a depth-only
@@ -300,6 +303,8 @@ static int init_once(void) {
     VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = dev_v12 ? (void *)&f12 : (dev_v13 ? (void *)&f13 : chain)};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
+    const VkBool32 clip_supported = f2.features.shaderClipDistance, cull_supported = f2.features.shaderCullDistance;
+    const VkBool32 gpl_supported = fgpl.graphicsPipelineLibrary;
     int mali_robust = 0;
     if (pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY) {
         const char *re = getenv("DM_VK_MALI_ROBUST_ACCESS");
@@ -338,6 +343,25 @@ static int init_once(void) {
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
     void vka_kgsl_before(int has_ext), vka_kgsl_after(int has_hint); vka_kgsl_before(x_ph);   // the kernel contexts the device's queue gets (the KGSL floor below)
     if ((r = vk.vkCreateDevice(V.pd, &dci, NULL, &V.dev))) { VRED("vkCreateDevice %d", r); return 0; }
+    V.clip_dist = (clip_supported && f2.features.shaderClipDistance && V.props.limits.maxClipDistances > 0) ? 1 : 0;
+    {
+        const char *ce = getenv("DM_VK_MALI_CLIP_EMU");
+        int want = (ce && *ce) ? (atoi(ce) > 0 || !strcmp(ce, "true")) : 0; // IC-G19: default 0 (opt-in until regression gates pass)
+        V.clip_emu = (!V.clip_dist && want) ? 1 : 0;
+        VLOG("[clip-emu] native_clip=%d (adv=%u en=%u max=%u) env=%d effective=%d (DM_VK_MALI_CLIP_EMU=0/1, restart)",
+             V.clip_dist, (unsigned)clip_supported, (unsigned)f2.features.shaderClipDistance,
+             (unsigned)V.props.limits.maxClipDistances, want, V.clip_emu);
+    }
+    if (VKA_ENV("DM_VK_CLIP_DIAG", 0)) {
+        VLOG("[clip-diag] device driver_id=%u name=%s driver_info=%s vendor=%#x gpu=%#x api=%#x version=%#x",
+             (unsigned)pdr0.driverID, V.props.deviceName, pdr0.driverInfo, V.props.vendorID, V.props.deviceID, V.props.apiVersion, V.props.driverVersion);
+        VLOG("[clip-diag] advertised clip=%u cull=%u gpl_feature=%u gpl_feature_queried=%u ext_gpl=%u khr_pipeline_library=%u; enabled clip=%u cull=%u gpl_feature=%u gpl_extensions=%u",
+             clip_supported, cull_supported, gpl_supported, (unsigned)x_gpl, (unsigned)ext_gpl, (unsigned)khr_gpl,
+             f2.features.shaderClipDistance, f2.features.shaderCullDistance, x_gpl ? fgpl.graphicsPipelineLibrary : 0u, (unsigned)x_gpl);
+        VLOG("[clip-diag] limits clip=%u cull=%u combined=%u vertex_out=%u fragment_in=%u",
+             V.props.limits.maxClipDistances, V.props.limits.maxCullDistances, V.props.limits.maxCombinedClipAndCullDistances,
+             V.props.limits.maxVertexOutputComponents, V.props.limits.maxFragmentInputComponents);
+    }
 #define D(f) vk.f = (PFN_##f)vk.vkGetDeviceProcAddr(V.dev, #f);
     VKA_DEVICE_FNS(D)
 #undef D
@@ -374,6 +398,7 @@ static int init_once(void) {
          x_fbl ? "extensions without the features" : fbl_env && !strcmp(fbl_env, "0") ? "off (DM_VK_FB_LOOP=0)" : "not on this device");
     fp_wrap_compiles();
     vka_shader_pfb_hook();   // (over the FPCR wrapper: the module it makes is the rewritten one)
+    vka_crumb_init();
     if (!vk.vkMapMemory2KHR) vk.vkMapMemory2KHR = (PFN_vkMapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkMapMemory2");   // core in 1.4
     if (!vk.vkUnmapMemory2KHR) vk.vkUnmapMemory2KHR = (PFN_vkUnmapMemory2KHR)vk.vkGetDeviceProcAddr(V.dev, "vkUnmapMemory2");
     if (!vk.vkMapMemory2KHR || !vk.vkUnmapMemory2KHR) V.placed = V.placed_range = 0;
@@ -479,6 +504,8 @@ static int init_once(void) {
       V.gpl = want && x_gpl && fgpl.graphicsPipelineLibrary && pgpl.graphicsPipelineLibraryFastLinking;
       VLOG("graphics pipeline libraries: %s", V.gpl ? "on (a pipeline the cache lacks is linked from stage libraries, the optimized one is made in the background; DM_VK_GPL=0 off)"
            : !x_gpl ? "not on this device" : !fgpl.graphicsPipelineLibrary ? "extension without the feature" : !pgpl.graphicsPipelineLibraryFastLinking ? "no fast linking" : "off (DM_VK_GPL=0)"); }
+    if (VKA_ENV("DM_VK_CLIP_DIAG", 0))
+        VLOG("[clip-diag] gpl_initial_active=%d fast_link=%u", V.gpl, pgpl.graphicsPipelineLibraryFastLinking);
     V.placed_align = pmp.minPlacedMemoryMapAlignment ? pmp.minPlacedMemoryMapAlignment : 4096; V.max_alloc = pm3.maxMemoryAllocationSize;
     V.max_push = V.push_desc ? ppd.maxPushDescriptors : 0;
     if (V.mesh && !vk.vkCmdDrawMeshTasksEXT) V.mesh = V.task = 0;

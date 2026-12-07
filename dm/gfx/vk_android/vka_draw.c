@@ -2955,7 +2955,7 @@ static vka_shader *inst_variant_make(vka_shader *s, uint32_t binding) {
     {   // made from the library's SPIR-V (vka_spv_instance)
         VkShaderModule m = vka_shader_inst_module(s, binding, 30);
         if (m && (v = calloc(1, sizeof *v))) {
-            *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = m; v->vin = v->fout = NULL; v->gs_claim = VK_NULL_HANDLE; v->key = s->key ^ VKA_INST_KEY_XOR; v->inst_bind = binding + 1;
+            *v = *s; memset(v->mods, 0, sizeof v->mods); v->mods[DMSH_VK_MOD_BASE] = m; v->vin = v->fout = NULL; v->gs_claim = VK_NULL_HANDLE; v->clip = NULL; atomic_store_explicit(&v->clip_insp, 0, memory_order_relaxed); v->clip_info = NULL; v->key = s->key ^ VKA_INST_KEY_XOR; v->inst_bind = binding + 1;
             static _Atomic int nm; if (atomic_fetch_add(&nm, 1) < 32) VLOG("instanced runs: variant of %016llx (binding %u) made", (unsigned long long)s->key, binding);
         } else if (m) vk.vkDestroyShaderModule(V.dev, m, NULL);
     }
@@ -3671,6 +3671,25 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     PT(3);
     if (!mesh) vin_build_kept(d, sh[0], &k);
     PT(4);
+    if (!mesh && vka_clip_diag_target(sh[0]->key, sh[1] ? sh[1]->key : 0) && VKA_ENV("DM_VK_CLIP_DIAG", 0)) {
+        static _Atomic unsigned samples;
+        unsigned seq = atomic_fetch_add_explicit(&samples, 1, memory_order_relaxed);
+        if (seq < 32) {
+            uint64_t frame;
+            uint64_t queue = vka_clip_diag_replay(&frame);
+            const tex_t *depth = R.has_rt && (R.df || R.sf) ? R.rt.depth : NULL;
+            const view_t *view = depth && R.rt.has_dview ? &R.rt.dview : NULL;
+            // NVN HLE records carry no native graphics-channel identity or user clip methods.
+            VLOG("[clip-diag] draw=%u frame=%llu queue=%llu guest_channel=unknown clip_enable=unknown clip_op=unknown plane0_enable=unknown plane0_op=unknown vs=%016llx fs=%016llx ncol=%u dfmt=%u sfmt=%u samples=%u",
+                 seq + 1, (unsigned long long)frame, (unsigned long long)queue, (unsigned long long)sh[0]->key,
+                 (unsigned long long)(sh[1] ? sh[1]->key : 0), (unsigned)k.ncolor, k.dfmt, k.sfmt, (unsigned)k.samples);
+            VLOG("[clip-diag] draw=%u depth_serial=%llu depth_extent=%ux%u layers=%u guest_view=%s level=%u base_layer=%u depth_test=%u depth_compare_nvn=%d depth_write=%u stencil_test=%u stencil_write_mask=%#x/%#x stencil_ops_nvn=%d/%d/%d:%d/%d/%d discard=%d",
+                 seq + 1, (unsigned long long)(depth ? depth->serial : 0), depth ? R.dext.width : 0, depth ? R.dext.height : 0, depth ? R.dnl : 0,
+                 view ? "explicit" : "default", view ? (unsigned)view->base_level : 0, view ? (unsigned)view->min_layer : 0,
+                 (unsigned)(R.df && d->ds.dt), d->ds.df, (unsigned)(R.df && d->ds.dt && d->ds.dw), (unsigned)(R.sf && d->ds.st),
+                 d->st_wmask[0], d->st_wmask[1], d->ds.fail_f, d->ds.zfail_f, d->ds.zpass_f, d->ds.fail_b, d->ds.zfail_b, d->ds.zpass_b, d->rast_discard);
+        }
+    }
     VkPipeline p = vka_gfx_pipeline(sh, &lay, &k);
     int warm = !p && vka_pso_last_pending();   // PEANUTS: being made in the background, not refused (g_skip_warm)
     // PEANUTS begin: with DM_VK_PSO_ASYNC a pipeline the cache lacks is made in the background and its draws skipped until then. Not the draws whose result the game

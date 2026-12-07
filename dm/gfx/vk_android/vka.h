@@ -77,6 +77,11 @@ static inline double vka_env_c(vka_envc *c, const char *key, double def) {
 }
 #define VKA_ENVF(key, def) ({ static vka_envc c_; vka_env_c(&c_, key, def); })
 #define VKA_ENV(key, def) ((int)VKA_ENVF(key, def))
+static inline int vka_clip_diag_target(uint64_t vs, uint64_t fs) {
+    return (vs == UINT64_C(0x206f0c6f284f21e1) && !fs) ||
+           (vs == UINT64_C(0x7ae2d605ff360404) && fs == UINT64_C(0xd64c6e2e7d9f058c));
+}
+uint64_t vka_clip_diag_replay(uint64_t *frame);
 int vka_env_str(const char *key, char *out, size_t n);   // a string switch as live control sees it (1 = set); not cached: for switches read rarely
 void vka_floor_span(uint64_t frame, uint64_t ns);   // vka_exec.c: a submission of frame ended ns after the frame began (the adaptive floor)
 void vka_floor_stats(char *b, size_t n);
@@ -132,6 +137,8 @@ typedef struct {
     } drv;
     int astc_ldr; uint32_t astc_caps;               // M9C-B: textureCompressionASTC_LDR and VKA_ASTC_{4X4,6X6,8X8} format support bitmask
     int mali_policy; int mali_policy_auto;          // M10B-3: 0=Compatibility, 1=Balanced, 2=Performance
+    int clip_dist;                                  // IC-G19: physical+logical shaderClipDistance enabled && maxClipDistances > 0
+    int clip_emu;                                   // IC-G19: immutable per-device ClipDistance emulation policy (1 only when !clip_dist && DM_VK_MALI_CLIP_EMU=1)
     VkDeviceSize ub_align, sb_align, ub_range, sb_range;
     VkDeviceSize placed_align, max_alloc;
     uint32_t guest_type, local_type, upload_type;   // guest RAM (DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT|HOST_CACHED, or the nearest), images, upload arenas
@@ -624,6 +631,10 @@ typedef struct vka_shader {
     vkrs_fb rs_fb;                      // PEANUTS: the 2D textures it fetches from or sizes by pixel (vkrs_spv_scan, #703): the ones rs_fetch_fix brings to one scale
     vkid_tab idecl;                     // PEANUTS: its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)
     uint8_t rs_fetch;                   // PEANUTS: it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on
+    struct vka_clipmod *clip;           // PEANUTS(mali-port IC-G19): ClipDistance-lowered VS / prologue-discard FS derived modules
+    _Atomic uint8_t clip_insp;          // PEANUTS(mali-port IC-G19): 0 = uninspected, 1 = inspected (cached)
+    int8_t clip_status;                 // PEANUTS(mali-port IC-G19): cached vka_spv_clip_status
+    void *clip_info;                    // PEANUTS(mali-port IC-G19): cached vka_spv_clip_info* (allocated when non-NONE or FS)
 } vka_shader;
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
 // binding it was made for, which a pipeline key does not record: the prewarm list records the base key and the binding instead (pwrec.inst)
@@ -655,6 +666,22 @@ int vka_shader_memu_key(uint64_t key);      // key is no library entry but a tas
 uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t errn);   // a task / mesh shader's words for its compute form (vka_memu.c), malloc'd
 vka_shader *vka_shader_by_key(uint64_t key);   // the game library's shader of key (the library loaded first if needed); NULL = not there or refused
 VkShaderModule vka_shader_module(vka_shader *s, int variant);
+VkShaderModule vka_shader_nopad_module(vka_shader *s);
+VkShaderModule vka_shader_noclip_module(vka_shader *s);
+// PEANUTS(mali-port IC-G19): variant-complete ClipDistance emulation cache & diagnostics (vka_shader.c)
+typedef struct {
+    int variant;
+    uint32_t vin_u, vin_s, fout_u, fout_s, narrow;
+    uint64_t tex_u, tex_s;
+    uint32_t loc, plane_mask;
+    uint8_t is_fs;
+} vka_clipmod_key;
+int vka_shader_clip_inspect(vka_shader *s, void *out_info); // out_info: vka_spv_clip_info* (nullable); returns vka_spv_clip_status
+VkShaderModule vka_shader_clip_module(vka_shader *s, const vka_clipmod_key *k, char *err, size_t errn);
+VkShaderModule vka_shader_clip_synth_fs(uint32_t loc, uint32_t plane_mask, char *err, size_t errn);
+void vka_shader_clip_pso_record(int ok, uint64_t compile_ns, uint64_t vs_key, uint64_t fs_key);
+void vka_shader_clip_refusal(uint64_t vs_key, uint64_t fs_key, const char *reason);
+void vka_shader_clip_stats(char *b, size_t n);
 vka_shader *vka_shader_remap(vka_shader *s, uint64_t map);   // a pixel shader with its inputs moved / made constant for another mesh module (vka_spv_input_remap), NULL = refused
 void vka_shader_pfb_hook(void);               // vka_dev.c, once the device's functions are loaded: modules made from then on report their pool reads (vka_tex_pfb_flags)
 VkShaderModule vka_shader_pfb_pick(VkShaderModule m, int a2c, int alpha_func);   // a pixel module given early tests, or its twin without them for a pipeline that needs late ones

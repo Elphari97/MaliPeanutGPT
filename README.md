@@ -1,139 +1,168 @@
-# MaliPeanutGPT
+<p align="center">
+  <img src="docs/images/malipeanutgpt-logo.png" alt="MaliPeanutGPT Logo" width="220" />
+</p>
 
-🇻🇳 An experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Vulkan drivers.
+<h1 align="center">MaliPeanutGPT</h1>
 
-**v0.4 Preview restores the complete 87-game upstream Switch 1 catalog. Three games have been tested so far on Mali-G925; the remaining 84 games are untested.**
+<p align="center">
+  <strong>Experimental ARM Mali GPU fork of Peanuts Native / Banana Native</strong><br />
+  Focused on stock Android Vulkan driver compatibility, stability, and performance — no root required.
+</p>
 
-## About
+---
 
-[Peanuts Native](https://github.com/igawa6/peanuts-native) is a fork of [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) built on [nxnative](https://github.com/seedds/nxnative), enabling native ARM64 execution of supported Nintendo Switch games on Android, with graphics translation to Vulkan and on-device / ahead-of-time shader translation.
+## Community Preview Status
 
-MaliPeanutGPT is an experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Android Vulkan drivers, without requiring root or custom GPU drivers.
+**MaliPeanutGPT `0.22.0-community-preview.1`** is an **experimental Community Preview**, **not** a Stable 1.0 release.
 
-The main purpose of this fork is to address Mali-specific graphics and memory synchronization issues and reduce unnecessary CPU/GPU overhead while preserving upstream game-specific settings and compatibility.
+- Includes the full **153-game** upstream Peanuts Native catalog (`dm/games/`), Generic Host (`libnxhost.so`), and the on-device native shader/pack builder.
+- **Important**: Having 153 game profiles in the catalog does **not** mean all 153 games are playable. Only **5 titles** have verified test evidence on Mali-G925; the remaining **148 titles** are **Untested**.
+- See [GAME_COMPATIBILITY.md](GAME_COMPATIBILITY.md) for the evidence-based compatibility matrix, [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) for the audited ENV reference, and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for current limitations.
 
-## About the development
+---
 
-This is a personal experimental project from Vietnam.
+## Project Introduction & Relationship to Upstream
 
-I am not a professional programmer and have no formal programming background. Development of this fork is 100% vibe coding, with assistance from ChatGPT and Google Antigravity.
+**MaliPeanutGPT** is a fork of [Peanuts Native](https://github.com/igawa6/peanuts-native) (`v0.1.11-1`), which is itself built on [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) and [nxnative](https://github.com/seedds/nxnative).
 
-The project started as a personal attempt to make EA SPORTS FC 27 playable on my Mali-powered phone and gradually expanded to restore the full Peanuts Native game catalog for testing on Mali GPUs.
+Upstream Banana Native / Peanuts Native primarily targets Qualcomm Adreno / Turnip GPUs where extensions such as `VK_EXT_map_memory_placed`, opaque FD aliasing, and native `ClipDistance` are available. ARM Mali's stock Android Vulkan driver lacks several of these extensions, which previously caused black screens, GPU MMU faults, texture corruption, or shader crashes.
 
-All major changes are based on testing, profiling, debugging and actual gameplay on my own device.
+MaliPeanutGPT addresses these Mali stock-driver limitations through capability-gated Vulkan workarounds, shadow-buffer synchronization, software/GPU BCn decoding, optional ASTC transcoding, bounded `ClipDistance` emulation, and Mali-tuned Frame Generation / Super Resolution — while preserving upstream Adreno/Turnip code paths.
 
-This project would not have been possible without the work of the original Peanuts Native, Banana Native and nxnative developers.
+---
 
-## Tested device
+## Supported and Tested Hardware
 
-| Component | Specification |
-|---|---|
-| Device | Xiaomi 15T Pro |
-| SoC | MediaTek Dimensity 9400+ |
-| CPU | Cortex-X925, Cortex-X4 and Cortex-A720 |
-| GPU | ARM Immortalis-G925 MC12 |
-| Vulkan driver | Stock MediaTek/ARM driver |
-| Root | Not required |
-| Frame Generation | Disabled |
+### Physically Validated Primary Device
+- **Device**: Xiaomi 15T Pro
+- **SoC**: MediaTek Dimensity 9400+
+- **GPU**: ARM Immortalis-G925 MC12
+- **Driver**: ARM stock Android Vulkan system driver (`Vulkan 1.3.278`, `v1.r49p1-03bet0.4505ac1771886c7c25f13653ad4cdff7`)
+- **Root / Custom Driver**: Not required
 
-Other Mali GPUs (such as Mali-G720, Mali-G715, Mali-G615 and Mali-G610) and devices are **unverified**. Community compatibility reports from other Mali devices are very welcome!
+### Other Mali GPUs & Custom Drivers (Unverified)
+- Results on Xiaomi 15T Pro (Mali-G925 `r49p1`) do **not** guarantee identical behavior on other Mali GPU generations (`Mali-G57`, `G68`, `G78`, `G610`, `G710`, `G715`, `G720`). Those architectures are theoretically compatible via capability-gated fallbacks, but are **physically unverified** in this Community Preview.
+- **ARM Stock System Driver** is the **recommended default**.
+- Third-party experimental PanVK drivers are **optional** and **unverified** for general gameplay:
+  - [FristOneRR PanVK Driver](https://github.com/FristOneRR/FristOneRR-Panvk-Driver) *(check repository for supported Mali architectures)*
+  - [PanVK G925 Android Release](https://github.com/adesyaefull/panvk-kbase-android-g925-release) *(targets Mali-G925 kbase)*
+  - These are independent third-party projects; MaliPeanutGPT does not bundle their binaries or guarantee their functionality.
 
-## Compatibility & Tested Games
+---
 
-Tested on Xiaomi 15T Pro (Dimensity 9400+, Mali-G925, stock Vulkan driver, without Frame Generation). FPS figures below are user-reported gameplay observations rather than formal synthetic benchmarks:
+## Feature Transparency
 
-| Game | Title ID | Supported Profile Version(s) | Native FPS (User-Reported) | Status |
-|---|---|---|---|---|
-| EA SPORTS FC 27 | `0100C49025D3E000` | `v458752` (1.8d.6523), `v524288` (1.8d.f570) | 55–60 | Playable |
-| Stray | `010075101EF84000` | `v0` (1.0.0) | 30 | Playable |
-| Mario Kart 8 Deluxe | `0100152000022000` | `v1441792` (4.0.0), `v1507328` (4.0.1) | 50–60 | Playable |
-| Other games (84 titles) | See [COMPATIBILITY.md](COMPATIBILITY.md) | Upstream profiles | — | Untested |
+> **Hidden does not mean obsolete.** See [UPSTREAM_DIVERGENCES.md](UPSTREAM_DIVERGENCES.md) for full details and restoration guidance.
 
-See **[COMPATIBILITY.md](COMPATIBILITY.md)** for the full 87-game catalog, exact Title IDs, and supported game versions.
+| Feature | Current Status | Notes |
+|---|---|---|
+| **Mali Stock-Driver Optimizations** | **Available in UI** (`Mali backend profile`) | `Auto`, `Compatibility`, `Balanced`, `Performance`; copy-mode shadow sync (`DM_VK_MALI_STAGING`) and `HOST_CACHED` staging. |
+| **BCn Decoding** | **Available in UI** (`BCn Decoder`) | `CPU` (`bc_decoder`), `GPU` (compute), and `Auto`. |
+| **BCn Alias** | **Available in UI** (ON/OFF toggle) | Ordered same-command-buffer BCn alias synchronization (`DM_VK_MALI_BC_ALIAS`). |
+| **ASTC Output** | **Available in UI** (ON/OFF toggle) | GPU-transcoded ASTC 4×4 LDR output (`DM_VK_MALI_TEX_OUTPUT`). |
+| **ZeroFG Frame Generation** | **Available in UI** (sole FG engine) | Fixed x2 and FluidMotion (`40→60`, `45→60`, `50→60`). |
+| **True Super Resolution** | **Available in UI** (`FSR 1`, `SGSR 1`) | Spatial presentation SR with `1.0x` native bypass and `Render → ZeroFG → SR → Present` fusion. |
+| **ClipDistance Emulation** | **Available in UI** (Experimental ON/OFF) | Capability-gated SPIR-V `BuiltIn ClipDistance[0]` lowering (`DM_VK_MALI_CLIP_EMU`), default `OFF`. |
+| **Mali Compatibility Controls** | **Available in UI** (`G-buffer Recovery`, `TBUF_GW`) | `DM_VK_MALI_PASS_DUP_NULL` and `DM_VK_TBUF_GW` with deterministic Guardian precedence. |
+| **Recommended Game Profiles** | **Available in UI** (Consent popup) | Data-driven Title-ID profiles (`Use Recommended Settings` / `Keep My Current Settings`). |
+| **Experimental Mali Drivers (PanVK)** | **Available in UI** (Optional links) | Adreno/Turnip download repos hidden on Mali GPUs; stock System driver remains default. |
+| **LSFG (Lossless Scaling FG)** | **Hidden from UI / Dormant backend** | Removed from UI; legacy prefs migrate to `OFF`. `vka_lsfg.c` retained dormant in source for upstream parity. |
+| **Original Upstream Upscaler UI** | **Hidden from UI / Dormant backend** | Replaced by unified `Graphics` settings (`Frame Generation` + `Super Resolution`); `GameUpscaler`/`DlssTune` retained in source. |
+| **Snapdragon / Adreno / Turnip Driver UI** | **Hidden on Mali GPUs** | Filtered in `DriverActivity` when `DriverMatch.MALI`; Adreno/Turnip paths preserved in source. |
+| **Xbox Button Label Swap** | **Removed from UI / Dormant switches** | Replaced by `Button mapping` (`PadMapUi`); switches retained in `Advanced switches`. |
+| **Future Roadmap (Not Implemented)** | **Planned only** | `AHardwareBuffer` zero-copy research, BOTW `Operation Hyrule III`, older Mali `M10D`, and anti-aliasing are **not** implemented in this build. |
 
-## Changes in this fork
+---
 
-- Complete upstream 87-game Switch 1 catalog restored (`dm/games/`, shader split readers, launcher profile list).
-- Mali-specific Vulkan compatibility fixes (`DM_VK_MALI_STAGING`, `DM_VK_MALI_ROBUST_ACCESS`).
-- Fixes for GPU memory synchronization issues and persistent GPU memory authority tracking.
-- Reduced redundant GPU readback (`DM_VK_MALI_READBACK_OPT`) and unnecessary memory uploads (`DM_VK_MALI_UPLOAD_OPT`).
-- Mali-specific TBDR render-pass optimization (`DM_VK_MALI_ARCH_OPT`).
-- Selectable per-game Mali backend profiles in Game Settings (`Basic Mali`, `FlowState`, `M6G`).
-- Game-specific FPS targets and timing preserved (no global 60 FPS force; FC 27 FPS patches remain restricted to FC 27 Title ID / Build IDs).
-- Build Shader, NUP build/import, and compatible prebuilt shader support preserved.
+## Installation & Clean Migration Guidance
 
-### Shader & NUP
+> [!WARNING]
+> **Back up your data before uninstalling any previous version!**
+> Migrating from earlier development builds to Community Preview requires a **clean installation** and **rebuilding shaders from scratch** for every game. **Do not reuse old shader or pipeline caches.**
 
-MaliPeanutGPT supports both locally built and compatible prebuilt shaders and NUP files.
+1. **Back up game saves**: Open your current app → **Game Settings › Saves › Back up saves** for each game (saves export to shared storage such as `/sdcard/Switch2/save-backups/<title ID>/`).
+2. **Back up per-game settings & user data**: Note or screenshot any custom `Extra environment` lines and verify your game dumps/packs/keys/firmware are safely stored outside private app data.
+3. **Verify backup & restoration readiness**: Confirm the exported save `.zip` / folder is visible and readable in your file manager before uninstalling.
+4. **Remove the previous development build**: Uninstall the old APK.
+5. **Install the official Community Preview build**: Install `MaliPeanutGPT-CommunityPreview-1.apk` and verify its SHA-256 checksum.
+6. **Restore supported user data**: Grant **All files access**, configure **Keys**, **Firmware**, and **Game folder**, and restore saves via **Game Settings › Saves › Restore saves**.
+7. **Rebuild shaders for every game from scratch**: Tap **Prepare** for each game. First launch may take longer due to fresh shader compilation.
 
-Users can prepare their own files using the original Peanuts Native workflow.
+---
 
-Please ensure that the game version, shader ABI and NUP format are compatible with the launcher.
+## Game Compatibility & Environment Variables
 
-No game files, NUP packages or game-derived shaders are included in this repository or release.
+- **Evidence-Based Matrix**: See [GAME_COMPATIBILITY.md](GAME_COMPATIBILITY.md) (5 validated/tested titles on Xiaomi 15T Pro; 148 remaining catalog titles are **Untested**).
+- **Environment Variable Reference**: See [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) for audited `DM_*` switches, defaults, UI mappings, and Guardian precedence.
+- **Known Issues & Bug Reports**: See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) and [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/). Strip personal info from logs before uploading; never attach keys, firmware, or copyrighted game files.
 
-## Recommended settings
+---
 
-- Stock Vulkan driver.
-- Frame Generation (LSFG): `OFF` (disabled by default).
-- Game-specific default FPS target (or `30` FPS fallback if a device cannot maintain acceptable performance).
-- Handheld mode and `0.75x` resolution scaling can be used to reduce graphical workload and thermals.
+## Building from Source & Technical Documentation
 
-Actual performance and temperature may vary by device, scene and ambient conditions.
+- **Build Guide**: See [docs/mali-port/BUILD_GUIDE.md](docs/mali-port/BUILD_GUIDE.md) and [android/README.md](android/README.md).
+- **Corresponding Source (`0.22.0-community-preview.1`)**: Tag `community-preview-1-src-08647d5c` (commit `08647d5c`, archive `MaliPeanutGPT-CommunityPreview-1-source-08647d5c.tar.gz`).
+- **Technical & Research Suite**:
+  - [docs/DEVELOPMENT_CHRONICLE.md](docs/DEVELOPMENT_CHRONICLE.md) — Complete PASS & FAIL engineering chronicle (also [TECHNICAL_DEVELOPMENT_CHRONICLE.md](TECHNICAL_DEVELOPMENT_CHRONICLE.md))
+  - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Mali stock-driver Vulkan, memory, texture, and FG/SR architecture
+  - [docs/TEST_METHODOLOGY.md](docs/TEST_METHODOLOGY.md) & [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) — Controlled gates, oracles, and PASS/FAIL results
+  - [docs/FEATURE_STATUS.md](docs/FEATURE_STATUS.md) — Feature transparency & dormant backend matrix
+  - [docs/RESEARCH_INDEX.md](docs/RESEARCH_INDEX.md) — Index of all 202 research reports in `docs/mali-port/`
+  - [CHANGELOG.md](CHANGELOG.md) · [ROADMAP.md](ROADMAP.md) · [CREDITS.md](CREDITS.md)
 
-## Known issues
+---
 
-- 84 of the 87 catalog titles and all non-G925 Mali GPUs remain untested/unverified.
-- EA SPORTS FC 27: occasional lighting/exposure flickering, cutscene lighting inaccuracies, missing visual elements in some Manager Mode news scenes, and increased temperature/power draw at 60 FPS.
-- General: occasional shader/gameplay stuttering on uncached scenes; unsupported game updates may fail to start.
+## Public Disclaimer
 
-This is an experimental preview release and is not completely bug-free.
+MaliPeanutGPT is a community-driven fork of Peanuts Native, developed by someone without a professional IT or software engineering background, with extensive AI-assisted development.
 
-## Download
+It is intended to provide another option for playing Nintendo Switch games on Mali-powered Android devices.
 
-Download the latest release from:
+It is not intended to replace every other emulator or native execution solution. Users should choose whichever solution works best for each game and device.
 
-https://github.com/Elphari97/peanuts-native-mali/releases
+Compatibility and performance may vary significantly depending on the GPU, driver, game and configuration.
 
-## Installation
+MaliPeanutGPT is an independent community fork and is **not** affiliated with, endorsed by, or sponsored by ARM Limited, OpenAI, Nintendo Co., Ltd., or any game publisher. Trademarks such as `ARM`, `Mali`, `Immortalis`, `GPT`, `Nintendo`, and `Nintendo Switch` are used strictly for descriptive compatibility identification.
 
-1. Install `MaliPeanutGPT-v0.4-Preview.apk` on Android 13 or newer (no root or custom GPU drivers required).
-2. Prepare legally obtained game files (`.nsp`/`.xci`/`.nsz`/`.xcz` with your own `prod.keys` and firmware, a `.nup` file, or a console dump) matching a supported game profile version in [COMPATIBILITY.md](COMPATIBILITY.md).
-3. Open the app, grant storage access, and add your **Keys**, **Firmware**, and **Game folder** in **Settings › Library** (or **+ Add game**).
-4. Open a game entry and select a supported version.
-5. Import compatible prebuilt shaders/pack (**Import pack…**) and/or compatible `.nup` files, **or** tap **Build** (or **Prepare** / **Prepare shaders**) to rewrite the game and build shaders on your device.
-6. Wait until the status shows **Ready**, then tap **Play** to launch the game.
-7. If needed, open the in-game panel or **Game settings** to adjust **Frame rate cap**, **Resolution scale**, or **Mali backend profile**.
+---
 
-## Building from source & Developer documentation
+## Credits & Licenses
 
-See [`docs/mali-port/BUILD_GUIDE.md`](docs/mali-port/BUILD_GUIDE.md), [`docs/mali-port/README.md`](docs/mali-port/README.md), [`android/README.md`](android/README.md), and [`docs/development.md`](docs/development.md) for reproducible build instructions, profiling tools, and technical reports.
+The project as a whole is licensed GPL-3.0-or-later. *(While the root [LICENSE](LICENSE) carries the `MIT` license inherited from `nxnative`, the compiled Android APK links GPL-3.0-or-later components such as `vka_memu.c`, `libdmsh_xlate.so`, and `libunoodle.so`, and is therefore distributed as a whole under `GPL-3.0-or-later` per [android/NOTICE.md](android/NOTICE.md).)*
 
-To build the full standalone APK with the on-device packer (`Build Shader`) and importer (`libnximport.so`), prepare the native packer stage (`peanuts/scripts/ondevice-stage.sh <work-dir>`) and run Gradle with:
+### Original Projects and Upstream Contributors
+- **[Peanuts Native](https://github.com/igawa6/peanuts-native)** — **igawa6** (`GPL-3.0-or-later`), direct upstream fork base (`v0.1.11-1`).
+- **[Banana Native](https://git.eden-emu.dev/moceure/BananaNative)** — **moceure** (`GPL-3.0-or-later`), Android Switch compatibility layer.
+- **[nxnative](https://github.com/seedds/nxnative)** — **seedds** (`MIT`), core native execution & Vulkan replay foundation.
+- **Upstream Contributors & Adapted Components** (carried via Peanuts Native / Banana Native; see [android/NOTICE.md](android/NOTICE.md) and [dm/third_party/README.md](dm/third_party/README.md)):
+  - **[nx2android](https://github.com/shirai91/nx2android)** — Tung Pham (`MIT`, shader translator / gather bias findings).
+  - **[vee](https://github.com/j0lol/vee)** — Jo Null (`MIT`, Mii color tables & face layout).
+  - **[bcdec](https://github.com/iOrange/bcdec)** — Sergii Kudlai (`MIT`, Mii BC4/BC5/BC7 decoder).
+  - **[Eden Duo](https://github.com/igawa6/eden-duo)** — companion runtime.
+  - All other original upstream contributors listed in [peanuts/contributors.tsv](peanuts/contributors.tsv) (`intermission88`, `davdxpx`, `tapionallanaire`, `g0giberry`, `rossmessing`, `zeedif`, `Alliance-Sky`, `Sed-El`), plus **Ryujinx**, **Eden**, **Anka Native**, **Mistel**, **ooz**, **Zstandard**, **libvpx**, **FidelityFX FSR 1 / 3.1**, **Snapdragon GSR 1 / 2**, **libadrenotools**, **AmiiboAPI**, and **ACNH 60 FPS + SpeedFix**.
 
-```sh
-./gradlew -PnxApp=peanuts -PnxPackEngine=native -PnxPackStage=<work-dir>/stage -PnxVersion=0.4-preview assembleDebug
-```
+### Imported / Adapted Code in MaliPeanutGPT
+- **[ZeroFG](https://github.com/hy300leosquizz-ctrl/ZeroFG)** — **hy300leosquizz-ctrl** (`Apache-2.0 OR GPL-2.0-or-later`, integrated as `vka_zerofg.cpp` Frame Generation engine).
+- **`bc_decoder`** — Skyline Team / SwiftShader derivative (`MPL-2.0`, `dm/peanuts/third_party/bc_decoder`, software BC1–BC7 decoding).
 
-## Credits
+### Research and External References
+*(External projects studied for technical reference only; no endorsement or direct code integration implied unless explicitly listed above)*:
+- **[nx2android-mtk](https://github.com/ak48835small/nx2android-mtk)** (`MIT`) — referenced during Phase 04 research for Mali `nullDescriptor=false`, copy-mode fallback, and float filter findings.
+- **BOTWRecompAndroid**, **TOTKDroid**, and **xendroid-mali** — referenced during Operation Hyrule (`M11R`) research for Mali G-buffer duplicate attachment deduplication (`pass_dup_null`).
+- **[leegao/bcn_layer](https://github.com/leegao/bcn_layer)** and **[ARM-software/astc-encoder](https://github.com/ARM-software/astc-encoder)** — referenced during M9C ASTC transcoding feasibility research.
+- **Mesa / PanVK** — referenced during Operation Legacy (`M10A`) and Infinity Castle (`IC-G14`/`IC-G18V`) errata and shader-lowering analysis.
 
-Special thanks to the original developers and contributors:
+### Optional Third-Party Drivers (Independent Projects)
+- **[FristOneRR PanVK Driver](https://github.com/FristOneRR/FristOneRR-Panvk-Driver)** — independent third-party experimental PanVK driver.
+- **[PanVK G925 Android Release](https://github.com/adesyaefull/panvk-kbase-android-g925-release)** — independent third-party experimental PanVK driver for Mali-G925.
 
-- [Peanuts Native — igawa6](https://github.com/igawa6/peanuts-native)
-- [Banana Native — moceure](https://git.eden-emu.dev/moceure/BananaNative)
-- [nxnative — seedds](https://github.com/seedds/nxnative) (MIT)
-- All original upstream developers and contributors (including [nx2android](https://github.com/shirai91/nx2android), [vee](https://github.com/j0lol/vee), [bcdec](https://github.com/iOrange/bcdec), and [Eden Duo](https://github.com/igawa6/eden-duo)).
-- ChatGPT — technical planning, analysis and development assistance.
-- Google Antigravity — AI-assisted implementation, debugging and testing.
+### AI-Assisted Development
+- **ChatGPT** — technical planning, architectural discussion, research, analysis, development assistance, and validation strategy.
+- **OpenAI Codex** — implementation, shader research, debugging, regression analysis, and technical validation.
+- **Google Antigravity / Gemini** — AI-assisted implementation, optimization, debugging, testing, and integration.
 
-Maintained by Elphari97.
+### Community Contributors
+Thank you to all community members and testers who contribute Mali GPU compatibility reports, device-specific testing, game logs, performance measurements, graphical issue reports, and feedback.
 
-## License
-
-This project retains the original upstream license (`GPL-3.0-or-later` for the Android APK, host, and shader translator, with individual MIT/BSD/OFL/MPL components retaining their respective licenses).
-
-All third-party components remain subject to their respective licenses; see [`LICENSE`](LICENSE), [`android/NOTICE.md`](android/NOTICE.md), and [`dm/third_party/README.md`](dm/third_party/README.md).
-
-## Disclaimer
-
-> MaliPeanutGPT is an unofficial and independent experimental project. Game names and trademarks are used solely for identification and compatibility reporting. This project is not affiliated with or endorsed by any game developer, publisher or hardware manufacturer. No proprietary game files, console keys, firmware, or game-derived shader and NUP packages are distributed.
+### Project Ownership
+**Maintained by Elphari97** (Project Owner and Maintainer).

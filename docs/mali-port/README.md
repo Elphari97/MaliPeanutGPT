@@ -11,7 +11,7 @@
 ## Primary Objectives
 
 1. Preserve existing progress without deleting working code or APKs.
-2. Reproduce the APK build cleanly from verified source in `D:\malipeanutgpt`.
+2. Reproduce the APK build cleanly from verified source in `<REPO_ROOT>`.
 3. Identify verified root causes of rendering failures before writing fixes.
 4. Support Mali using the stock system driver (preferring functional zero-copy memory when supported; implementing correct Copy Mode when necessary).
 5. Restore complete graphics (menus, banners/intro, pitch, players, objects) before optimizing performance.
@@ -19,7 +19,7 @@
 
 ## Non-Negotiable Engineering Rules
 
-- **Workspace**: Work only inside `D:\malipeanutgpt` and approved reference directories. Never modify the original project or use destructive Git commands without explicit approval.
+- **Workspace**: Work only inside `<REPO_ROOT>` and approved reference directories. Never modify the original project or use destructive Git commands without explicit approval.
 - **No Fake Capabilities / Silent Skips**: Never fake Vulkan capabilities, bypass readiness checks without implementing required functionality, or silently skip unsupported rendering operations. Never invent function names or environment variables.
 - **Evidence First**: Never assume source matches an external APK—verify first. Never claim a test passed unless it actually ran.
 - **Reversibility & Scope**: Keep experimental Mali changes gated (e.g. `DM_VK_MALI_STAGING=1` or capability-gated) and independently reversible; do not rewrite unrelated components or HLE/CPU loader logic unless verified necessary.
@@ -61,4 +61,4 @@ Read these files in order before doing any work:
 14. [NEXT_TASK.md](NEXT_TASK.md) — Exact next milestone checklist.
 14. [DECISIONS.md](DECISIONS.md) — Architectural decisions, license checks, and checkpoint log.
 
-Legacy context documents at the repo root ([PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md), [MALI_PLAN.md](../../MALI_PLAN.md)) are preserved for reference only; `docs/mali-port/` is the authoritative, verified source of truth.
+Legacy context documents ([PROJECT_CONTEXT.md](../archive/PROJECT_CONTEXT.md), [MALI_PLAN.md](../archive/MALI_PLAN.md)) are preserved in `docs/archive/` for reference only; `docs/mali-port/` is the authoritative, verified source of truth.

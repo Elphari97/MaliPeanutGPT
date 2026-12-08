@@ -38,7 +38,8 @@ enum { BLK_SHIFT = 10, BLK = 1 << BLK_SHIFT, NBLK = 256, MAX_RANGE = BLK * NBLK 
 // PEANUTS (upstream nxnative's fix, "A pool registered over memory an earlier pool held counts older stamps as written"): born is the clock when the range was registered.
 // A page's generation starts at 0 then, so a stamp taken before that (content checked in a pool this memory held before, or while no pool held it) saw no newer generation
 // although the game wrote there in between without a fault: a stamp older than born counts as written (nvn_dirty_since_span, nvn_dirty_bounds_since)
-typedef struct { uintptr_t base, end, mem; _Atomic uint8_t *state; _Atomic uint64_t *gen; uint8_t *ever; size_t cap; _Atomic int live, red; _Atomic uint64_t born; } range_t;   // red: a write protection in it failed (logged once)
+typedef struct { uintptr_t base, end, mem; _Atomic uint8_t *state; _Atomic uint64_t *gen, *cgen; uint8_t *ever; size_t cap, ccap; _Atomic int live, red; _Atomic uint64_t born, max_gen; } range_t;   // PEANUTS(upstream-candidate): red: a write protection in it failed (logged once)
+static int g_chunk_on = 1;
 static _Atomic(range_t *) g_blk[NBLK];
 static inline range_t *rg(int i) { return &atomic_load_explicit(&g_blk[i >> BLK_SHIFT], memory_order_acquire)[i & (BLK - 1)]; }
 static _Atomic int g_nr;
@@ -109,7 +110,15 @@ static void block_bounds(const range_t *r, uintptr_t *p, uintptr_t *q) {
     *p = (a - r->base) >> g_shift; *q = (b - r->base) >> g_shift;
 }
 static void stamp_page(range_t *r, uintptr_t p) {
-    atomic_store(&r->gen[p], atomic_fetch_add(&g_now, 1) + 1);
+    uint64_t g = atomic_fetch_add(&g_now, 1) + 1;
+    atomic_store(&r->gen[p], g);
+    if (r->cgen) {
+        uintptr_t ci = p >> 6;
+        uint64_t cg = atomic_load_explicit(&r->cgen[ci], memory_order_relaxed);
+        while (g > cg && !atomic_compare_exchange_weak_explicit(&r->cgen[ci], &cg, g, memory_order_release, memory_order_relaxed)) {}
+    }
+    uint64_t mg = atomic_load_explicit(&r->max_gen, memory_order_relaxed);
+    while (g > mg && !atomic_compare_exchange_weak_explicit(&r->max_gen, &mg, g, memory_order_release, memory_order_relaxed)) {}
     // Publish completion after the generation: a checker may have cached "clean" using the incremented clock before the generation store. Both fault and host-write paths
     // must invalidate that cached clock, as the page stays writable until the next upload protects it again.
     atomic_fetch_add(&g_now, 1);
@@ -165,16 +174,20 @@ static int on_fault(void *addr, int is_write, void *uc) {
 // Unprotect pages p..q of a range with one mprotect per run of protected pages (a host write over a whole texture, e.g. WriteTexels, used to make one system call per 16 KB page:
 // Link's Awakening, about 275 a frame). Pages another thread is changing are handled one by one after the run so far is finished, so no BUSY page is held while waiting
 static void release_pages(range_t *r, uintptr_t p, uintptr_t q, _Atomic uint64_t *count) {
+    // PEANUTS(upstream-candidate): no early return on a per-range count of protected pages (#618, eeeedd52's nprot): with it LEGO MARVEL Super Heroes drew its streets as
+    // noise in every run (Turnip on an Adreno 740 and two Turnip builds on an Adreno 825), and without it in none; a diagnostic build never saw the count disagree with the page states, so
+    // how the skip broke it is open (docs/reference/nvn-objects.md, "Textures drawn as noise after a skip on a count of protected pages"). Pages already NONE are passed over without a CAS below, which keeps most of that change's saving
     uintptr_t run = 0; int open = 0;
     for (uintptr_t i = p; i <= q + 1; i++) {
-        uint8_t st = PG_PROT; int took = i <= q && atomic_compare_exchange_strong(&r->state[i], &st, PG_BUSY);
+        uint8_t st = i <= q ? atomic_load(&r->state[i]) : PG_NONE;   // PEANUTS(upstream-candidate): avoid CAS on PG_NONE pages
+        int took = st == PG_PROT && atomic_compare_exchange_strong(&r->state[i], &st, PG_BUSY);
         if (took) { if (!open) { run = i; open = 1; } continue; }
         if (open) {
             if (mp(r->base + (run << g_shift), (i - run) << g_shift, PROT_READ | PROT_WRITE)) {
                 // Linux changes protection mapping by mapping, so part of the run may have become writable: page by page, each page's state as it ends up
                 for (uintptr_t k = run; k < i; k++) {
                     if (mp(r->base + (k << g_shift), g_pg, PROT_READ | PROT_WRITE)) { atomic_store(&r->state[k], PG_PROT); continue; }   // still read-only: the write faults and is reported
-                    stamp_page(r, k); atomic_store(&r->state[k], PG_NONE); if (count) atomic_fetch_add(count, 1);
+                    stamp_page(r, k); atomic_store(&r->state[k], PG_NONE); if (count) atomic_fetch_add(count, 1);   // PEANUTS(upstream-candidate)
                 }
             } else {
                 for (uintptr_t k = run; k < i; k++) { stamp_page(r, k); atomic_store(&r->state[k], PG_NONE); }
@@ -190,7 +203,7 @@ static void prep_write(void *addr, size_t len) {
     if (!len) return;
     for (int i = 0; i < n; i++) {
         range_t *r = rg(i);
-        if (!live_at(i) || e <= r->base || a >= r->end) continue;
+        if (!live_at(i) || e <= r->base || a >= r->end) continue;   // PEANUTS(upstream-candidate): every overlapping range, as before eeeedd52's nprot skip (#618, release_pages)
         uintptr_t lo = a > r->base ? a : r->base, hi = e < r->end ? e : r->end;
         uintptr_t p = (lo - r->base) >> g_shift, q = (hi - 1 - r->base) >> g_shift;
         if (g_bmask) block_bounds(r, &p, &q);
@@ -219,6 +232,7 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
     static int inited;
     if (!inited) dm_fault_explain_register(explain);
     if (!inited) { inited = 1; g_pg = (uintptr_t)getpagesize(); g_shift = __builtin_ctzl(g_pg); plat_timebase(&g_tb);
+        { const char *e = getenv("DM_DIRTY_CHUNK"); g_chunk_on = !(e && !strcmp(e, "0")); }
         { const char *e = getenv("DM_DIRTY_BLOCK_KB"); size_t kb = e ? strtoul(e, NULL, 0) : DIRTY_BLOCK_KB; size_t b = kb << 10;   // a power of two of at least a page, else by the page
           g_bwant = b > g_pg && !(b & (b - 1)) ? b - 1 : 0;
           e = getenv("DM_DIRTY_BLOCK_AT"); g_block_at = e ? strtoull(e, NULL, 0) : 8192;
@@ -245,18 +259,24 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
     range_t *r = rg(slot);
     uintptr_t base = (uintptr_t)mem & ~(g_pg - 1), end = ((uintptr_t)mem + size + g_pg - 1) & ~(g_pg - 1);
     size_t np = (end - base) >> g_shift;
+    size_t nc = (np + 63) >> 6;
     _Atomic uint8_t *state = r->state;
-    _Atomic uint64_t *gen = r->gen;
+    _Atomic uint64_t *gen = r->gen, *cgen = r->cgen;
     uint8_t *ever = r->ever;
     if (r->cap < np) {
         state = calloc(np, 1); gen = calloc(np, sizeof *gen); ever = calloc(np, 1);
-        if (!state || !gen || !ever) die("dirty-page table allocation failed (%zu pages)", np);
+        cgen = nc > r->ccap ? calloc(nc, sizeof *cgen) : r->cgen;
+        if (!state || !gen || !ever || !cgen) die("dirty-page table allocation failed (%zu pages)", np);
+        if (nc <= r->ccap) memset((void *)cgen, 0, nc * sizeof *cgen);
+        else r->ccap = nc;
         // The old array is not freed: the signal handler may still have a very brief stale reader; leak = 9 bytes per page.
         r->cap = np;
     } else {
         memset((void *)state, 0, np); memset((void *)gen, 0, np * sizeof *gen); memset(ever, 0, np);
+        if (cgen) memset((void *)cgen, 0, nc * sizeof *cgen);
     }
-    r->base = base; r->end = end; r->mem = (uintptr_t)mem; r->state = state; r->gen = gen; r->ever = ever; atomic_store(&r->red, 0);
+    r->base = base; r->end = end; r->mem = (uintptr_t)mem; r->state = state; r->gen = gen; r->cgen = cgen; r->ever = ever; atomic_store(&r->red, 0);
+    atomic_store_explicit(&r->max_gen, 0, memory_order_relaxed);
     atomic_store_explicit(&r->born, atomic_fetch_add(&g_now, 1) + 1, memory_order_relaxed); atomic_fetch_add(&g_now, 1);   // PEANUTS: published by the release store of live below; stamps taken from now on are past it
     if (slot == n) atomic_store(&g_nr, n + 1);
     atomic_store_explicit(&r->live, 1, memory_order_release);
@@ -302,12 +322,13 @@ void nvn_dirty_protect(const void *addr, size_t len) {
         if (took && !open) { run = i; open = 1; }
         if (!took && open) {
             uintptr_t ra = r->base + (run << g_shift); size_t rn = (i - run) << g_shift; int err = mp(ra, rn, PROT_READ);
-            if (!err) { for (uintptr_t k = run; k < i; k++) { if (atomic_load(&r->gen[k]) == GEN_UNPROT) stamp_page(r, k); atomic_store(&r->state[k], PG_PROT); } }
-            else {
+            if (!err) {
+                for (uintptr_t k = run; k < i; k++) { if (atomic_load(&r->gen[k]) == GEN_UNPROT) stamp_page(r, k); atomic_store(&r->state[k], PG_PROT); }
+            } else {
                 int rerr = mp(ra, rn, PROT_READ | PROT_WRITE);
                 for (uintptr_t k = run; k < i; k++) {
                     int w = !rerr || !mp(r->base + (k << g_shift), g_pg, PROT_READ | PROT_WRITE);
-                    atomic_store(&r->gen[k], GEN_UNPROT); atomic_store(&r->state[k], w ? PG_NONE : PG_PROT); nstuck += !w;
+                    atomic_store(&r->gen[k], GEN_UNPROT); if (r->cgen) atomic_store_explicit(&r->cgen[k >> 6], GEN_UNPROT, memory_order_release); atomic_store_explicit(&r->max_gen, GEN_UNPROT, memory_order_release); atomic_store(&r->state[k], w ? PG_NONE : PG_PROT); nstuck += !w;
                 }
                 atomic_fetch_add(&g_now, 1);
                 if (!nfail++) { fa = ra; fn = rn; ferr = err; }
@@ -372,7 +393,18 @@ int nvn_dirty_since_span(const void *span, const void *addr, size_t len, uint64_
     if (!r || !atomic_load_explicit(&r->live, memory_order_acquire) || a0 < r->base || a0 + len > r->end) r = find_span(a0, len);
     if (!r) return 1;   // When untracked, conservatively treat as dirty: better to upload more than to show stale content
     if (stamp < atomic_load_explicit(&r->born, memory_order_relaxed)) return 1;   // PEANUTS: checked before this pool was registered over the memory (born)
+    if (atomic_load_explicit(&r->max_gen, memory_order_acquire) <= stamp) return 0;
     uintptr_t a = (uintptr_t)addr, p = (a - r->base) >> g_shift, q = (a + len - 1 - r->base) >> g_shift;
+    if (g_chunk_on && r->cgen) {
+        uintptr_t c0 = p >> 6, c1 = q >> 6;
+        for (uintptr_t c = c0; c <= c1; c++) {
+            if (atomic_load_explicit(&r->cgen[c], memory_order_acquire) <= stamp) continue;
+            uintptr_t i0 = (c << 6) > p ? (c << 6) : p;
+            uintptr_t i1 = ((c + 1) << 6) - 1 < q ? ((c + 1) << 6) - 1 : q;
+            for (uintptr_t i = i0; i <= i1; i++) if (atomic_load(&r->gen[i]) > stamp) return 1;
+        }
+        return 0;
+    }
     for (uintptr_t i = p; i <= q; i++) if (atomic_load(&r->gen[i]) > stamp) return 1;   // The generation of the last write before upload is <= the stamp; any later write must be > the stamp
     return 0;
 }
@@ -384,8 +416,19 @@ int nvn_dirty_bounds_since(const void *span, const void *addr, size_t len, uint6
     if (!r || !atomic_load_explicit(&r->live, memory_order_acquire) || a < r->base || a + len > r->end) r = find_span(a, len);
     if (!r) return 1;
     if (stamp < atomic_load_explicit(&r->born, memory_order_relaxed)) return 1;   // PEANUTS: every page counts (born); *lo, *hi are the whole of it already
+    if (atomic_load_explicit(&r->max_gen, memory_order_acquire) <= stamp) return 0;
     uintptr_t p = (a - r->base) >> g_shift, q = (a + len - 1 - r->base) >> g_shift, f = UINTPTR_MAX, l = 0;
-    for (uintptr_t i = p; i <= q; i++) if (atomic_load(&r->gen[i]) > stamp) { if (f == UINTPTR_MAX) f = i; l = i; }
+    if (g_chunk_on && r->cgen) {
+        uintptr_t c0 = p >> 6, c1 = q >> 6;
+        for (uintptr_t c = c0; c <= c1; c++) {
+            if (atomic_load_explicit(&r->cgen[c], memory_order_acquire) <= stamp) continue;
+            uintptr_t i0 = (c << 6) > p ? (c << 6) : p;
+            uintptr_t i1 = ((c + 1) << 6) - 1 < q ? ((c + 1) << 6) - 1 : q;
+            for (uintptr_t i = i0; i <= i1; i++) if (atomic_load(&r->gen[i]) > stamp) { if (f == UINTPTR_MAX) f = i; l = i; }
+        }
+    } else {
+        for (uintptr_t i = p; i <= q; i++) if (atomic_load(&r->gen[i]) > stamp) { if (f == UINTPTR_MAX) f = i; l = i; }
+    }
     if (f == UINTPTR_MAX) return 0;
     uintptr_t b0 = r->base + (f << g_shift), b1 = r->base + ((l + 1) << g_shift);
     *lo = b0 > a ? b0 - a : 0; *hi = b1 - a < len ? b1 - a : len;

@@ -22,6 +22,9 @@ int vka_bc_dst_bpp(int nvn_format);
 // Returns 0 on success, non-zero on error.
 int vka_bc_decode(int nvn_format, const uint8_t *src, uint8_t *dst, uint32_t width, uint32_t height);
 
+// Alias fallback variant: enforces Khronos BC1_RGB opaque alpha (A=255) and SNORM RGBA8 (alpha=127) when dst_snorm != 0.
+int vka_bc_decode_alias(int nvn_format, const uint8_t *src, uint8_t *dst, uint32_t width, uint32_t height, int dst_snorm);
+
 #ifdef __cplusplus
 }
 #endif

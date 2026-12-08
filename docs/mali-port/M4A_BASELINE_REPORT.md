@@ -67,7 +67,7 @@ Running `python -m unittest discover -s dm/tools/tests -p "test_docs.py" -v` run
   - Host logged mismatch warning because `e084efc69b46 != c679ddfbc5db`, even though the `ABI` (`3d4e8bb1e1e8`) matched.
 - **Why this matters**: An ABI match only guarantees the binary header/descriptor layout is readable; it does **not** guarantee identical SPIR-V codegen (`vk_android_spv.py` / `dmsh_xlate_bin`) between `e084efc69b46` and `c679ddfbc5db`.
 - **Official Update Path** ([android/SHADERS.md](../../android/SHADERS.md)):
-  - The game `.nup` (`EA SPORTS FC 27.nup`) and pack folder (`0100C49025D3E000-work/android-pack`) reside on the phone, not in `D:\malipeanutgpt`.
+  - The game `.nup` (`EA SPORTS FC 27.nup`) and pack folder (`0100C49025D3E000-work/android-pack`) reside on the phone, not in `<REPO_ROOT>`.
   - Per `android/SHADERS.md` (*Delta updates* / *Play while it runs*), running the **in-app shader update** inside the Android launcher compiles/updates the `shaders/v-c679ddfbc5db` directory in-place inside the pack **without deleting `shaders/v-e084efc69b46`**, preserving the old library for rollback and A0 vs A1 comparison (backing up `v-e084efc69b46` beforehand is still recommended).
 
 ---

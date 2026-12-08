@@ -3,21 +3,26 @@
 Reproducible Android APK build wrapper for MaliPeanutGPT (D:\malipeanutgpt).
 
 .DESCRIPTION
-Preserves the verified Windows toolchain (JDK 17, Gradle 8.14.3, Android SDK 36, NDK 28.2.13676358,
-CMake 3.22.1, Python 3.14), verifies local.properties, runs Gradle build without modifying source code,
-archives the built APK into .mali-dev/artifacts/, and writes its SHA-256 and signing certificate metadata.
+Defaults to a full-profile Peanuts build (all upstream release-titles.txt profiles,
+generic host libnxhost.so, native on-device packer) and runs dm/tools/verify_apk.py
+after packaging. Single-game diagnostic builds require explicit -SingleGameDev.
 #>
 [CmdletBinding()]
 param(
-    [string]$Games = '0100C49025D3E000',
+    [string]$Games = '',
     [ValidateSet('fake', 'native')]
-    [string]$PackEngine = 'fake',
+    [string]$PackEngine = 'native',
     [string]$PackStage = '',
     [ValidateSet('debug', 'release')]
     [string]$Variant = 'debug',
+    [string]$Version = '0.6-m8b-0b3r',
+    [string]$Milestone = 'M8B-0B3R',
+    [string]$FullPackageId = 'dev.nxnative.peanutmali.m7a.fullstack',
+    [string]$Label = 'Mali Peanut GPT',
+    [switch]$SingleGameDev,
     [switch]$Online,
-    [string]$Tag = 'baseline',
-    [string]$JavaHome = "$env:USERPROFILE\.jdks\ms-17.0.21.0.2"
+    [string]$Tag = 'm8b-0b3r-full',
+    [string]$JavaHome = 'C:\Users\lydan\.jdks\ms-17.0.21.0.2'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +30,10 @@ $Repo = Split-Path -Parent $PSScriptRoot
 $AppDir = Join-Path $Repo 'android\app'
 $LocalProps = Join-Path $AppDir 'local.properties'
 $ArtifactsDir = Join-Path $Repo '.mali-dev\artifacts'
+if ($SingleGameDev) {
+    $ArtifactsDir = Join-Path $ArtifactsDir 'single-game-diag'
+    if (-not $Games) { $Games = '0100C49025D3E000' }
+}
 
 if (-not (Test-Path $JavaHome)) {
     throw "JDK 17 not found at $JavaHome"
@@ -50,25 +59,40 @@ if (-not (Test-Path $SdkDir)) {
 }
 
 if ($PackEngine -eq 'native' -and -not $PackStage) {
-    throw "PackEngine 'native' requires -PackStage <path-to-stage>."
+    $defaultStage = Join-Path $Repo '.mali-dev\ondevice-stage'
+    if (Test-Path $defaultStage) {
+        $PackStage = $defaultStage
+    } else {
+        throw "PackEngine 'native' requires -PackStage <path-to-stage> (default $defaultStage not found)."
+    }
 }
 
 $commit = (& git -C $Repo rev-parse --short=7 HEAD).Trim()
-if ($LASTEXITCODE -ne 0 -or -not $commit) {
-    $commit = 'unknown'
-}
-$dirty = ''
-& git -C $Repo status --porcelain --untracked-files=no | Out-Null
+if ($LASTEXITCODE -ne 0 -or -not $commit) { $commit = 'unknown' }
 $dirtyOut = (& git -C $Repo status --porcelain --untracked-files=no)
-if ($dirtyOut) {
-    $dirty = '-dirty'
-}
+$dirty = if ($dirtyOut) { '-dirty' } else { '' }
 
 $gradleTask = if ($Variant -eq 'release') { 'assembleRelease' } else { 'assembleDebug' }
 $gradleArgs = @(
-    "-PnxGames=$Games",
-    "-PnxPackEngine=$PackEngine"
+    "-PnxApp=peanuts",
+    "-PnxPackEngine=$PackEngine",
+    "-PnxVersion=$Version",
+    "-PnxMilestone=$Milestone",
+    "-PnxLabel=$Label"
 )
+if ($FullPackageId) {
+    $gradleArgs += "-PnxFullPackageId=$FullPackageId"
+}
+if ($SingleGameDev) {
+    $gradleArgs += "-PnxDevSingleGame=true"
+    $gradleArgs += "-PnxGenericHost=false"
+    $gradleArgs += "-PnxGames=$Games"
+} else {
+    $gradleArgs += "-PnxGenericHost=true"
+    if ($Games) {
+        $gradleArgs += "-PnxGames=$Games"
+    }
+}
 if ($PackEngine -eq 'native') {
     $gradleArgs += "-PnxPackStage=$PackStage"
 }
@@ -79,7 +103,7 @@ if (-not $Online) {
 $gradleArgs += '--console=plain'
 
 Write-Host "[mali_build] Repo: $Repo"
-Write-Host "[mali_build] Commit: $commit$dirty | Games: $Games | Variant: $Variant | PackEngine: $PackEngine"
+Write-Host "[mali_build] Commit: $commit$dirty | Mode: $(if ($SingleGameDev) { 'SINGLE-GAME-DIAG (' + $Games + ')' } else { 'FULL-PROFILE' }) | Variant: $Variant | PackEngine: $PackEngine"
 Write-Host "[mali_build] Running: .\gradlew.bat $($gradleArgs -join ' ')"
 
 Push-Location $AppDir
@@ -103,31 +127,46 @@ if (-not (Test-Path $apkOut)) {
 }
 
 New-Item -ItemType Directory -Force $ArtifactsDir | Out-Null
-$gamesTag = ($Games -replace ',', '_')
-$archName = "peanut-mali-gpt-$gamesTag-$Tag-$commit$dirty-$Variant.apk"
+if ($SingleGameDev) {
+    $gamesTag = ($Games -replace ',', '_')
+    $archName = "MaliPeanutGPT-fc27-only-diag-$gamesTag-$Tag-$commit$dirty-$Variant.apk"
+} else {
+    $archName = "MaliPeanutGPT-$Version-$Variant.apk"
+}
 $archPath = Join-Path $ArtifactsDir $archName
 Copy-Item -Force $apkOut $archPath
-
-$sha256 = (Get-FileHash $archPath -Algorithm SHA256).Hash
-$size = (Get-Item $archPath).Length
 
 $aapt2 = Get-ChildItem (Join-Path $SdkDir 'build-tools') -Directory | Sort-Object Name -Descending |
     ForEach-Object { Join-Path $_.FullName 'aapt2.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
 $apksigner = Get-ChildItem (Join-Path $SdkDir 'build-tools') -Directory | Sort-Object Name -Descending |
     ForEach-Object { Join-Path $_.FullName 'apksigner.bat' } | Where-Object { Test-Path $_ } | Select-Object -First 1
 
+$verifyArgs = @(
+    (Join-Path $Repo 'dm\tools\verify_apk.py'),
+    $archPath,
+    '--pack-engine', $PackEngine,
+    '--json-out', "$archPath.verify.json"
+)
+if ($aapt2) { $verifyArgs += @('--aapt2', $aapt2) }
+if ($SingleGameDev) { $verifyArgs += '--allow-single-game' }
+& python3 @verifyArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "APK verification failed for $archPath"
+}
+
+$sha256 = (Get-FileHash $archPath -Algorithm SHA256).Hash
+$size = (Get-Item $archPath).Length
 $metaLines = @(
     "artifact=$archName"
     "source_apk=$apkOut"
     "commit=$(& git -C $Repo rev-parse HEAD)"
     "short_commit=$commit$dirty"
-    "games=$Games"
+    "mode=$(if ($SingleGameDev) { 'single-game-diag' } else { 'full-profile' })"
     "variant=$Variant"
     "pack_engine=$PackEngine"
     "size_bytes=$size"
     "sha256=$sha256"
 )
-
 if ($aapt2) {
     $badging = (& $aapt2 dump badging $archPath | Select-Object -First 5) -join "`n"
     $metaLines += "--- aapt2 badging (top) ---"
@@ -142,10 +181,8 @@ if ($apksigner) {
     $metaLines += $sig
 }
 
-$metaPath = "$archPath.info.txt"
-Set-Content -Path $metaPath -Value ($metaLines -join "`r`n") -Encoding UTF8
+Set-Content -Path "$archPath.info.txt" -Value ($metaLines -join "`r`n") -Encoding UTF8
 Set-Content -Path "$archPath.sha256" -Value "$sha256  $archName" -Encoding ASCII
 
 Write-Host "[mali_build] Archived APK: $archPath"
 Write-Host "[mali_build] SHA-256:      $sha256"
-Write-Host "[mali_build] Metadata:     $metaPath"

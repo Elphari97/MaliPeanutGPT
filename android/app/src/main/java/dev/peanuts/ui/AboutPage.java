@@ -27,13 +27,13 @@ import java.util.List;
 import dev.nxnative.android.R;
 
 /**
- * Settings › About (the canvas's board "About"): a Segmented at its top right, Overview, Games, Credits and Licenses.
+ * Settings › About: a Segmented at its top right, Overview, Games, Credits and Licenses.
  * <ul>
  * <li>Overview: the app's badge, its name and version (the build tag below, to copy), what it is, Check for updates and two links; beside it Peanuts
  * cracked, the app's own peanut cracked open (CrackedPeanut) over the count.</li>
  * <li>Games: the games this version includes (the game catalog, peanuts/games.json, copied into the app as a raw resource), All, the ones new in this
  * version and the ones with a companion, each a card with its letter, name, version and tag.</li>
- * <li>Credits: the makers of the three projects, and the contributors, davdxpx first (AboutData).</li>
+ * <li>Credits: the makers of the three projects, and up to ten contributors, the rest behind Everyone on GitHub (AboutData).</li>
  * <li>Licenses: what Peanuts Native is built on and what it carries, each opening its page or notice.</li>
  * </ul>
  * The tab and the Games filter are kept while the app runs. Upstream's own About card (its build tag, "Bananas Popped" and list of games) is left out:
@@ -88,11 +88,11 @@ final class AboutPage {
         LinearLayout info = new LinearLayout(a);
         info.setOrientation(LinearLayout.VERTICAL);
         LinearLayout top = PUi.row(a);
-        top.addView(PUi.badge(a, 68));
+        top.addView(Themes.badge(a, 68));
         LinearLayout names = new LinearLayout(a);
         names.setOrientation(LinearLayout.VERTICAL);
         names.setPadding(PUi.dp(a, 14), 0, 0, 0);
-        names.addView(PUi.text(a, "Peanuts Native", 24, R.color.bn_text, 800));
+        names.addView(PUi.text(a, "MaliPeanutGPT", 24, R.color.bn_text, 800));
         String id = dev.nxnative.android.BuildConfig.NX_PEANUTS_ID;
         if (!id.isEmpty()) PUi.add(names, PUi.text(a, id, 15, R.color.bn_text_2, 600), 2);
         top.addView(names, PUi.weight());
@@ -102,7 +102,7 @@ final class AboutPage {
             tag.setTextIsSelectable(true);
             PUi.add(info, tag, 10, PUi.wrap());
         }
-        TextView what = PUi.body(a, "Builds your own Switch games into apps that run natively on this device. Built on Banana Native and nxnative.");
+        TextView what = PUi.body(a, "Experimental ARM Mali GPU fork of Peanuts Native / Banana Native. Plays your own Switch games natively on this device.");
         what.setLineSpacing(0, 1.3f);
         PUi.add(info, what, 12);
         Flow buttons = new Flow(a, PUi.dp(a, 8));
@@ -171,7 +171,7 @@ final class AboutPage {
         int id = c.getResources().getIdentifier("peanuts_games", "raw", c.getPackageName());
         if (id == 0) return out;
         try (InputStream in = c.getResources().openRawResource(id)) {
-            JSONObject j = new JSONObject(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            JSONObject j = new JSONObject(new String(dev.nxnative.android.Streams.readAll(in), StandardCharsets.UTF_8));
             appVersion = j.optString("app_version", "");
             JSONArray games = j.getJSONArray("games");
             for (int i = 0; i < games.length(); i++) {
@@ -195,7 +195,7 @@ final class AboutPage {
         if (all.isEmpty()) { body.addView(PUi.small(a, "The list of games is not in this build.")); return; }
         List<Game> fresh = new ArrayList<>(), comp = new ArrayList<>();
         for (Game g : all) { if (g.isNew) fresh.add(g); if (g.companion) comp.add(g); }
-        String[] labels = {"All", "New in " + appVersion, "With a companion"};
+        String[] labels = {"All", "New in " + appVersion, "With a dual-screen companion"};
         int[] counts = {all.size(), fresh.size(), comp.size()};
         LinearLayout grid = new LinearLayout(a);
         grid.setOrientation(LinearLayout.VERTICAL);
@@ -359,7 +359,7 @@ final class AboutPage {
 
     // ---- Pieces ----
 
-    /** A card with its label inside at the top (the board's Made by, Contributors, Built on) */
+    /** A card with its label inside at the top (Made by, Contributors, Built on, In this app) */
     private static LinearLayout section(Activity a, String label) {
         LinearLayout card = PUi.listCard(a);
         TextView l = PUi.section(a, label);

@@ -509,14 +509,22 @@ final class Ui {
         return r;
     }
 
-    /** The banana with a face in a leaf-green circle (Home's header) */
+    /** MaliPeanutGPT badge with 14dp rounded corners (Home's header) */
     static ImageView badge(Context c, int sizeDp) {
         ImageView v = new ImageView(c);
-        v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_banana_happy), -0.16f));   // the banana fills more of the circle
+        v.setImageDrawable(c.getDrawable(R.drawable.ic_malipeanutgpt_inapp));
+        float r = dp(c, 14);
         GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(0xFF1E5B3A);
+        g.setShape(GradientDrawable.RECTANGLE);
+        g.setColor(0xFF060004);
+        g.setCornerRadius(r);
         v.setBackground(g);
+        v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+            }
+        });
+        v.setClipToOutline(true);
         v.setScaleType(ImageView.ScaleType.FIT_CENTER);
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

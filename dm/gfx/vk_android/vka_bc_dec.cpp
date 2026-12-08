@@ -172,3 +172,18 @@ extern "C" int vka_bc_decode(int nvn_format, const uint8_t *src, uint8_t *dst, u
     }
     return 0;
 }
+
+extern "C" int vka_bc_decode_alias(int nvn_format, const uint8_t *src, uint8_t *dst,
+                                       uint32_t width, uint32_t height, int dst_snorm) {
+    int rc = vka_bc_decode(nvn_format, src, dst, width, height);
+    if (rc || !src) return rc;
+    const uint64_t pixels = (uint64_t)width * height;
+    if (nvn_format == 0x41 || nvn_format == 0x45) {
+        // Legacy DecodeBc1 sets A=0 on 1-bit transparent BC1 blocks; opaque BC1_RGB formats match Khronos/GPU A=255.
+        for (uint64_t i = 0; i < pixels; ++i) dst[i * 4 + 3] = 255;
+    } else if (dst_snorm && (nvn_format == 0x4A || nvn_format == 0x4C)) {
+        // R8G8B8A8_SNORM expects +127 (0x7f) in alpha rather than unsigned 0xff (-1.0 in two's complement).
+        for (uint64_t i = 0; i < pixels; ++i) dst[i * 4 + 3] = 127;
+    }
+    return 0;
+}

@@ -2,12 +2,12 @@
 
 ## 1. Baseline Provenance & Backup Verification
 
-- **FlowState Backup**: `D:\MaliPeanutGPT-Backups\FlowState-c345669\SHA256SUMS.txt` verified (`36` files, `0` mismatches).
+- **FlowState Backup**: `<REPO_ROOT>-Backups\FlowState-c345669\SHA256SUMS.txt` verified (`36` files, `0` mismatches).
 - **Preserved Releases**:
-  - `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` (`30,438,050` bytes)
-  - `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.2-FlowState.apk` (`30,460,546` bytes)
+  - `<REPO_ROOT>-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` (`30,438,050` bytes)
+  - `<REPO_ROOT>-Releases\MaliPeanutGPT-v0.2-FlowState.apk` (`30,460,546` bytes)
 - **M6E Checkpoint**: commit `28a81d12923389dd0d5c74c09c5573020077fbf7` (`mali-m6e-verified`).
-- **M6E Incremental Backup**: `D:\MaliPeanutGPT-Backups\M6E-28a81d1\` (`42` files, verified).
+- **M6E Incremental Backup**: `<REPO_ROOT>-Backups\M6E-28a81d1\` (`42` files, verified).
 - **Clean M6E Checkpoint APK**: `peanut-mali-gpt-0100C49025D3E000-m6e-clean-28a81d1-debug.apk` (SHA-256: `AFC2661DE09C8BA77B3CCCCAAAD66D07FA02E3ECFFD36AFDFC06BA4B060DBE53`).
 - **Development Branch**: `m6f-overdrive` (branched from `mali-m6e-verified`).
 

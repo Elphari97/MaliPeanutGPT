@@ -1,11 +1,11 @@
 # Phase 01 — Baseline & Preservation Report
 
-Verified on `2026-11-26` in workspace `D:\malipeanutgpt`.
+Verified on `2026-11-26` in workspace `<REPO_ROOT>`.
 
 ## 1. Workspace & Git Verification
 
-- **Independent Workspace Confirmed**: `D:\malipeanutgpt` is a separate git working tree from upstream `peanuts-native` and from the older external path referenced in [PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md) (`<REPO>\build_test`).
-- **`.git` Directory & History Preserved**: `.git` is intact with `649` commits in `HEAD` history and local identity `Lydang <<redacted>>`.
+- **Independent Workspace Confirmed**: `<REPO_ROOT>` is a separate git working tree from upstream `peanuts-native` and from the older external path referenced in [PROJECT_CONTEXT.md](../archive/PROJECT_CONTEXT.md) (`<USER_HOME>\peanuts-native-mali\build_test`).
+- **`.git` Directory & History Preserved**: `.git` is intact with `649` commits in `HEAD` history.
 - **Remotes**:
   - `origin`: `https://github.com/Elphari97/peanuts-native-mali` (fetch & push).
   - No `upstream` remote for `https://github.com/igawa6/peanuts-native` is configured locally.
@@ -24,11 +24,11 @@ Verified on `2026-11-26` in workspace `D:\malipeanutgpt`.
 - **Ignored (`git status --ignored -s`)**:
   - [android/app/local.properties](../../android/app/local.properties) (SDK, NDK `28.2.13676358`, CMake `3.22.1` paths).
   - `__pycache__/` directories under `dm/games/`, `dm/gfx/tools/`, `dm/tools/`, `scripts/`.
-- **Safety Scan**: Confirmed zero game dumps (`.nup`, `.nsp`, `.xci`, `.nca`), zero captures (`.nvncap`), zero `prod.keys`/`title.keys`, and zero release keystores exist in `D:\malipeanutgpt`.
+- **Safety Scan**: Confirmed zero game dumps (`.nup`, `.nsp`, `.xci`, `.nca`), zero captures (`.nvncap`), zero `prod.keys`/`title.keys`, and zero release keystores exist in `<REPO_ROOT>`.
 
 ## 3. Gemini Mali Changes Present in Source (`origin/main..aad5e71`)
 
-All 31 commits (`43ccd2c`..`aad5e71`) on top of `719d4f7` are preserved intact in `D:\malipeanutgpt`, touching 19 files:
+All 31 commits (`43ccd2c`..`aad5e71`) on top of `719d4f7` are preserved intact in `<REPO_ROOT>`, touching 19 files:
 - Build/Identity: [android/app/build.gradle](../../android/app/build.gradle) (`dev.nxnative.peanutmali.gpt`, `Peanut Mali GPT`), [android/host/CMakeLists.txt](../../android/host/CMakeLists.txt) (links `vka_bc_dec.cpp` + `dm/peanuts/third_party/bc_decoder/bc_decoder.cpp`).
 - Vulkan replay (`dm/gfx/vk_android/`): `vka.h`, `vka_bc_dec.h`, `vka_bc_dec.cpp`, `vka_dev.c`, `vka_draw.c`, `vka_exec.c`, `vka_fmtlist.h`, `vka_gprof.c`, `vka_mem.c`, `vka_present.c`, `vka_pso.c`, `vka_t2tpath.h`, `vka_tex.c`.
 - Host video: `dm/host/hle_codec_video.c` (pool/fallback init to `0xff000000u`).
@@ -36,7 +36,7 @@ All 31 commits (`43ccd2c`..`aad5e71`) on top of `719d4f7` are preserved intact i
 
 ## 4. APKs, Build Artifacts & SHA-256 Checksums
 
-- **Pre-existing APKs in `D:\malipeanutgpt` (Phase 01)**: **0** (`android/app/out/` and pre-Phase-02 `android/app/build/outputs/apk/` did not exist).
+- **Pre-existing APKs in `<REPO_ROOT>` (Phase 01)**: **0** (`android/app/out/` and pre-Phase-02 `android/app/build/outputs/apk/` did not exist).
 - **Reproduced Baseline APK (Phase 02)**:
   - Gradle output: `android/app/build/outputs/apk/debug/nxnative-debug.apk` (`17,063,894` bytes)
   - Archived path: `.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-baseline-3d42b0e-dirty-debug.apk` (plus `.sha256` and `.info.txt`)
@@ -44,7 +44,7 @@ All 31 commits (`43ccd2c`..`aad5e71`) on top of `719d4f7` are preserved intact i
   - Source commit: `3d42b0ef5983` (`+dirty` from `.gitignore` update `/.mali-dev/` during Phase 02 build)
   - APK SHA-256: `8847425A410D2E1B2B37FD74858124EBB63FF71F498AA3A143E98E5CFCBD7F7A`
   - Signing cert SHA-256: `af3f1f346201c66db8c5fe7b22115a6707e8f3926a7f1a870ee8b0b0b8aceb4e` (`CN=Android Debug`)
-- **Note on External Gemini APK**: Any external APK held on the phone or in another folder was not present in `D:\malipeanutgpt`; its SHA-256 should still be recorded before any replacement.
+- **Note on External Gemini APK**: Any external APK held on the phone or in another folder was not present in `<REPO_ROOT>`; its SHA-256 should still be recorded before any replacement.
 - **Shader Chain Versions in Tree**:
   - `DMSH_CHAIN`: `cdcf140b1558` ([dmsh_chain.h](../../dm/gfx/nvn/dmsh_chain.h))
   - `DMSH_VK_CHAIN`: `c679ddfbc5db`, `DMSH_VK_ABI`: `3d4e8bb1e1e8` ([dmsh_chain_vk.h](../../dm/gfx/nvn/dmsh_chain_vk.h))
@@ -53,7 +53,7 @@ All 31 commits (`43ccd2c`..`aad5e71`) on top of `719d4f7` are preserved intact i
 
 - **Identified Base Commit**: `719d4f7b6ffdf7c5ecb6b7b4dc1d488411ea5b10` (`Peanuts Native 0.1.7`, matching [peanuts/VERSION](../../peanuts/VERSION) = `0.1.7`), currently tagged/tracked as `origin/main` in `Elphari97/peanuts-native-mali`.
 - **Uncertainty 1 (Upstream Sync)**: `https://github.com/igawa6/peanuts-native` is not configured as a git remote in `.git/config`, and upstream updates are prohibited in this phase. Therefore, it is not locally verified whether `719d4f7` equals the current `igawa6/peanuts-native` `0.1.7` tag or HEAD, or whether downstream `peanuts-native-mali` omitted/modified any commit before `719d4f7`.
-- **Uncertainty 2 (APK Source Correspondence)**: Because no APK or `build_test/` exists in `D:\malipeanutgpt` and `PROJECT_CONTEXT.md` cites commit `1e401fa` while `HEAD` is `aad5e71` (including `d44b76a`, `52f0934`, `aad5e71`), it is **not verified** that the previously tested APK matches `aad5e71`.
+- **Uncertainty 2 (APK Source Correspondence)**: Because no APK or `build_test/` exists in `<REPO_ROOT>` and `PROJECT_CONTEXT.md` cites commit `1e401fa` while `HEAD` is `aad5e71` (including `d44b76a`, `52f0934`, `aad5e71`), it is **not verified** that the previously tested APK matches `aad5e71`.
 
 ## 6. Safe Ignore Rules Configured
 

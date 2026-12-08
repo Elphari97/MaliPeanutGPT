@@ -1,6 +1,6 @@
 # MaliPeanutGPT — Reproducible Build Guide
 
-Verified on `2026-11-26` on Windows (`D:\malipeanutgpt`).
+Verified on `2026-11-26` on Windows (`<REPO_ROOT>`).
 
 ## 1. Preserved Toolchain Versions
 
@@ -18,7 +18,7 @@ Verified on `2026-11-26` on Windows (`D:\malipeanutgpt`).
 
 ### Toolchain Notes
 
-- **No stale paths in active build scripts**: Audited all non-binary/non-`.pyc` files across `android/`, `dm/`, and `scripts/`. Zero runtime or Gradle/CMake files reference `peanuts-native-mali`. Only legacy docs ([PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md), [MALI_PLAN.md](../../MALI_PLAN.md)) and copied `__pycache__/*.pyc` bytecode carried old workspace paths.
+- **No stale paths in active build scripts**: Audited all non-binary/non-`.pyc` files across `android/`, `dm/`, and `scripts/`. Zero runtime or Gradle/CMake files reference `peanuts-native-mali`. Only legacy docs ([PROJECT_CONTEXT.md](../archive/PROJECT_CONTEXT.md), [MALI_PLAN.md](../archive/MALI_PLAN.md)) and copied `__pycache__/*.pyc` bytecode carried old workspace paths.
 - **Submodules & C++ dependencies**: Zero `.gitmodules` submodules. All vendored C/C++ dependencies (`bc_decoder`, `vulkan-headers`, `libvpx`, `dav1d`, `zstd`, `libadrenotools`, `peanuts/rt`) are in-tree. Optional `dm/third_party/pokopia-coop` is absent (`NX_COOP_VENDOR=0`, non-fatal).
 - **Button icon font warning**: Python `fontTools` is not installed, so `:nxExtFont` logs a non-fatal warning (`nintendo_ext.ttf not made`); Switch button glyphs render as `'?'` in game text without failing the build.
 - **Gradle cache & sandbox**: `gradlew.bat` reads/locks `<USER_HOME>\.gradle` (`wrapper/dists` and `caches/8.14.3`). Outside-workspace cache access is required for `--offline` builds.
@@ -27,7 +27,7 @@ Verified on `2026-11-26` on Windows (`D:\malipeanutgpt`).
 
 ### Option A — PowerShell Wrapper (Recommended)
 
-From `D:\malipeanutgpt`:
+From `<REPO_ROOT>`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\mali_build.ps1
@@ -40,7 +40,7 @@ Defaults: `-Games 0100C49025D3E000 -PackEngine fake -Variant debug` (offline). T
 ```powershell
 $env:JAVA_HOME = "<USER_HOME>\.jdks\ms-17.0.21.0.2"
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-Set-Location D:\malipeanutgpt\android\app
+Set-Location <REPO_ROOT>\android\app
 .\gradlew.bat -PnxGames=0100C49025D3E000 -PnxPackEngine=fake assembleDebug --offline --console=plain
 ```
 
@@ -52,19 +52,19 @@ For quick C/C++ compile verification outside Gradle:
 
 ```powershell
 & "<USER_HOME>\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" `
-  -S D:\malipeanutgpt\android\host `
-  -B D:\malipeanutgpt\.mali-dev\build-host `
+  -S <REPO_ROOT>\android\host `
+  -B <REPO_ROOT>\.mali-dev\build-host `
   -G Ninja `
   -DCMAKE_TOOLCHAIN_FILE="<USER_HOME>\AppData\Local\Android\Sdk\ndk\28.2.13676358\build\cmake\android.toolchain.cmake" `
   -DANDROID_ABI=arm64-v8a `
   -DANDROID_PLATFORM=33 `
   -DGAME=0100C49025D3E000
-& "<USER_HOME>\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" --build D:\malipeanutgpt\.mali-dev\build-host
+& "<USER_HOME>\AppData\Local\Android\Sdk\cmake\3.22.1\bin\cmake.exe" --build <REPO_ROOT>\.mali-dev\build-host
 ```
 
 ## 3. Baseline Build Output & Signing Details (Phase 02)
 
-- **Gradle APK Output**: `D:\malipeanutgpt\android\app\build\outputs\apk\debug\nxnative-debug.apk`
+- **Gradle APK Output**: `<REPO_ROOT>\android\app\build\outputs\apk\debug\nxnative-debug.apk`
 - **Archived Artifact**: `.mali-dev\artifacts\peanut-mali-gpt-0100C49025D3E000-baseline-3d42b0e-dirty-debug.apk` (with `.sha256` and `.info.txt` metadata files)
 - **Source Commit**: `3d42b0ef5983` (`mali-port-dev`, `+dirty` during build before Phase 02 commit)
 - **Package ID (`applicationId`)**: `dev.nxnative.peanutmali.gpt` (`Peanut Mali GPT`)
@@ -99,3 +99,10 @@ Before installing any build over ADB:
 3. **Preserve saves and prepared packs**:
    - External app data for `dev.nxnative.peanutmali.gpt` lives under `/sdcard/Android/data/dev.nxnative.peanutmali.gpt/files/`.
    - Shared game dumps/packs/saves outside app storage (e.g. `/sdcard/Switch2/` or `/sdcard/SW2/`) remain untouched as long as we never overwrite or delete them.
+4. **Mandatory Full Game Profile & Package Identity Rule (Permanent Rule)**:
+   - Every diagnostic/unified/production APK build MUST pass:
+     - `"-PnxFullPackageId=dev.nxnative.peanutmali.m9b4.test"` (never rely on Gradle's default `dev.nxnative.peanutmali.gpt`!)
+     - `"-PnxGenericHost=true"` without `-PnxDevSingleGame=true` (`153/153` profiles from `peanuts/release-titles.txt`)
+     - `"-PnxPackEngine=fake"` (or `native` for full pack builds)
+   - Use `scripts\mali_diag_install.ps1` (or manually verify `aapt2 dump badging`, `apksigner verify --print-certs` against `.mali-dev/artifacts/MaliPeanutGPT-0.12-h2a-validated-debug.apk`, and `python dm/tools/verify_apk.py <apk_path> --pack-engine <fake|native>`).
+   - Always install with `adb install -r` (never `adb uninstall` or `pm clear`) so `vk_pipelines-fp0.bin`, user-created profiles, saves, and preferences are preserved.

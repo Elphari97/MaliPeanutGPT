@@ -23,6 +23,17 @@ build shader libraries is the same GPL combined work.
 [`dm/gfx/vk_android/vka_memu.c`](../dm/gfx/vk_android/vka_memu.c), `vka_memu_spv.c`, `vka_memu_draw.inc`, `vka_memu_abi.h` and the passes in `memu/`, after
 [Hokkaido](https://github.com/pavelgajdo/Hokkaido)'s compute mesh emulation (GPL-3.0-or-later; its #569 and #642), so every `libnxhost.so` is a GPL-3.0-or-later work as a whole.
 
+**The split's Oodle decoder is GPL-3.0-or-later.** <!-- PEANUTS --> `lib/arm64-v8a/libunoodle.so` is [ooz](https://github.com/powzix/ooz) by Powzix (its
+`kraken.cpp`, GPL-3.0-or-later by the notice in that file; upstream has no licence file) with Peanuts Native's worker around it, built from
+[`dm/third_party/ooz`](../dm/third_party/ooz/README.md) ([COPYING](../dm/third_party/ooz/COPYING)). The packer loads it only in a worker process of the shader split,
+which talks to it over a pipe (`dm/gfx/tools/ooz_split.py`); its source is that folder at the APK's commit.
+
+Local wireless play between devices <!-- PEANUTS --> runs on pokopia-native's co-op module (`dm/peanuts/coop`, its `windows/src/coop` at
+commit 035bd9c, MIT: "Copyright (c) 2026 the pokopia-native contributors" with the MIT permission notice in
+[`LICENSE`](../dm/peanuts/coop/LICENSE)), as [Recompia](https://github.com/Dittobyte/Recompia) carries it at 75dae2f2. Recompia's relay UDP
+extension in it (marked "relay UDP extension") comes from a GPL-3.0 repository, which the GPL-3.0-or-later APK already covers. What was left out and the
+local changes are in the module's [README](../dm/peanuts/coop/README.md). Thanks to them.
+
 File-backed memory pools (the launcher's per-game **RAM saver (uses storage)**, `DM_MEM_FILEBACK`) come from [Anka Native](https://github.com/EddizEge/AnkaNative)
 v0.2.2 by EddizEge (MIT, "Copyright (c) 2026 EddizEge" with the MIT permission notice in [LICENSE](../LICENSE)): `dm/gfx/vk_android/vka_fileback.h` and its test
 `dm/host/tests/t_android_fileback.c` as they were there, the "File-backed pools" part of `dm/gfx/vk_android/vka_mem.c` with its hook in `dm/gfx/nvn/hle_nvn.c`, and the
@@ -39,7 +50,16 @@ atomics in `AstOptimizer.cs`, of else-ifs for SPIR-V and of TMML's negative LOD,
 
 The six default Miis (`mii_defs` in `dm/host/hle_mii.c`, `MiiStore.DEFAULTS` in the launcher's Mii editor) are the console's default Mii parameters as [Ryujinx](https://github.com/Ryubing/Ryujinx) (MIT, Copyright (c) Ryujinx Team and Contributors) and [Eden](https://git.eden-emu.dev/eden-emu/eden) (`src/core/hle/service/mii/types/raw_data.cpp`, GPL-3.0-or-later) hold them, converted to CharInfo values; the MIT permission notice is in [dm/third_party/ryujinx/LICENSE.txt](../dm/third_party/ryujinx/LICENSE.txt). Thanks to them. <!-- PEANUTS -->
 
+The amiibo list (`android/app/src/peanuts/res/raw/amiibo_db.tsv`: every amiibo's name, series and type, and what each does in which Switch game) is taken from the database of [AmiiboAPI](https://github.com/N3evin/AmiiboAPI) by Nevin Vu (MIT: "Copyright (c) 2017 Nevin Vu") by `peanuts/scripts/amiibo-db.py`, at the commit its first line names; the app loads an amiibo's picture from AmiiboAPI's images when a page shows it, once the player has turned the pictures on (Settings › Users › amiibo pictures, off by default). The MIT permission notice is in [LICENSE](../LICENSE). No amiibo data, keys or dumps are part of the app. Thanks to them. <!-- PEANUTS -->
+
+The launcher keeps check data beside each cheat file the player adds, in the Mistel Native Cheat Format (`.mncf`), with the Java library of
+[Mistel](https://github.com/davdxpx/mistel)'s `format/` folder by davdxpx and the Mistel contributors (MIT: "Copyright (c) 2026 davdxpx and the Mistel contributors"),
+shipped unchanged in [dm/third_party/mistel/](../dm/third_party/mistel/README.md) with its permission notice there (`LICENSE`) and the commit it came from (`MISTEL.sha256`).
+Only that folder of Mistel is MIT; nothing of its GPL parts is in this repository. <!-- PEANUTS -->
+
 The launcher draws the Miis (`android/app/src/main/java/dev/peanuts/mii/`) with the colour tables and the face's layout of [vee](https://github.com/j0lol/vee) by Jo Null (MIT or Apache-2.0, used here under MIT: "Copyright (c) Jo Null"), which took them from the decompilation of the Wii U's face library (FFL), and `MiiPixels.java` ports the BC4, BC5 and BC7 decoders of [bcdec](https://github.com/iOrange/bcdec) by Sergii Kudlai (MIT: "Copyright (c) 2022 Sergii Kudlai"); the MIT permission notice is in [LICENSE](../LICENSE). The Mii parts themselves are read from the player's own firmware at run time and are no part of this code. Thanks to them. <!-- PEANUTS -->
+
+Animal Crossing: New Horizons' 60 fps choice (Game settings, Frame rate cap) uses ["ACNH 60 FPS + SpeedFix"](https://github.com/tmouh/acnh-60fps) v1.4.5 by tmouh, under the Creative Commons Attribution-NonCommercial 4.0 International licence ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)): its main code patch for 3.0.3, converted to the rewriter's cut rows, and its four changed game files, converted to rows of changed bytes that the app applies to the player's own files (no game file is shipped). The mod's content is unchanged; `dm/games/01006F8002326000/speedfix60/NOTICE.md` says what was converted and how. The NonCommercial term applies to that data. Thanks to tmouh. <!-- PEANUTS -->
 
 The Legend of Zelda: Ocarina of Time's cheat file (`dm/games/0400486024DEC000/cheats/E0F3CCFAF50065AE.txt`) takes its list of game-data keys (which records hold the
 rupees, the ammunition and the tokens) from [NX2navi-Trainer](https://github.com/Miragui/NX2navi-Trainer) by Miragui (MIT); no code of it is used: the pointer chain,
@@ -63,9 +83,10 @@ ZBIC implementation ([dm/third_party/zstd-zbic](../dm/third_party/zstd-zbic/READ
 [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere) and Yannik Marchand's [zbic](https://github.com/kinnay/zbic) for discovering and documenting the format.
 On a PC or Mac the packer may instead use the zbic package from PyPI (GPL-2.0), which the user installs (`android/environment.yml` lists it); it is not in the APK.
 
-The Upscaler choice **SGSR 1** (`DM_VK_NDSR=4`) runs Qualcomm's [Snapdragon Game Super Resolution 1](https://github.com/SnapdragonStudios/snapdragon-gsr),
-ported to a compute shader in [`dm/gfx/vk_android/sgsr/ndsr_sgsr.comp`](../dm/gfx/vk_android/sgsr/ndsr_sgsr.comp) and built into the host as SPIR-V
-(`dm/gfx/vk_android/vka_ndsr_sgsr.h`), under the BSD 3-Clause License:
+The Upscaler choice **SGSR 1** (`DM_VK_NDSR=4`, and `DM_VK_PRESENT_SGSR=1` for the picture scaled to the screen <!-- PEANUTS -->) runs Qualcomm's [Snapdragon Game Super Resolution 1](https://github.com/SnapdragonStudios/snapdragon-gsr),
+ported to a compute shader in [`dm/gfx/vk_android/sgsr/ndsr_sgsr.comp`](../dm/gfx/vk_android/sgsr/ndsr_sgsr.comp) and to the present's fragment shader in
+[`dm/gfx/vk_android/sgsr/sgsr_present.frag`](../dm/gfx/vk_android/sgsr/sgsr_present.frag) <!-- PEANUTS -->, and built into the host as SPIR-V
+(`dm/gfx/vk_android/vka_ndsr_sgsr.h`, `dm/gfx/vk_android/vka_present_sgsr.h` <!-- PEANUTS -->), under the BSD 3-Clause License:
 
 > Copyright (c) 2023, Qualcomm Innovation Center, Inc. All rights reserved.
 >
@@ -123,3 +144,18 @@ It lives under `dm/host/android/` so the Mac and iPhone builds do not include it
 from Recompia revision `75dae2f2ccdada74e6b8ba12ea7de30560a84221`, whose file carries `SPDX-License-Identifier: GPL-3.0-or-later`.
 The Android adaptation keeps the game's original aspect field and corrects its completed projection. The GPL implementation lives under
 `dm/host/android/` so the Mac and iPhone host builds do not include it; the MIT files retain their own license.
+
+---
+
+## MaliPeanutGPT — Additional Third-Party Components & License Clarification
+
+**Root `LICENSE` (MIT) vs. `GPL-3.0-or-later` Android Distribution:**
+The repository's root [`LICENSE`](../LICENSE) is `MIT` (inherited from `nxnative`), and individual MIT-licensed files retain their MIT terms. However, the compiled Android APK (`libnxhost.so`, `libdmsh_xlate.so`, `libunoodle.so`, `vka_memu.c`, and linked GPL components) is a combined work distributed **as a whole under `GPL-3.0-or-later`**, requiring full corresponding source availability for every distributed APK.
+
+- **ZeroFG** (`dm/peanuts/third_party/zerofg/`, integrated via `dm/gfx/vk_android/vka_zerofg.cpp`): Mali Frame Generation engine by [hy300leosquizz-ctrl](https://github.com/hy300leosquizz-ctrl/ZeroFG), dual-licensed `Apache-2.0 OR GPL-2.0-or-later` (see [`LICENSE`](../dm/peanuts/third_party/zerofg/LICENSE) and [`LICENSE-GPL-2.0`](../dm/peanuts/third_party/zerofg/LICENSE-GPL-2.0)); distributed under `GPL-2.0-or-later` / `GPL-3.0-or-later` compatibility in the Android build.
+- **`bc_decoder`** (`dm/peanuts/third_party/bc_decoder/`, integrated via `dm/gfx/vk_android/vka_bc_dec.cpp`): Software BC1–BC7 texture decoder (`SPDX-License-Identifier: MPL-2.0`; `Copyright © 2022 Skyline Team and Contributors`, `Copyright 2019 The SwiftShader Authors`). Compatible with `GPL-3.0-or-later` under MPL-2.0 §3.3.
+- **ASTC Software Decoder** (`dm/peanuts/third_party/astc/video_core/textures/astc.cpp`, `.h`): `SPDX-License-Identifier: GPL-3.0-or-later` (`Copyright 2026 Eden Emulator Project`) and `SPDX-License-Identifier: Apache-2.0` (`Copyright 2016 The University of North Carolina at Chapel Hill`, FasTC).
+- **Single-Header Utilities** (`dm/peanuts/third_party/`):
+  - `ankerl::unordered_dense` v4.8.1 (`MIT`, `Copyright (c) 2022 Martin Leitner-Ankerl`).
+  - `nlohmann/json` v3.12.0 (`MIT`, `Copyright (c) 2013-2025 Niels Lohmann`).
+  - `stb` (`stb_image.h` v2.28, `stb_image_resize.h`, `stb_image_write.h`, public domain / MIT).

@@ -72,8 +72,10 @@ public final class DriverActivity extends Activity {
         ABOUT.put("crueter/GameHub-8Elite-Drivers", "Qualcomm's drivers from GameHub, for Adreno 8xx (Snapdragon 8 Elite).");
         ABOUT.put("StevenMXZ/Adreno-Tools-Drivers", "Turnip builds and Qualcomm's own drivers, most of them for Adreno 8xx.");
         ABOUT.put("Balemuni/Balemunis-Aurora", "Turnip builds for Adreno, including an edition tuned for Snapdragon 8 Gen 2.");
-        ABOUT.put("JimVulkan/mali-panvk", "Mesa PanVK builds for supported Mali and Immortalis GPUs with Arm's kbase kernel driver.");
-        ABOUT.put("faux123/panvk-faux123-driver-rp4pro", "PanVK builds for Mali-G57, G77, G610 and G710. From v1.1.5 with placed memory maps on G57 and G77.");
+        ABOUT.put("JimVulkan/mali-panvk", "Third-party experimental Mesa PanVK builds for supported Mali and Immortalis GPUs with Arm's kbase kernel driver.");
+        ABOUT.put("faux123/panvk-faux123-driver-rp4pro", "Third-party experimental PanVK builds for Mali-G57, G77, G610 and G710.");
+        ABOUT.put("FristOneRR/FristOneRR-Panvk-Driver", "Third-party experimental Mesa PanVK (kbase) for Mali Bifrost (G52/G71/G72/G76) and Valhall v9 Job Manager (G57/G68/G77/G78). Not for CSF/Immortalis (G610/G710/G720/G925).");
+        ABOUT.put("adesyaefull/panvk-kbase-android-g925-release", "Third-party experimental Mesa 27 PanVK (kbase CSF, PAN_ARCH=13) targeting Mali-G925 / Immortalis (Android 15+ / API 35+).");
     }
 
     static final class Asset {
@@ -198,7 +200,7 @@ public final class DriverActivity extends Activity {
             list.addView(choice(defaultTitle, "Follow the recommendation for this game or the app default.", useDefault, null, true));
         boolean useSystem = !useDefault && pickedDriver(drivers, chosen) == null;
         list.addView(choice("System", gpu != null ? "The phone's own driver for its " + gpu + "." : "The phone's own driver.", useSystem, null, false));
-        for (DriverPort.Driver d : drivers) list.addView(choice(d.name, about(d), d.dir.getName().equals(chosen), d, false));
+        for (DriverPort.Driver d : drivers) list.addView(choice(d.name, withProblem(about(d), problem(d)), d.dir.getName().equals(chosen), d, false));
 
         PUi.add(content, PUi.section(this, "Add a driver"), PUi.SECTION_GAP);
         String family = DriverMatch.family(gpu);
@@ -210,7 +212,9 @@ public final class DriverActivity extends Activity {
         String[][] all = new String[0][];
         try { all = DriverPort.sources(); } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "driver sources: " + e); }
         View focus = null;
+        boolean isMali = DriverMatch.MALI.equals(family);
         for (String[] s : all) {
+            if (isMali && !isMaliDriverRepo(s[0])) continue;   // GU-E: hide Snapdragon/Adreno/Turnip recommendations on Mali
             String about = ABOUT.get(s[0]);
             LinearLayout r = row(s[1], (about != null ? about + "\n" : "") + "github.com/" + s[0], v -> openSource(s));
             r.addView(chevron());
@@ -242,6 +246,10 @@ public final class DriverActivity extends Activity {
         if (focus != null) { View f = focus; f.post(f::requestFocus); focusSource = null; }
     }
 
+    private static boolean isMaliDriverRepo(String repo) {
+        return repo != null && (repo.contains("panvk") || repo.contains("Panvk") || repo.contains("mali"));
+    }
+
     private static DriverPort.Driver pickedDriver(List<DriverPort.Driver> drivers, String folder) {
         for (DriverPort.Driver d : drivers) if (d.dir.getName().equals(folder)) return d;
         return null;
@@ -250,6 +258,22 @@ public final class DriverActivity extends Activity {
     private static String driverName(List<DriverPort.Driver> drivers, String folder) {
         DriverPort.Driver d = pickedDriver(drivers, folder);
         return d == null ? "System" : d.name;
+    }
+
+    /** A known bad build's line for this phone (KnownDrivers through DriverPort.problem), null for none */
+    private String problem(DriverPort.Driver d) {
+        try { return DriverPort.problem(this, d); } catch (ReflectiveOperationException | RuntimeException e) { Log.w(TAG, "driver problem: " + e); return null; }
+    }
+
+    /** The line under a driver's name with a known problem after it, in the danger colour */
+    private CharSequence withProblem(String about, String problem) {
+        if (problem == null) return about;
+        android.text.SpannableStringBuilder s = new android.text.SpannableStringBuilder(about);
+        if (s.length() > 0) s.append('\n');
+        int from = s.length();
+        s.append(problem);
+        s.setSpan(new android.text.style.ForegroundColorSpan(getColor(R.color.bn_danger)), from, s.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return s;
     }
 
     /** A driver's line under its name: version and author, and the app's recommendation */
@@ -263,7 +287,7 @@ public final class DriverActivity extends Activity {
     }
 
     /** A driver to pick: a radio, its name over its line, Remove beside a custom one */
-    private LinearLayout choice(String title, String line, boolean on, DriverPort.Driver d, boolean useDefault) {
+    private LinearLayout choice(String title, CharSequence line, boolean on, DriverPort.Driver d, boolean useDefault) {
         LinearLayout r = row(title, line, v -> pick(d, useDefault));
         RadioButton radio = new RadioButton(this);
         radio.setChecked(on);
@@ -516,7 +540,7 @@ public final class DriverActivity extends Activity {
     static List<Release> releases(String repo) throws Exception {
         HttpsURLConnection c = open("https://api.github.com/repos/" + repo + "/releases?per_page=30", "application/vnd.github+json");
         String body;
-        try (InputStream in = c.getInputStream()) { body = new String(in.readAllBytes(), StandardCharsets.UTF_8); }
+        try (InputStream in = c.getInputStream()) { body = new String(dev.nxnative.android.Streams.readAll(in), StandardCharsets.UTF_8); }
         finally { c.disconnect(); }
         List<Release> out = new ArrayList<>();
         JSONArray rel = new JSONArray(body);

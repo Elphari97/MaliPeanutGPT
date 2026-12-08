@@ -15,7 +15,7 @@
   - `rt_format()` (`runtime/nvn/vulkan/exec.c:3863-3865`): selects the color view format when `cview[i]` overrides format.
   - Narrow integer fragment output masking/sign-extension (`runtime/nvn/maxwell/translate.c:3122-3128`): `& 0xFFFFu`, `& 0xFFu`, `int(r << 16) >> 16`, `int(r << 24) >> 24` because NVIDIA Maxwell keeps low bits while ARM Mali saturates out-of-range 32-bit integer outputs.
 
-### 1.2 Peanuts Audit (`D:\malipeanutgpt`)
+### 1.2 Peanuts Audit (`<REPO_ROOT>`)
 - **NVN RT format conversion & Vulkan format selection**: `vka_fmt_of()` / `fmt_ent_of()` ([vka_tex.c:44-159](../../dm/gfx/vk_android/vka_tex.c#L44-L159)).
 - **Color view format selection**: [vka_draw.c:626, 644](../../dm/gfx/vk_android/vka_draw.c#L626-L644) already uses `rt->cview[i].format` when `rt->has_cview[i] && rt->cview[i].set_format` (and `bcrt_attach` for compressed targets).
 - **Fragment shader variants & output retyping**:

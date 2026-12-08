@@ -3,7 +3,7 @@
 - **Verified Source Commit**: `2404689bbef8ffbbe84b1c64884243838132b746` (`2404689`), tag `mali-m6d-verified`
 - **Verified Candidate APK**: [peanut-mali-gpt-0100C49025D3E000-m6d-v-clean-2404689-debug.apk](../../.mali-dev/artifacts/peanut-mali-gpt-0100C49025D3E000-m6d-v-clean-2404689-debug.apk)
 - **Candidate SHA-256**: `CF47F2E92B29B5B2DAAD2DE61831A3FEAE6305AB93F430FB0DD5750E40FF8199`
-- **Preserved v0.1 Baseline**: `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` (SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`, `mali-m5d-verified` `ee86deb`) — untouched.
+- **Preserved v0.1 Baseline**: `<REPO_ROOT>-Releases\MaliPeanutGPT-v0.1-FirstKickoff.apk` (SHA-256: `85980D29B69C64EF55407A12CF1CA4CB77E40BA188BE4A6F4E6C11C368FF646A`, `mali-m5d-verified` `ee86deb`) — untouched.
 - **Release Export Status**: **READY FOR APPROVAL** (compiled defaults unchanged; standalone `MaliPeanutGPT-v0.2-FlowState.apk` **not yet exported**).
 
 ---
@@ -36,4 +36,4 @@ An APK that requires external `env.txt` flags is **not** a standalone optimized 
 
 ### Next Step (Awaiting User Approval)
 1. Approve flipping the compiled Mali-only defaults above.
-2. Build and validate the resulting standalone `MaliPeanutGPT-v0.2-FlowState.apk` (with no `env.txt` on device) via selftest + quick smoke test before exporting to `D:\MaliPeanutGPT-Releases\MaliPeanutGPT-v0.2-FlowState.apk`.
+2. Build and validate the resulting standalone `MaliPeanutGPT-v0.2-FlowState.apk` (with no `env.txt` on device) via selftest + quick smoke test before exporting to `<REPO_ROOT>-Releases\MaliPeanutGPT-v0.2-FlowState.apk`.

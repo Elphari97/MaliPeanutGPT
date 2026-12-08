@@ -62,8 +62,8 @@ final class Signer {
         return b + "@" + c;
     }
 
-    /** The build tag without its mark: "Banana Native &lt;buildId&gt;" (play app), "Banana Native test · &lt;buildId&gt;" (test app) */
-    static String buildTag(boolean play, String buildId) { return "Peanuts Native " + (play ? "" : "test · ") + buildId; }   // PEANUTS: rebrand
+    /** The build tag without its mark: "Mali-Peanut-GPT &lt;buildId&gt;" (play app), "Mali-Peanut-GPT test · &lt;buildId&gt;" (test app) */
+    static String buildTag(boolean play, String buildId) { return "Mali-Peanut-GPT " + (play ? "" : "test · ") + buildId; }   // PEANUTS: rebrand mali-port
 
     /** The build tag with its mark:"<tag> · official", "<tag> · unofficial build", or the tag alone (test app) */
     static String tag(String tag, boolean play, String[] signers) {

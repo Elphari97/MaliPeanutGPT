@@ -15,12 +15,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 import dev.nxnative.android.R;
 import dev.peanuts.mii.MiiStore;
@@ -45,6 +43,7 @@ public final class UsersPage {
     private List<UsersPort.User> users;
     private String focused;
     private LinearLayout below;   // Settings on one screen: where the focused user's card goes, after the rows
+    private View tail;   // Settings: the section's other groups (amiibo), at the end each time the part is drawn anew
 
     private UsersPage(Activity a, LinearLayout col, boolean wide, Sink sink) {
         this.a = a; this.col = col; this.wide = wide; this.sink = sink;
@@ -62,7 +61,10 @@ public final class UsersPage {
      * Settings' Users section (dev.peanuts.ui.SettingsPage): the focused user's card on the launcher's bottom screen (BottomScreen.explain, a view of its own), and
      * the part read again when the window has the focus back (after the picture page, a rename or the editor), since Settings builds its column only once
      */
-    public static UsersPage fill(Activity a, LinearLayout col, boolean wide) {
+    public static UsersPage fill(Activity a, LinearLayout col, boolean wide) { return fill(a, col, wide, (View) null); }
+
+    /** The same, with tail (Settings › Users' other groups, amiibo; null for none) after the users' part */
+    public static UsersPage fill(Activity a, LinearLayout col, boolean wide, View tail) {
         LinearLayout below = new LinearLayout(a);   // a phone or a tablet with one screen (or the bottom screen off): the user's card below the rows
         below.setOrientation(LinearLayout.VERTICAL);
         UsersPage p = new UsersPage(a, col, wide, (key, card) -> {
@@ -80,8 +82,15 @@ public final class UsersPage {
             dev.peanuts.ui.BottomScreen.explain(a, e);
         });
         p.below = below;
+        p.tail = tail;
         p.refresh();
-        col.getViewTreeObserver().addOnWindowFocusChangeListener(has -> { if (has && col.isAttachedToWindow()) p.refresh(); });
+        // on the window's observer only while col is in it: added there for good, every Settings laid out again left one more (and its page) behind
+        android.view.ViewTreeObserver.OnWindowFocusChangeListener focus = has -> { if (has && col.isAttachedToWindow()) p.refresh(); };
+        col.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { v.getViewTreeObserver().addOnWindowFocusChangeListener(focus); }
+            @Override public void onViewDetachedFromWindow(View v) { v.getViewTreeObserver().removeOnWindowFocusChangeListener(focus); }
+        });
+        if (col.isAttachedToWindow()) col.getViewTreeObserver().addOnWindowFocusChangeListener(focus);
         return p;
     }
 
@@ -125,6 +134,10 @@ public final class UsersPage {
             below.setAlpha(1f);
             below.setTranslationY(0);
             PUi.add(col, below, 16);
+        }
+        if (tail != null) {
+            if (tail.getParent() instanceof ViewGroup) ((ViewGroup) tail.getParent()).removeView(tail);
+            PUi.add(col, tail, 0);   // its first heading has the gap between groups
         }
         if (focus != null) { View f = focus; f.post(f::requestFocus); }
         sink.show("users:" + focused, this::actions);
@@ -203,22 +216,11 @@ public final class UsersPage {
 
     static String savesText(int n) { return n == 0 ? "No saves yet" : n == 1 ? "1 save" : n + " saves"; }
 
-    private static final Pattern GAME = Pattern.compile("[0-9A-Fa-f]{16}");
-
-    /** How many games keep a save for this user: the first user's are the games' own save folders, another's those ending in _user_ and its ID */
-    static int saves(Context c, String uid) {
-        File base = new File(c.getExternalFilesDir(null), "saves");
-        String[] all = base.list();
-        if (all == null) return 0;
-        int n = 0;
-        for (String d : all) {
-            boolean mine = UsersPort.FIRST.equals(uid) ? GAME.matcher(d).matches() : d.length() == 16 + 6 + 32 && GAME.matcher(d.substring(0, 16)).matches() && d.endsWith("_user_" + uid);
-            if (!mine) continue;
-            String[] in = new File(base, d).list();
-            if (in != null && in.length > 0) n++;
-        }
-        return n;
-    }
+    /**
+     * How many games of the library keep a save for this user: their folder of each game's save (UserSaves.of: the game's own save folder for the first user, the
+     * folder beside it for another; a save folder picked in a game's Folders as well), a file in it
+     */
+    static int saves(Context c, String uid) { return dev.nxnative.android.UserSaves.of(c, uid).size(); }
 
     // ---- The bottom screen: the focused user ----
 
@@ -247,7 +249,8 @@ public final class UsersPage {
         chips.setPadding(0, PUi.dp(c, 8), 0, 0);
         boolean starts = u.uid.equals(UsersPort.defaultUid(a));
         if (starts && users.size() > 1) chips.addView(PUi.chip(c, "Playing now"), chipLp(c));
-        chips.addView(PUi.chip(c, savesText(saves(a, u.uid))), chipLp(c));
+        List<dev.nxnative.android.UserSaves.Saved> mine = dev.nxnative.android.UserSaves.of(a, u.uid);
+        chips.addView(PUi.chip(c, savesText(mine.size())), chipLp(c));
         text.addView(chips);
         card.addView(text, PUi.weight());
         box.addView(card, PUi.fill());
@@ -258,7 +261,28 @@ public final class UsersPage {
         else PUi.add(box, PUi.pair(c, rename, PUi.button(c, "Remove user", PUi.Kind.DANGER, Feel.button(v -> remove(u)))), 8);
         if (!starts && users.size() > 1)
             PUi.add(box, PUi.button(c, "Switch to " + u.name, PUi.Kind.SOFT, Feel.button(v -> { UsersPort.setDefault(a, u.uid); refresh(); })), 8);   // the user playing now: games start as them
+        if (!mine.isEmpty()) PUi.add(box, PUi.button(c, "Show saves", PUi.Kind.TONAL, Feel.button(v -> showSaves(u, mine))), 8);   // each game's Saves tab, this user picked
         return box;
+    }
+
+    /** The games this user has a save of, with its size (read off the main thread first); one opens that game's page on its Saves tab with this user picked */
+    private void showSaves(UsersPort.User u, List<dev.nxnative.android.UserSaves.Saved> mine) {
+        new Thread(() -> {
+            String[] items = new String[mine.size()];
+            for (int i = 0; i < items.length; i++) items[i] = mine.get(i).name + "\n" + dev.nxnative.android.UserSaves.size(dev.nxnative.android.UserSaves.bytes(mine.get(i).dir));
+            a.runOnUiThread(() -> {
+                if (a.isFinishing() || a.isDestroyed()) return;
+                AlertDialog d = new AlertDialog.Builder(a).setTitle(u.name + "'s saves")
+                        .setItems(items, (x, w) -> {
+                            Feel.picked(x);
+                            if (!dev.nxnative.android.UserSaves.open(a, mine.get(w).titleId, u.uid))
+                                Toast.makeText(a, mine.get(w).name + " is not in the library", Toast.LENGTH_SHORT).show();
+                        })
+                        .setNegativeButton("Cancel", null).create();
+                Feel.dialog(d);
+                d.show();
+            });
+        }, "pn-user-saves").start();
     }
 
     private static LinearLayout.LayoutParams chipLp(Context c) {
@@ -268,8 +292,8 @@ public final class UsersPage {
     }
 
     private void remove(UsersPort.User u) {
-        PUi.confirmDanger(a, "Remove " + u.name + "?", "Games no longer offer this user. Their saves stay on the phone and come back if the user is added again with the same ID, "
-                + "which a new user never has.", "Remove", () -> {
+        PUi.confirmDanger(a, "Remove " + u.name + "?", "Games no longer offer this user. Their saves stay on the phone: each game's Saves tab shows them as a removed "
+                + "user's, to back up, copy to another user or delete.", "Remove", () -> {
             UsersPort.remove(a, u.uid);
             try { UserPictures.remove(a.getFilesDir(), u.uid); } catch (IOException ignored) { }
             UserImages.removed(a, u.uid);
@@ -280,31 +304,71 @@ public final class UsersPage {
 
     // ---- Dialogs ----
 
-    private void name(String title, String initial, java.util.function.Consumer<String> done) {
+    private void name(String title, String initial, java.util.function.Consumer<String> done) { nameDialog(a, title, initial, done).show(); }
+
+    /**
+     * The Rename and Add dialog (the canvas' P9): NAME over the field, the counter under it ("5 of 10", NameHint) and the two sentences, that games show the
+     * name and others see it when playing together, and that Switch games show up to 10 characters. done gets the cleaned name on OK; an empty name is
+     * refused. Returned unshown
+     */
+    public static AlertDialog nameDialog(Activity a, String title, String initial, java.util.function.Consumer<String> done) {
+        return nameDialog(a, title, initial, null, "OK", done);
+    }
+
+    /**
+     * The same with one sentence of its own under the field instead of the counter and the two (line, or null for those) and its own OK: Play together's
+     * question at the first host or join while the user is still called "Player" (P6, "Your name in rooms", Save; dev.peanuts.local.PlayTogether)
+     */
+    public static AlertDialog nameDialog(Activity a, String title, String initial, String line, String ok, java.util.function.Consumer<String> done) {
         EditText f = new EditText(a);
         f.setSingleLine(true);
         f.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         f.setText(initial);
         f.setSelection(f.getText().length());
         f.setHint("Name");
-        AlertDialog d = PUi.sheet(a, title, f).setPositiveButton("OK", Feel.confirm((x, w) -> {
+        f.setContentDescription("Name");
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView label = PUi.section(a, "Name");
+        label.setTextColor(PUi.col(a, R.color.bn_accent));
+        label.setPadding(0, 0, 0, 0);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);   // the field says it
+        box.addView(label);
+        PUi.add(box, f, 6);
+        if (line == null) {
+            TextView count = PUi.small(a, NameHint.count(initial));
+            count.setGravity(Gravity.END);
+            Runnable tint = () -> count.setTextColor(PUi.col(a, NameHint.over(f.getText().toString()) ? R.color.bn_danger : R.color.bn_text_2));
+            tint.run();
+            f.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int st, int c, int n) { }
+                @Override public void onTextChanged(CharSequence s, int st, int b, int c) { count.setText(NameHint.count(s.toString())); tint.run(); }
+                @Override public void afterTextChanged(android.text.Editable e) { }
+            });
+            PUi.add(box, count, 4);
+            PUi.add(box, PUi.small(a, NameHint.SEEN), 8);
+            PUi.add(box, PUi.small(a, NameHint.LONG), 6);
+        } else {
+            PUi.add(box, PUi.small(a, line), 8);
+        }
+        AlertDialog d = PUi.sheet(a, title, box).setPositiveButton(ok, Feel.confirm((x, w) -> {
             String n = UsersPort.clean(f.getText().toString());
             if (n.isEmpty()) { Feel.refused(a); Toast.makeText(a, "A user needs a name", Toast.LENGTH_SHORT).show(); return; }
             done.accept(n);
         })).setNegativeButton("Cancel", null).create();
         Feel.dialog(d);
-        d.show();
+        return d;
     }
 
     private String whoLabel() {
         if (users.size() < 2) return "Asks when there are two or more users";
-        if (UsersPrefs.whoMode(a) == WhoPlays.ASK) return "Asks when the app opens";
+        if (UsersPrefs.whoMode(a) == WhoPlays.ASK) return "Asks when the app opens and before games from shortcuts";
         UsersPort.User d = find(UsersPort.defaultUid(a));
         return "Don't ask, " + (d != null ? d.name : users.get(0).name) + " plays";
     }
 
     private void whoPlays() {
-        String[] items = {"Ask when the app opens", "Don't ask"};
+        String[] items = {"Ask when the app opens and before games from shortcuts or frontends", "Don't ask"};   // one setting for both questions (WhoPlays)
         AlertDialog d = new AlertDialog.Builder(a).setTitle("Who's playing?")
                 .setSingleChoiceItems(items, UsersPrefs.whoMode(a), (x, w) -> { UsersPrefs.whoMode(a, w); Feel.picked(x); x.dismiss(); refresh(); })
                 .setNegativeButton("Cancel", null).create();

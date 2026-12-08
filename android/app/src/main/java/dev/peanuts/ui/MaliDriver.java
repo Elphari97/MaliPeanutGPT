@@ -45,6 +45,6 @@ public final class MaliDriver {
 
     /** The GPU driver page's hint under Add a driver on a Mali or Immortalis phone */
     static String hint() {
-        return "Games need a PanVK build with placed memory maps, and not every build has them. Check the release notes for your GPU model.";
+        return "System is the default driver and custom drivers are NOT required for MaliPeanutGPT. Third-party experimental PanVK builds below are optional; check your GPU architecture before trying one.";
     }
 }

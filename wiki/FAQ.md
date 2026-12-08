@@ -24,7 +24,7 @@ Short answers, with links to the page that has the detail.
 
 **Where are my saves, and are they safe when I uninstall?** [Saves and storage](Saves-and-Storage). Back up first.
 
-**Where do I download the app?** Only from the [official releases](https://git.eden-emu.dev/moceure/BananaNative/releases). The project has no Discord, subreddit or social media, and nobody will ask for money, keys or game files.
+**Where do I download the app?** Only from the [official MaliPeanutGPT releases](https://github.com/Elphari97/MaliPeanutGPT/releases) (forked from Peanuts Native / Banana Native). Nobody will ask for money, keys or game files.
 
 **Does it work on iPhone or Mac?** The Mac and iOS code is upstream nxnative's. This wiki covers the Android app only; a Mac is used only to prepare packs.
 

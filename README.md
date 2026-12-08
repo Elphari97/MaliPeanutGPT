@@ -115,11 +115,13 @@ It is not intended to replace every other emulator or native execution solution.
 
 Compatibility and performance may vary significantly depending on the GPU, driver, game and configuration.
 
+MaliPeanutGPT is an independent community fork and is **not** affiliated with, endorsed by, or sponsored by ARM Limited, OpenAI, Nintendo Co., Ltd., or any game publisher. Trademarks such as `ARM`, `Mali`, `Immortalis`, `GPT`, `Nintendo`, and `Nintendo Switch` are used strictly for descriptive compatibility identification.
+
 ---
 
 ## Credits & Licenses
 
-The project as a whole is licensed GPL-3.0-or-later.
+The project as a whole is licensed GPL-3.0-or-later. *(While the root [LICENSE](LICENSE) carries the `MIT` license inherited from `nxnative`, the compiled Android APK links GPL-3.0-or-later components such as `vka_memu.c`, `libdmsh_xlate.so`, and `libunoodle.so`, and is therefore distributed as a whole under `GPL-3.0-or-later` per [android/NOTICE.md](android/NOTICE.md).)*
 
 ### Original Projects and Upstream Contributors
 - **[Peanuts Native](https://github.com/igawa6/peanuts-native)** — **igawa6** (`GPL-3.0-or-later`), direct upstream fork base (`v0.1.11-1`).

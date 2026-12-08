@@ -14,7 +14,7 @@
   - Precedence bug (`Extra environment` vs UI toggles) resolved in `Prefs.java` (`clearEnvKey()`) and `GameActivity.java` (`DM_VK_CLASSIC_RP=0`).
   - Project Owner confirmed on-device UI & 5-game regression on `0.22.0-guardian`.
   - Pre-branding Guardian freeze commit: `0001be5476e55d1bc0f8ba9816bc3159fcc0c5d5` (`operation-hyrule-ii`).
-- **Final Release Source Commit**: `ac0804e0f4a7f043a29f66f945d6f7cd0ac26dcc` (branding, approved logo assets, public docs, chronicle, and issue templates).
+- **Final Release Source Commit**: `08647d5c` (UI/branding polish: 48dp rounded in-app logo & `MaliPeanutGPT-0.22.0-community-preview.1-dev` build identity; over `ac0804e0` public docs/branding).
 - **Upstream Base**: `Peanuts Native v0.1.11-1` (`663e598b3c9381410eae6ba66be1afe7dbf587ce`).
 
 ---
@@ -25,8 +25,8 @@
 - **Location**: `.mali-dev/artifacts/MaliPeanutGPT-CommunityPreview-1.apk`
 - **Package ID**: `dev.nxnative.peanutmali.m9b4.test`
 - **App Name**: `MaliPeanutGPT`
-- **Size**: `116,472,663` bytes (~111.1 MiB)
-- **SHA-256**: `5BA48F78CE133763A26A94B142816F5ED8EEDC6E7F86D8AE4A8051B836196A3D`
+- **Size**: `118,240,273` bytes (~112.8 MiB)
+- **SHA-256**: `885D2E2CD48697E5D669EAF19F099653965E0017B0FAC5871B5781E44ACCD946`
 - **Signing Status**: Signed with **Android Debug Keystore** (`C=US, O=Android, CN=Android Debug`, SHA-256 `af3f1f346201c66db8c5fe7b22115a6707e8f3926a7f1a870ee8b0b0b8aceb4e`), matching all prior MaliPeanutGPT preview/Guardian builds. Explicitly documented as a Community Preview pre-release.
 
 ---
@@ -43,7 +43,7 @@
 | License & Attribution Audit | **PASS** | Upstream Peanuts Native, Banana Native, nxnative, ZeroFG, `bc_decoder`, PanVK links, `android/NOTICE.md` preserved |
 | Security & Privacy Audit | **PASS** | Zero API keys, tokens, keystores, `.keys`, ROMs, or private credentials in Git history or tracked files |
 | Clean Installation Guide | **PASS** | Backup-first & shader-rebuild-from-scratch instructions in `README.md` & `COMMUNITY_PREVIEW_RELEASE_NOTES.md` |
-| On-Device Smoke Test (`CommunityPreview-1.apk`) | **PENDING** | No ADB device attached during build; native backend unchanged since Guardian (`0001be54`), only branding/docs/manifest added in `ac0804e0` |
+| On-Device Smoke Test (`CommunityPreview-1.apk`) | **CONFIRMED** | Project Owner tested and confirmed `MaliPeanutGPT-CommunityPreview-1.apk` (`08647d5c`) on Xiaomi 15T Pro |
 
 ---
 
@@ -65,7 +65,7 @@ If any issue arises, users can back up saves, uninstall Community Preview 1, and
 
 ## 6. Final Readiness Verdict
 
-**READY WITH DOCUMENTED LIMITATIONS**
+**READY FOR PUBLICATION**
 
-- All code, branding, 153/153 profiles, documentation, security/license audits, and APK build verifications are complete.
-- Remaining non-blocking item before public announcement: Project Owner to run a quick on-device smoke test of `MaliPeanutGPT-CommunityPreview-1.apk` (verifying app icon, launcher branding, and FC27 launch) and confirm before publishing the GitHub draft release.
+- All code, branding, 153/153 profiles, documentation, security/license audits, APK build verifications, and Project Owner on-device verification are complete.
+- Ready for Project Owner to publish the GitHub Draft Pre-release (`MaliPeanutGPT — Community Preview 1`).

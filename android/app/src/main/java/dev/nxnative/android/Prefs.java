@@ -599,8 +599,30 @@ final class Prefs {
     static boolean ramSaver(Context c, String titleId) { return of(c).getBoolean(gameKey("ram_saver", titleId), false); }
     static void ramSaver(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("ram_saver", titleId), on).commit(); }
     /** Game settings › Classic render passes (DM_VK_CLASSIC_RP): VkRenderPasses with imageless framebuffers instead of dynamic rendering. Off by default (a GPU loss on Adreno 830 with Turnip, open) */
+    static void clearEnvKey(Context c, String titleId, String envKey) {
+        String ge = gameEnv(c, titleId);
+        if (ge.isEmpty()) return;
+        StringBuilder sb = new StringBuilder();
+        boolean changed = false;
+        for (String ln : ge.split("\n")) {
+            String t = ln.trim();
+            int eq = t.indexOf('=');
+            if (eq > 0 && envKey.equals(t.substring(0, eq).trim())) {
+                changed = true;
+                continue;
+            }
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(ln);
+        }
+        if (changed) gameEnv(c, titleId, sb.toString());
+    }
+
+    static boolean hasClassicPasses(Context c, String titleId) { return of(c).contains(gameKey("vk_classic_rp", titleId)); }
     static boolean classicPasses(Context c, String titleId) { return of(c).getBoolean(gameKey("vk_classic_rp", titleId), false); }
-    static void classicPasses(Context c, String titleId, boolean on) { of(c).edit().putBoolean(gameKey("vk_classic_rp", titleId), on).commit(); }
+    static void classicPasses(Context c, String titleId, boolean on) {
+        clearEnvKey(c, titleId, "DM_VK_CLASSIC_RP");
+        of(c).edit().putBoolean(gameKey("vk_classic_rp", titleId), on).commit();
+    }
 
     /**
      * The game's own environment lines (KEY=VALUE, one a line; its Game settings), given to the host after the launcher's settings and env.txt, so they win for
@@ -649,6 +671,7 @@ final class Prefs {
         return v >= 0 && v < BCN_DECODERS.length ? v : BCN_DECODE_CPU;
     }
     static void bcnDecoder(Context c, String titleId, int mode) {
+        clearEnvKey(c, titleId, "DM_VK_MALI_BC_DECODE");
         int v = mode >= 0 && mode < BCN_DECODERS.length ? mode : BCN_DECODE_CPU;
         of(c).edit().putInt(gameKey("bcn_decoder", titleId), v).commit();
     }
@@ -658,28 +681,69 @@ final class Prefs {
         return of(c).getBoolean(gameKey("bcn_alias", titleId), false);
     }
     static void bcnAlias(Context c, String titleId, boolean on) {
+        clearEnvKey(c, titleId, "DM_VK_MALI_BC_ALIAS");
         of(c).edit().putBoolean(gameKey("bcn_alias", titleId), on).commit();
     }
 
     // M10C-1: Per-game Texture Output (0=Uncompressed default, 1=ASTC 4x4 Experimental)
     static final int TEX_OUTPUT_UNCOMPRESSED = 0, TEX_OUTPUT_ASTC4X4 = 1;
     static final String[] TEX_OUTPUTS = {"Uncompressed (Default)", "ASTC 4x4 (Experimental)"};
+    static String envLineValue(Context c, String titleId, String key) {
+        String ge = gameEnv(c, titleId);
+        String found = null;
+        for (String ln : ge.split("\n")) {
+            String t = ln.trim();
+            int eq = t.indexOf('=');
+            if (eq > 0 && key.equals(t.substring(0, eq).trim())) found = t.substring(eq + 1).trim();
+        }
+        return found;
+    }
+    private static boolean maliCompatBool(Context c, String titleId, String prefKey, String envKey, boolean def) {
+        String k = gameKey(prefKey, titleId);
+        if (!of(c).contains(k)) {
+            String v = envLineValue(c, titleId, envKey);
+            if (v != null) return "1".equals(v) || "true".equalsIgnoreCase(v);
+            return def;
+        }
+        return of(c).getBoolean(k, def);
+    }
     static int texOutput(Context c, String titleId) {
         String k = gameKey("tex_output", titleId);
         if (!of(c).contains(k)) {
-            String ge = gameEnv(c, titleId);
-            for (String ln : ge.split("\n")) {
-                String t = ln.trim();
-                if ("DM_VK_MALI_TEX_OUTPUT=1".equals(t)) return TEX_OUTPUT_ASTC4X4;
-            }
+            String v = envLineValue(c, titleId, "DM_VK_MALI_TEX_OUTPUT");
+            if ("1".equals(v)) return TEX_OUTPUT_ASTC4X4;
             return TEX_OUTPUT_UNCOMPRESSED;
         }
         int v = of(c).getInt(k, TEX_OUTPUT_UNCOMPRESSED);
         return v >= 0 && v < TEX_OUTPUTS.length ? v : TEX_OUTPUT_UNCOMPRESSED;
     }
     static void texOutput(Context c, String titleId, int mode) {
+        clearEnvKey(c, titleId, "DM_VK_MALI_TEX_OUTPUT");
         int v = mode >= 0 && mode < TEX_OUTPUTS.length ? mode : TEX_OUTPUT_UNCOMPRESSED;
         of(c).edit().putInt(gameKey("tex_output", titleId), v).commit();
+    }
+
+    // GU-B: Mali Compatibility Controls (per-game, preserving explicit Extra environment overrides)
+    static boolean tbufGw(Context c, String titleId) {
+        return maliCompatBool(c, titleId, "tbuf_gw", "DM_VK_TBUF_GW", false);
+    }
+    static void tbufGw(Context c, String titleId, boolean on) {
+        clearEnvKey(c, titleId, "DM_VK_TBUF_GW");
+        of(c).edit().putBoolean(gameKey("tbuf_gw", titleId), on).commit();
+    }
+    static boolean maliPassDupNull(Context c, String titleId) {
+        return maliCompatBool(c, titleId, "mali_pass_dup_null", "DM_VK_MALI_PASS_DUP_NULL", false);
+    }
+    static void maliPassDupNull(Context c, String titleId, boolean on) {
+        clearEnvKey(c, titleId, "DM_VK_MALI_PASS_DUP_NULL");
+        of(c).edit().putBoolean(gameKey("mali_pass_dup_null", titleId), on).commit();
+    }
+    static boolean maliClipEmu(Context c, String titleId) {
+        return maliCompatBool(c, titleId, "mali_clip_emu", "DM_VK_MALI_CLIP_EMU", false);
+    }
+    static void maliClipEmu(Context c, String titleId, boolean on) {
+        clearEnvKey(c, titleId, "DM_VK_MALI_CLIP_EMU");
+        of(c).edit().putBoolean(gameKey("mali_clip_emu", titleId), on).commit();
     }
 
     // F1F: Per-game Frame Generation (0=OFF default, 2=ZeroFG; legacy 1=LSFG migrated to OFF)

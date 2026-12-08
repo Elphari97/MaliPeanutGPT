@@ -771,7 +771,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         env.add("DM_VK_MALI_BC_DECODE=" + bcd);
         env.add("DM_VK_MALI_BC_ALIAS=" + (bca ? 1 : 0));
         env.add("DM_VK_MALI_TEX_OUTPUT=" + texOut);
-        env.add("DM_VK_MALI_UI_REQ=pol=" + mb + ",bc=" + bcd + ",alias=" + (bca ? 1 : 0) + ",tex=" + texOut);
+        boolean tbufGw = Prefs.tbufGw(this, id);
+        boolean dupNull = Prefs.maliPassDupNull(this, id);
+        boolean clipEmu = Prefs.maliClipEmu(this, id);
+        env.add("DM_VK_TBUF_GW=" + (tbufGw ? 1 : 0));
+        env.add("DM_VK_MALI_PASS_DUP_NULL=" + (dupNull ? 1 : 0));
+        env.add("DM_VK_MALI_CLIP_EMU=" + (clipEmu ? 1 : 0));
+        env.add("DM_VK_MALI_UI_REQ=pol=" + mb + ",bc=" + bcd + ",alias=" + (bca ? 1 : 0) + ",tex=" + texOut
+                + ",tbuf_gw=" + (tbufGw ? 1 : 0) + ",dup_null=" + (dupNull ? 1 : 0) + ",clip_emu=" + (clipEmu ? 1 : 0));
         int fgEng = Prefs.fgEngine(this, id);
         int fgMode = Prefs.fgMode(this, id);
         int fgMult = Prefs.FG_MULTS[Prefs.fgMultIdx(this, id)];
@@ -820,6 +827,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         // PEANUTS: the Xbox button label swap (DM_XBOX_LABELS, DM_PAD_LABELLED=2) is removed (owner 2026-11-26); both stay as Advanced switches
         if (Prefs.instancedDraws(this, id)) env.add("DM_VK_INSTANCE=1");   // Game settings › Instanced draws
         if (Prefs.classicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=1");   // Game settings › Classic render passes
+        else if (Prefs.hasClassicPasses(this, id)) env.add("DM_VK_CLASSIC_RP=0");
         if (Prefs.skipLayersGame(id) && Prefs.skipLayers(this, id)) env.add("DM_VK_SKIP_FS=" + Prefs.skipLayersKeys(id));   // Game settings › Speedhack: Turn off hidden layers
         env.add("DM_VK_PSO_ASYNC=" + (Prefs.psoAsync(this, id) ? 2 : 0));   // Game settings › Background pipelines (an env.txt line of the player's comes later and wins)
         if (Prefs.ramSaver(this, id)) { env.add("DM_MEM_FILEBACK=1"); env.add("DM_MEM_FILEBACK_KINDS=shader,texture"); }   // Game settings › RAM saver: texture pools in a file in TMPDIR, the cache folder (vka_mem.c "File-backed pools"); lines of env.txt or the game's own come later and win
@@ -878,6 +886,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         genv.addAll(quietEnv(new File(files, "env.txt")));
         genv.addAll(envLines(Prefs.gameEnv(this, id)));
         genv.addAll(quietEnv(new File(files, "env-" + id + ".txt")));
+        dedupEnv(genv);
         String[] denv = Readiness.gameEnv(genv, PROTECTED);
         readinessEnv = denv.length;
         probedChoice = probedChoice(denv, id);
@@ -1208,6 +1217,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             dev.peanuts.local.LocalStart.complete(this, env, user);   // PEANUTS: a Local start's mods value from what it runs, its Wi-Fi lock and room beacon (LocalStart)
             env.addAll(user);
             dev.peanuts.build.ShaderCapture.environment(this, env);   // PEANUTS: isolated silent capture, after user overrides
+            dedupEnv(env);
             for (String k : Readiness.unknownSwitches(user, KNOWN_SWITCHES)) unknownNotes.add(Readiness.unknownLine(k, switchFrom(k, files, id), KNOWN_SWITCHES));
             boolean stretch = false;
             String testCrash = null;
@@ -1563,14 +1573,36 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    /** KEY=VALUE lines; blank lines and # comments skipped */
+    /** KEY=VALUE lines; blank lines and # comments skipped; trims accidental whitespace around key and value */
     static List<String> envLines(String text) {
         List<String> out = new ArrayList<>();
         for (String l : text.split("\n")) {
             l = l.trim();
-            if (!l.isEmpty() && !l.startsWith("#") && l.indexOf('=') > 0) out.add(l);
+            int eq = l.indexOf('=');
+            if (!l.isEmpty() && !l.startsWith("#") && eq > 0) {
+                String k = l.substring(0, eq).trim();
+                String v = l.substring(eq + 1).trim();
+                if (!k.isEmpty()) out.add(k + "=" + v);
+            }
         }
         return out;
+    }
+
+    /** Deduplicates KEY=VALUE entries in-place, preserving last-wins precedence */
+    static void dedupEnv(List<String> env) {
+        java.util.LinkedHashMap<String, String> last = new java.util.LinkedHashMap<>();
+        for (String kv : env) {
+            int eq = kv.indexOf('=');
+            if (eq > 0) {
+                String k = kv.substring(0, eq).trim();
+                last.remove(k);
+                last.put(k, k + "=" + kv.substring(eq + 1).trim());
+            } else {
+                last.put(kv, kv);
+            }
+        }
+        env.clear();
+        env.addAll(last.values());
     }
 
     /** The newest KEEP_LOGS logs of this game are kept (each game's logs are <title ID>-<time>.log: one game's runs never push another's out) */

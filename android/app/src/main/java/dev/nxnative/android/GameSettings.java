@@ -107,6 +107,7 @@ final class GameSettings {
 
     /** Builds the page into content (Ui.page's column); again builds it once more after a choice (keeping the place), close returns to Home */
     static void build(MainActivity a, LinearLayout content, Game g, Runnable again, Runnable close) {
+        RecommendedProfiles.maybePrompt(a, g, again);
         if (GamePagePort.build(a, content, g, again, close)) return;   // PEANUTS: the page in areas: the game at the left, its areas at the right (dev.peanuts.ui.GamePage)
         if (dev.peanuts.mods.CheatsPage.build(a, content, g.titleId, g.name, g.gameDir, g.packDir, again, close)) return;   // PEANUTS: Mods & Cheats open: its page here (Back returns)
         String id = g.titleId;
@@ -331,19 +332,39 @@ final class GameSettings {
         controls.add(new Ui.Setting(a, "🎯", "Motion sensitivity", v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note("How far the phone's gyro turns the aim; from the next start").chevron(a));
         // PEANUTS: the Xbox button labels row is removed (owner 2026-11-26; Prefs.dropXboxSwap)
 
+        if (RecommendedProfiles.of(id) != null) {
+            boolean usingRec = !RecommendedProfiles.hasMismatch(a, id);
+            Ui.Setting recRow = new Ui.Setting(a, "⭐", "Recommended Settings", v -> RecommendedProfiles.showDialog(a, g, again, true))
+                    .value(usingRec ? "Using recommended settings" : "Using your own settings")
+                    .chevron(a);
+            if (usingRec) recRow.value.setTextColor(a.getColor(R.color.bn_leaf));
+            picture.add(recRow);
+        }
         // ---- Advanced: for testers ----
         advanced.add(new Ui.Setting(a, "🧪", "Mali backend profile", v -> maliBackend(a, g, again))
-                .value(Prefs.MALI_BACKENDS[Prefs.maliBackend(a, id)])
-                .note("Select Basic Mali, FlowState, or M6G optimization profile").chevron(a));
+                .value(Prefs.MALI_BACKENDS[Prefs.maliBackend(a, id)]).chevron(a));
         advanced.add(new Ui.Setting(a, "🧱", "BCn Decoder", v -> bcnDecoder(a, g, again))
-                .value(Prefs.BCN_DECODERS[Prefs.bcnDecoder(a, id)])
-                .note("CPU (default), GPU compute, or Auto (size-thresholded) for BC1–BC7 textures").chevron(a));
-        advanced.add(new Ui.Setting(a, "🧱", "BCn Alias (Experimental)", v -> bcnAlias(a, g, again))
-                .value(Prefs.bcnAlias(a, id) ? "ON" : "OFF (Default)")
-                .note("Experimental ordered BCn alias synchronization. Improves texture synchronization correctness and may reduce texture-related stalls in some games. Uses the selected BCn decoder.").chevron(a));
-        advanced.add(new Ui.Setting(a, "🗜️", "Texture Output", v -> texOutput(a, g, again))
-                .value(Prefs.TEX_OUTPUTS[Prefs.texOutput(a, id)])
-                .note("ASTC texture compression may reduce GPU memory usage and texture bandwidth. Experimental; compatibility and performance may vary by game and driver.").chevron(a));
+                .value(Prefs.BCN_DECODERS[Prefs.bcnDecoder(a, id)]).chevron(a));
+        advanced.add(new Ui.Setting(a, "🧱", "BCn Alias", null)
+                .toggle(a, Prefs.bcnAlias(a, id), (b, on) -> { Prefs.bcnAlias(a, id, on); again.run(); })
+                .says("Reuse texture memory.", "Reuse texture memory."));
+        advanced.add(new Ui.Setting(a, "🗜️", "ASTC Compression", null)
+                .toggle(a, Prefs.texOutput(a, id) == Prefs.TEX_OUTPUT_ASTC4X4,
+                        (b, on) -> { Prefs.texOutput(a, id, on ? Prefs.TEX_OUTPUT_ASTC4X4 : Prefs.TEX_OUTPUT_UNCOMPRESSED); again.run(); })
+                .says("Reduce texture memory usage.", "Reduce texture memory usage."));
+        // GU-B: Mali Compatibility Controls
+        advanced.add(new Ui.Setting(a, "🔄", "Texel Buffer GPU Writeback", null)
+                .toggle(a, Prefs.tbufGw(a, id), (b, on) -> { Prefs.tbufGw(a, id, on); again.run(); })
+                .says("OFF for FC27, BOTW and Stray. ON for Demon Slayer 2.",
+                      "OFF for FC27, BOTW and Stray. ON for Demon Slayer 2."));
+        advanced.add(new Ui.Setting(a, "🩹", "G-buffer Recovery", null)
+                .toggle(a, Prefs.maliPassDupNull(a, id), (b, on) -> { Prefs.maliPassDupNull(a, id, on); again.run(); })
+                .says("BOTW needs this ON.", "BOTW needs this ON."));
+        advanced.add(new Ui.Setting(a, "✂️", "ClipDistance Emulation", null)
+                .toggle(a, Prefs.maliClipEmu(a, id), (b, on) -> { Prefs.maliClipEmu(a, id, on); again.run(); })
+                .says("Required for Demon Slayer 2. Experimental.",
+                      "Required for Demon Slayer 2. Experimental."));
+        advanced.info = "Feel free to experiment. Restart to apply changes.";
         int fgEng = Prefs.fgEngine(a, id);
         int fgMode = Prefs.fgMode(a, id);
         // Frame Generation moved to Graphics (picture) tab (GU-C)
@@ -352,7 +373,7 @@ final class GameSettings {
         // with Turnip in 1-2 of 5 starts: open), each one can be turned on alone
         advanced.add(new Ui.Setting(a, "🧩", "Instanced draws", null).toggle(a, Prefs.instancedDraws(a, id), (b, on) -> Prefs.instancedDraws(a, id, on))
                 .says("Repeated meshes drawn as one", "One draw per mesh"));
-        advanced.add(new Ui.Setting(a, "🧱", "Classic render passes", null).toggle(a, Prefs.classicPasses(a, id), (b, on) -> Prefs.classicPasses(a, id, on))
+        advanced.add(new Ui.Setting(a, "🧱", "Classic render passes", null).toggle(a, Prefs.classicPasses(a, id), (b, on) -> { Prefs.classicPasses(a, id, on); again.run(); })
                 .says("Less CPU a pass on Qualcomm's driver", "Dynamic rendering"));
         Ui.Setting pso = new Ui.Setting(a, "🧵", "Background pipelines", null).toggle(a, Prefs.psoAsync(a, id), (b, on) -> { Prefs.psoAsync(a, id, on); refresh[0].run(); })   // PEANUTS(upstream-candidate)
                 .says("A short pop-in, not a stutter", "Made when first drawn: may stutter");
@@ -686,62 +707,6 @@ final class GameSettings {
         });
         Ui.add(box, rg, 8);
         d[0] = Ui.sheet(a, "BCn Decoder · " + g.name, box).setNegativeButton("Cancel", null).show();
-    }
-
-    private static void bcnAlias(MainActivity a, Game g, Runnable done) {
-        String[] labels = {
-            "OFF (Default)",
-            "ON"
-        };
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        AlertDialog[] d = new AlertDialog[1];
-        box.addView(Ui.small(a, "Experimental ordered BCn alias synchronization. Improves texture synchronization correctness and may reduce texture-related stalls in some games. Uses the selected BCn decoder. (DM_VK_MALI_BC_ALIAS). Takes effect on next launch."));
-        android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
-        for (int k = 0; k < labels.length; k++) {
-            android.widget.RadioButton rb = new android.widget.RadioButton(a);
-            rb.setText(labels[k]);
-            rb.setId(k + 1);
-            rg.addView(rb);
-        }
-        rg.check(Prefs.bcnAlias(a, g.titleId) ? 2 : 1);
-        rg.setOnCheckedChangeListener((x, w) -> {
-            Prefs.bcnAlias(a, g.titleId, w == 2);
-            d[0].dismiss();
-            done.run();
-        });
-        Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "BCn Alias (Experimental) · " + g.name, box).setNegativeButton("Cancel", null).show();
-    }
-
-    private static void texOutput(MainActivity a, Game g, Runnable done) {
-        String[] labels = {
-            "Uncompressed (Default)",
-            "ASTC 4x4 (Experimental)"
-        };
-        LinearLayout box = new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        AlertDialog[] d = new AlertDialog[1];
-        String desc = "ASTC texture compression may reduce GPU memory usage and texture bandwidth. Experimental; compatibility and performance may vary by game and driver. (DM_VK_MALI_TEX_OUTPUT). Takes effect on next launch.";
-        java.util.Map<String, String> f = Prefs.facts(a, Recommend.SYSTEM);
-        if ("0".equals(f.get("feature.textureCompressionASTC_LDR")))
-            desc += "\n\nNote: This GPU/driver reported no ASTC LDR support; ASTC 4x4 will fall back to Uncompressed.";
-        box.addView(Ui.small(a, desc));
-        android.widget.RadioGroup rg = new android.widget.RadioGroup(a);
-        for (int k = 0; k < labels.length; k++) {
-            android.widget.RadioButton rb = new android.widget.RadioButton(a);
-            rb.setText(labels[k]);
-            rb.setId(k + 1);
-            rg.addView(rb);
-        }
-        rg.check(Prefs.texOutput(a, g.titleId) + 1);
-        rg.setOnCheckedChangeListener((x, w) -> {
-            Prefs.texOutput(a, g.titleId, w - 1);
-            d[0].dismiss();
-            done.run();
-        });
-        Ui.add(box, rg, 8);
-        d[0] = Ui.sheet(a, "Texture Output · " + g.name, box).setNegativeButton("Cancel", null).show();
     }
 
     private static void frameGenDialog(MainActivity a, Game g, Runnable done) {

@@ -2,7 +2,9 @@
 
 🇻🇳 An experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Vulkan drivers.
 
-**v0.4 Preview restores the complete 87-game upstream Switch 1 catalog. Three games have been tested so far on Mali-G925; the remaining 84 games are untested.**
+**Community Preview (`0.22.0-guardian`) includes the complete 153-game upstream catalog. Five titles have been validated on Mali-G925; the remaining 148 titles are untested.**
+
+See [GAME_COMPATIBILITY.md](GAME_COMPATIBILITY.md), [UPSTREAM_DIVERGENCES.md](UPSTREAM_DIVERGENCES.md), [KNOWN_ISSUES.md](KNOWN_ISSUES.md), [COMMUNITY_PREVIEW_RELEASE_NOTES.md](COMMUNITY_PREVIEW_RELEASE_NOTES.md), and [BUG_REPORT_TEMPLATE.md](BUG_REPORT_TEMPLATE.md).
 
 ## About
 
@@ -114,6 +116,24 @@ To build the full standalone APK with the on-device packer (`Build Shader`) and 
 ```sh
 ./gradlew -PnxApp=peanuts -PnxPackEngine=native -PnxPackStage=<work-dir>/stage -PnxVersion=0.4-preview assembleDebug
 ```
+
+## Hidden Does Not Mean Obsolete
+
+> **Hidden does not mean obsolete.**
+
+Some upstream Peanuts Native / Banana Native UI controls are intentionally hidden, replaced, or defaulted differently on Mali devices (for example, LSFG in favor of `ZeroFG`, the original upstream Upscaler in favor of unified Graphics Settings, and Snapdragon/Adreno/Turnip driver download lists on Mali GPUs). Their underlying backend implementations remain in the source tree to preserve upstream compatibility, Adreno/Turnip parity, and future maintainability. See [UPSTREAM_DIVERGENCES.md](UPSTREAM_DIVERGENCES.md) for the complete table and restoration guidance.
+
+## A Note from the Developer
+
+> MaliPeanutGPT is simply a fork of Peanut Native developed by someone with no professional background in IT or software engineering.
+>
+> It is not intended to be the best or the only solution for Nintendo Switch emulation. It is simply another option for the community, particularly for Mali GPU users.
+>
+> Every emulator, driver, and project has its own strengths and limitations. Please choose whichever solution works best for your device and each individual game.
+>
+> At the end of the day, the goal is to enjoy playing games, not to compete over which emulator is better.
+>
+> Happy gaming!
 
 ## Credits
 

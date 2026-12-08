@@ -71,6 +71,7 @@ public final class GameAreas {
     }
 
     static {
+        group(GRAPHICS, "Game Profile", "Recommended Settings", "star");
         group(GRAPHICS, "Driver", "GPU driver", "driver");
         group(GRAPHICS, "Picture", "Resolution", "resolution", "Window", "window", "3D scene", "scene", "Upscaling quality", "pie", "Graphics quality", "quality",
                 "Console mode", "docked", "Resolution scale", "scale", "Upscaler", "upscale", "Motion clarity", "clarity", "Sharpness", "contrast",
@@ -86,6 +87,8 @@ public final class GameAreas {
         group(FILES, "Pack", "Export pack…", "pack-out", "Import pack…", "pack-in");
         group(FILES, "On this device", "Folders", "folder", "Add to home screen", "shortcut");
         group(HELP, "Help", "Played", "clock", "Share log…", "share", "Share log", "share", "Share build log", "log-build");
+        group(ADVANCED, "Mali Compatibility", "Texel Buffer GPU Writeback", "settings", "G-buffer Recovery", "layers", "ClipDistance Emulation", "settings");
+        group(ADVANCED, "Mali Texture", "Mali backend profile", "settings", "BCn Decoder", "settings", "BCn Alias", "memory", "ASTC Compression", "memory");
         group(ADVANCED, "Advanced", "GPU timing", "timing", "Instanced draws", "copies", "Classic render passes", "passes", "Background pipelines", "pipeline",
                 "RAM saver", "memory", "Use fast cores", "cores", "Pause on return", "pause", "Advanced switches", "search", "Extra environment", "terminal");
     }

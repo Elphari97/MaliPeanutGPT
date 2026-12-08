@@ -2,7 +2,6 @@
 
 🇻🇳 An experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Vulkan drivers.
 
-**v0.4 Preview restores the complete 87-game upstream Switch 1 catalog. Three games have been tested so far on Mali-G925; the remaining 84 games are untested.**
 
 ## About
 

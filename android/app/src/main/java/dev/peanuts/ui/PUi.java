@@ -517,13 +517,13 @@ public final class PUi {
         return r;
     }
 
-    /** The banana with a face in a leaf-green circle (Home's header) */
+    /** MaliPeanutGPT badge in a black circle (Home's header / About) */
     public static ImageView badge(Context c, int sizeDp) {
         ImageView v = new ImageView(c);
-        v.setImageDrawable(new android.graphics.drawable.InsetDrawable(c.getDrawable(R.drawable.ic_banana_happy), -0.16f));   // the banana fills more of the circle
+        v.setImageDrawable(c.getDrawable(R.drawable.ic_malipeanutgpt_badge));
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(0xFF1E5B3A);
+        g.setColor(0xFF060004);
         v.setBackground(g);
         v.setScaleType(ImageView.ScaleType.FIT_CENTER);
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));

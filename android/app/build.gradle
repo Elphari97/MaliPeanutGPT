@@ -421,7 +421,7 @@ android {
     defaultConfig {
         def nxPkg = providers.gradleProperty('nxFullPackageId').getOrElse('')
         applicationId nxPkg ? nxPkg : (nxAppId ? "dev.nxnative.peanutmali.$nxAppId" : 'dev.nxnative.peanutmali.gpt')
-        resValue 'string', 'app_name', providers.gradleProperty('nxLabel').getOrElse('Peanut Mali GPT')
+        resValue 'string', 'app_name', providers.gradleProperty('nxLabel').getOrElse('MaliPeanutGPT')
         minSdk nxMinSdk   // PEANUTS: 31 (see nxMinSdk above)
         targetSdk 35
         versionCode nxVersionCode

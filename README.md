@@ -98,10 +98,17 @@ MaliPeanutGPT addresses these Mali stock-driver limitations through capability-g
 
 ---
 
-## Building from Source & Development Chronicle
+## Building from Source & Technical Documentation
 
 - **Build Guide**: See [docs/mali-port/BUILD_GUIDE.md](docs/mali-port/BUILD_GUIDE.md) and [android/README.md](android/README.md).
-- **Development Chronicle**: See [TECHNICAL_DEVELOPMENT_CHRONICLE.md](TECHNICAL_DEVELOPMENT_CHRONICLE.md).
+- **Corresponding Source (`0.22.0-community-preview.1`)**: Tag `community-preview-1-src-08647d5c` (commit `08647d5c`, archive `MaliPeanutGPT-CommunityPreview-1-source-08647d5c.tar.gz`).
+- **Technical & Research Suite**:
+  - [docs/DEVELOPMENT_CHRONICLE.md](docs/DEVELOPMENT_CHRONICLE.md) — Complete PASS & FAIL engineering chronicle (also [TECHNICAL_DEVELOPMENT_CHRONICLE.md](TECHNICAL_DEVELOPMENT_CHRONICLE.md))
+  - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Mali stock-driver Vulkan, memory, texture, and FG/SR architecture
+  - [docs/TEST_METHODOLOGY.md](docs/TEST_METHODOLOGY.md) & [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md) — Controlled gates, oracles, and PASS/FAIL results
+  - [docs/FEATURE_STATUS.md](docs/FEATURE_STATUS.md) — Feature transparency & dormant backend matrix
+  - [docs/RESEARCH_INDEX.md](docs/RESEARCH_INDEX.md) — Index of all 202 research reports in `docs/mali-port/`
+  - [CHANGELOG.md](CHANGELOG.md) · [ROADMAP.md](ROADMAP.md) · [CREDITS.md](CREDITS.md)
 
 ---
 

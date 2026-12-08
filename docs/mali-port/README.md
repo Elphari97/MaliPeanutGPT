@@ -61,4 +61,4 @@ Read these files in order before doing any work:
 14. [NEXT_TASK.md](NEXT_TASK.md) — Exact next milestone checklist.
 14. [DECISIONS.md](DECISIONS.md) — Architectural decisions, license checks, and checkpoint log.
 
-Legacy context documents at the repo root ([PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md), [MALI_PLAN.md](../../MALI_PLAN.md)) are preserved for reference only; `docs/mali-port/` is the authoritative, verified source of truth.
+Legacy context documents ([PROJECT_CONTEXT.md](../archive/PROJECT_CONTEXT.md), [MALI_PLAN.md](../archive/MALI_PLAN.md)) are preserved in `docs/archive/` for reference only; `docs/mali-port/` is the authoritative, verified source of truth.

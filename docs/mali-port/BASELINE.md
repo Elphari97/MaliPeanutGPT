@@ -4,7 +4,7 @@ Verified on `2026-11-26` in workspace `D:\malipeanutgpt`.
 
 ## 1. Workspace & Git Verification
 
-- **Independent Workspace Confirmed**: `D:\malipeanutgpt` is a separate git working tree from upstream `peanuts-native` and from the older external path referenced in [PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md) (`C:\Users\lydan\peanuts-native-mali\build_test`).
+- **Independent Workspace Confirmed**: `D:\malipeanutgpt` is a separate git working tree from upstream `peanuts-native` and from the older external path referenced in [PROJECT_CONTEXT.md](../archive/PROJECT_CONTEXT.md) (`C:\Users\lydan\peanuts-native-mali\build_test`).
 - **`.git` Directory & History Preserved**: `.git` is intact with `649` commits in `HEAD` history and local identity `Lydang <lydang300@gmail.com>`.
 - **Remotes**:
   - `origin`: `https://github.com/Elphari97/peanuts-native-mali` (fetch & push).

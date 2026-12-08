@@ -18,7 +18,7 @@ Verified on `2026-11-26` on Windows (`D:\malipeanutgpt`).
 
 ### Toolchain Notes
 
-- **No stale paths in active build scripts**: Audited all non-binary/non-`.pyc` files across `android/`, `dm/`, and `scripts/`. Zero runtime or Gradle/CMake files reference `peanuts-native-mali`. Only legacy docs ([PROJECT_CONTEXT.md](../../PROJECT_CONTEXT.md), [MALI_PLAN.md](../../MALI_PLAN.md)) and copied `__pycache__/*.pyc` bytecode carried old workspace paths.
+- **No stale paths in active build scripts**: Audited all non-binary/non-`.pyc` files across `android/`, `dm/`, and `scripts/`. Zero runtime or Gradle/CMake files reference `peanuts-native-mali`. Only legacy docs ([PROJECT_CONTEXT.md](../archive/PROJECT_CONTEXT.md), [MALI_PLAN.md](../archive/MALI_PLAN.md)) and copied `__pycache__/*.pyc` bytecode carried old workspace paths.
 - **Submodules & C++ dependencies**: Zero `.gitmodules` submodules. All vendored C/C++ dependencies (`bc_decoder`, `vulkan-headers`, `libvpx`, `dav1d`, `zstd`, `libadrenotools`, `peanuts/rt`) are in-tree. Optional `dm/third_party/pokopia-coop` is absent (`NX_COOP_VENDOR=0`, non-fatal).
 - **Button icon font warning**: Python `fontTools` is not installed, so `:nxExtFont` logs a non-fatal warning (`nintendo_ext.ttf not made`); Switch button glyphs render as `'?'` in game text without failing the build.
 - **Gradle cache & sandbox**: `gradlew.bat` reads/locks `C:\Users\lydan\.gradle` (`wrapper/dists` and `caches/8.14.3`). Outside-workspace cache access is required for `--offline` builds.

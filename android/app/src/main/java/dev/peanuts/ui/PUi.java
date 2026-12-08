@@ -517,14 +517,22 @@ public final class PUi {
         return r;
     }
 
-    /** MaliPeanutGPT badge in a black circle (Home's header / About) */
+    /** MaliPeanutGPT badge with 14dp rounded corners (Home's header / About) */
     public static ImageView badge(Context c, int sizeDp) {
         ImageView v = new ImageView(c);
-        v.setImageDrawable(c.getDrawable(R.drawable.ic_malipeanutgpt_badge));
+        v.setImageDrawable(c.getDrawable(R.drawable.ic_malipeanutgpt_inapp));
+        float r = dp(c, 14);
         GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
+        g.setShape(GradientDrawable.RECTANGLE);
         g.setColor(0xFF060004);
+        g.setCornerRadius(r);
         v.setBackground(g);
+        v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+            }
+        });
+        v.setClipToOutline(true);
         v.setScaleType(ImageView.ScaleType.FIT_CENTER);
         v.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
         v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

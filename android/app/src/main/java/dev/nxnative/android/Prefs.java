@@ -965,7 +965,7 @@ final class Prefs {
     }
 
     private static String buildTag() {
-        if (!BuildConfig.NX_PEANUTS_ID.isEmpty()) return "Mali-Peanut-GPT · " + BuildConfig.NX_PEANUTS_ID;   // PEANUTS mali-port: overlay brand + upstream build id
+        if (!BuildConfig.NX_PEANUTS_ID.isEmpty()) return BuildConfig.NX_PEANUTS_ID;   // MaliPeanutGPT build identity
         return Signer.buildTag(BuildConfig.NX_PLAY, buildId());
     }
 

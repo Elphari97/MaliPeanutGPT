@@ -4,9 +4,9 @@
 
 ## Project Philosophy
 
-MaliPeanutGPT is one of many available solutions for running Nintendo Switch games on Android. It is not intended to replace or compete with other projects.
+MaliPeanutGPT is an experimental project focused on graphics compatibility and performance optimization for Mali-powered Android devices.
 
-If a game does not run properly on MaliPeanutGPT, or performs better on another application, please use whichever solution works best for your device and game.
+If a game does not run properly or performs better on another application, please use whichever solution works best for your device and game.
 
 The goal is to expand the available options for Mali users, not to become the only option.
 

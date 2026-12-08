@@ -2,6 +2,13 @@
 
 🇻🇳 An experimental fork of Peanuts Native focused on improving compatibility, stability and performance on ARM Mali GPUs using stock Vulkan drivers.
 
+## Project Philosophy
+
+MaliPeanutGPT is one of many available solutions for running Nintendo Switch games on Android. It is not intended to replace or compete with other projects.
+
+If a game does not run properly on MaliPeanutGPT, or performs better on another application, please use whichever solution works best for your device and game.
+
+The goal is to expand the available options for Mali users, not to become the only option.
 
 ## About
 

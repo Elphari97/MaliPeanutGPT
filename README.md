@@ -2,8 +2,9 @@
   <img src="docs/images/malipeanutgpt-logo.png" alt="MaliPeanutGPT Logo" width="220" />
 </p>
 
-<p align="center">  <strong>I HAVE NO MEMORY MAPPING, AND I MUST RENDER</strong><br /> </p> </p>
 <h1 align="center">MaliPeanutGPT</h1>
+
+<p align="center">  <strong>I HAVE NO MEMORY MAPPING, AND I MUST RENDER</strong><br /> </p> </p>
 
 <p align="center">
   <strong>Experimental ARM Mali GPU fork of Peanuts Native / Banana Native</strong><br />

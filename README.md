@@ -2,7 +2,7 @@
   <img src="docs/images/malipeanutgpt-logo.png" alt="MaliPeanutGPT Logo" width="220" />
 </p>
 
-  <strong>I HAVE NO MEMORY MAPPING, AND I MUST RENDER</strong><br />
+<p align="center">  <strong>I HAVE NO MEMORY MAPPING, AND I MUST RENDER</strong><br /> </p> </p>
 <h1 align="center">MaliPeanutGPT</h1>
 
 <p align="center">

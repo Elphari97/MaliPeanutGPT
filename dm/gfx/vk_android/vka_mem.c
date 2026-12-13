@@ -33,6 +33,28 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <stdarg.h>
+// PEANUTS begin: lines logged while unplace holds the dirty tracker are kept and printed after the hold. A log line takes stderr's lock, which another thread may hold
+// while it waits for the tracker (the reason prefault_line logs after the swap): unplace's seg_free, sw_hole_check and give-back lines ran inside the hold since #1444
+static __thread int t_logq_on; static __thread char t_logq[4096]; static __thread size_t t_logq_n;
+static void logq_add(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void logq_add(const char *fmt, ...) {
+    size_t room = sizeof t_logq - t_logq_n; if (room < 2) return;
+    va_list ap; va_start(ap, fmt); int k = vsnprintf(t_logq + t_logq_n, room - 1, fmt, ap); va_end(ap);
+    if (k < 0) return;
+    t_logq_n += (size_t)k < room - 2 ? (size_t)k : room - 2;
+    t_logq[t_logq_n++] = '\n'; t_logq[t_logq_n] = 0;
+}
+static void logq_flush(void) {
+    t_logq_on = 0; if (!t_logq_n) return;
+    flockfile(stderr);
+    for (char *l = t_logq, *e; *l; l = e + 1) { e = strchr(l, '\n'); if (!e) break; fprintf(stderr, "[dm] %.*s\n", (int)(e - l), l); }
+    funlockfile(stderr); t_logq_n = 0; t_logq[0] = 0;
+}
+#undef VLOG
+#undef VRED
+#define VLOG(...) do { if (t_logq_on) logq_add("[vk] " __VA_ARGS__); else LOG("[vk] " __VA_ARGS__); } while (0)
+#define VRED(...) do { if (t_logq_on) logq_add("[RED] vk: " __VA_ARGS__); else LOG("[RED] vk: " __VA_ARGS__); } while (0)
+// PEANUTS end
 #include <unistd.h>
 #include <time.h>
 #include <fcntl.h>
@@ -816,17 +838,20 @@ static void unplace(const seg_t *sp) {
     }
     uint64_t fence = vka_fence_last();
     int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
+    // PEANUTS begin: copy overlapping holes before nvn_dirty_hold (avoid g_rw under g_slot_mu), then hold the dirty tracker after vka_wait_done so unplace cannot snapshot or restore a stale PROT_READ (#1444)
+    vkh_range *h = NULL; int nh = 0;
+    if (atomic_load(&g_nhole)) { pthread_rwlock_rdlock(&g_rw); nh = holes_copy(s.lo, s.hi, &h); pthread_rwlock_unlock(&g_rw); }
+    nvn_dirty_hold((const void *)s.lo, n);
+    t_logq_on = 1;   // lines from here to the unhold are printed after it (logq_flush)
+    // PEANUTS end
     prun pr0[MAXRUN], *pr = pr0; int npr = prot_runs(s.lo, s.hi, pr, MAXRUN), nread = npr, exact = prot_known(pr, &npr, s.lo, s.hi);   // PEANUTS: pr may be the list below
     // PEANUTS begin: runs that were not read are taken as readable, and the copy below would fault on a hole the host holds inaccessible (a segment split by the
     // tracker and by holes has more runs than one read takes): then each hole's own runs, the placed parts between them read-write as before
-    prun *hpr = NULL;
-    if (!nread && atomic_load(&g_nhole)) {
-        vkh_range *h; pthread_rwlock_rdlock(&g_rw); int nh = holes_copy(s.lo, s.hi, &h); pthread_rwlock_unlock(&g_rw);
-        int k = 0, bad = 0; if (nh > 0 && (hpr = hole_runs(h, nh, s.lo, s.hi, 1, &k, &bad))) { pr = hpr; npr = k; }
-        if (nh && (bad || !hpr)) VRED("giving back pool memory %#lx+%#zx: the protections of the ranges given back inside it (%d) could not be read: %s", (unsigned long)s.lo, n, nh,
-                                      hpr ? "they are taken as inaccessible (bytes the game wrote there since are lost)" : "the whole range is taken as readable");
-        free(h);
+    prun *hpr = NULL; int hbad = 0;
+    if (!nread && nh > 0) {
+        int k = 0; if ((hpr = hole_runs(h, nh, s.lo, s.hi, 1, &k, &hbad))) { pr = hpr; npr = k; }
     }
+    free(h);
     // PEANUTS end
     // PEANUTS begin: unplace sparse copy-back + single-pass read from placed memory
     uint64_t unp_t0 = mono_ns();
@@ -895,6 +920,12 @@ static void unplace(const seg_t *sp) {
     for (int k = 0; k < npr; k++) if (pr[k].prot >= 0 && pr[k].prot != (PROT_READ | PROT_WRITE)) sw_mprotect(pr[k].lo, pr[k].hi - pr[k].lo, pr[k].prot);
     swap_end_ok(t != MAP_FAILED && exact);   // (marked as well when a call failed, e.g. the mremap and its fallback map)
     swap_end();
+    // PEANUTS begin: release dirty-page hold after swap_end and log any hole-read warning outside the hold (#1444)
+    nvn_dirty_unhold();
+    logq_flush();
+    if (!nread && nh && (hbad || !hpr)) VRED("giving back pool memory %#lx+%#zx: the protections of the ranges given back inside it (%d) could not be read: %s", (unsigned long)s.lo, n, nh,
+                                            hpr ? "they are taken as inaccessible (bytes the game wrote there since are lost)" : "the whole range is taken as readable");
+    // PEANUTS end
     // PEANUTS begin: free bitmap and log sparse give-back stats outside swap
     if (nz && nz != nz0) free(nz);
     static _Atomic uint64_t g_unp_n, g_unp_pg, g_unp_nz, g_unp_ns;

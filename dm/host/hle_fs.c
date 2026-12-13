@@ -1395,6 +1395,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
                 errno = e; }
             return err_res("pread", "fd"); }
         if (r == 0) break;
+        reprep = 0;   // PEANUTS (#1444): reset EFAULT retry budget on forward progress
         got += r;
     }
     *out = got;

@@ -1688,6 +1688,8 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         g_sw_miss++;
     }
     VkBuffer b; VkDeviceSize o;
+    // PEANUTS: DM_VK_SB_UNBOUNDED (default 0 on Mali staging, 1 otherwise): bind storage buffers with their whole placed run when enabled
+    if (VKA_ENV("DM_VK_SB_UNBOUNDED", V.mali_staging ? 0 : 1)) size = 0;
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // PEANUTS: counted
     if (run > V.sb_range) run = V.sb_range;

@@ -193,12 +193,13 @@ typedef struct {
 } sw_buf_ent_t;
 static sw_buf_ent_t g_sw_buf[SW_BUF_CACHE_N];
 static uint64_t g_sw_sub = 1, g_sw_hit, g_sw_miss;
-static int g_sw_cache_on = 1;
+static int g_sw_cache_on = 1, g_sw_ub_opt_on = 0;
 
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
     g_sw_sub++;
     g_sw_cache_on = V.mali_staging && VKA_ENV("DM_VK_MALI_SW_CACHE", 1);
+    g_sw_ub_opt_on = vka_mali_sw_ub_opt_on();
     rp_miss_reset();
     vka_mali_sync_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
@@ -310,6 +311,7 @@ int vka_rp_ub_defer(uint64_t dst, uint64_t n, const void *data) {
     }
     int changed = 0;
     if (!vka_ub_defer(&UB.q, dst, n, data, &changed)) return 0;   // PEANUTS: coalesced inline uniform buffer updates
+    if (g_sw_ub_opt_on && !changed) return 1;
     vka_mali_sync_invalidate_range(dst, n);
     if (!changed) return 1;
     vka_tex_gw_update(dst, n, data);
@@ -1375,7 +1377,8 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         seg_gen = atomic_load_explicit(&vka_seg_gen, memory_order_relaxed);
         ce = &g_sw_buf[((addr * 0x9e3779b97f4a7c15ull) ^ size) & (SW_BUF_CACHE_N - 1)];
         if (ce->valid && ce->sub == g_sw_sub && ce->gw_ep == gw_ep && ce->iv_gen == iv_gen &&
-            ce->seg_gen == seg_gen && ce->ub_seq == UB.q.seq && !ce->storage && ce->addr == addr && ce->size == size) {
+            ce->seg_gen == seg_gen && !ce->storage && ce->addr == addr && ce->size == size &&
+            (g_sw_ub_opt_on ? !(UB.q.n && ub_overlaps(addr, size)) : ce->ub_seq == UB.q.seq)) {
             g_sw_hit++;
             *bi = ce->bi;
             return 1;
@@ -1663,7 +1666,8 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         seg_gen = atomic_load_explicit(&vka_seg_gen, memory_order_relaxed);
         ce = &g_sw_buf[((addr * 0x9e3779b97f4a7c15ull) ^ size ^ 1ull) & (SW_BUF_CACHE_N - 1)];
         if (ce->valid && ce->sub == g_sw_sub && ce->gw_ep == gw_ep && ce->iv_gen == iv_gen &&
-            ce->seg_gen == seg_gen && ce->ub_seq == UB.q.seq && ce->storage == 1 && ce->addr == addr && ce->size == size) {
+            ce->seg_gen == seg_gen && ce->storage == 1 && ce->addr == addr && ce->size == size &&
+            (g_sw_ub_opt_on ? !(UB.q.n && ub_overlaps(addr, ce->bi.range)) : ce->ub_seq == UB.q.seq)) {
             g_sw_hit++;
             *bi = ce->bi;
             return 1;

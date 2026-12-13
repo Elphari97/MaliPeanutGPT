@@ -47,7 +47,8 @@ typedef struct {
 enum { NJOB = 256 };
 static job_t g_q[NJOB]; static uint64_t g_qin, g_qout, g_pres_in, g_pres_out;   // jobs queued / done; presents queued / done
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
-static int g_on = -1, g_frames = 1, g_up;
+static int g_on = -1, g_frames = 1, g_up, g_worker_wait, g_prod_wait;
+static inline int mali_worker_opt_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_WORKER_OPT", 0) != 0; }
 // The submission being gathered on the game's thread (the host submits under its own lock: one at a time)
 static job_t g_cur; static int g_cur_cap, g_in_sub; static uint64_t g_pend_serial; static int g_pend_origin;
 
@@ -296,11 +297,11 @@ static void *worker_main(void *arg) {
         for (;;) {
             if (g_qout != g_qin) { j = g_q[g_qout % NJOB]; have = 1; break; }
             int parked = qon && qs_parked(&g_qs);
-            if (!parked) { pthread_cond_wait(&g_cv, &g_mu); continue; }
+            if (!parked) { g_worker_wait++; pthread_cond_wait(&g_cv, &g_mu); g_worker_wait--; continue; }
             if (g_kick) break;
             // Parked with nothing to replay: a word may change through a plain store to mapped pool memory, and the park time runs: looked at every millisecond
             struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 1000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-            pthread_cond_timedwait(&g_cv, &g_mu, &dl);
+            g_worker_wait++; pthread_cond_timedwait(&g_cv, &g_mu, &dl); g_worker_wait--;
             break;
         }
         g_kick = 0;
@@ -344,7 +345,8 @@ static void *worker_main(void *arg) {
             if (qon) qs_stats(j.ticket); }
         pthread_mutex_lock(&g_mu);
         g_qout++; if (j.kind == J_PRESENT) g_pres_out++;
-        pthread_cond_broadcast(&g_cv);
+        if (!mali_worker_opt_on()) pthread_cond_broadcast(&g_cv);
+        else if (g_prod_wait) pthread_cond_signal(&g_cv);
         pthread_mutex_unlock(&g_mu);
     }
     return NULL;
@@ -361,10 +363,11 @@ static int up(void) {
 static void push(const job_t *j) {
     uint64_t t0 = wns();
     pthread_mutex_lock(&g_mu);
-    while (g_qin - g_qout >= NJOB || (j->kind == J_PRESENT && g_pres_in - g_pres_out >= (uint64_t)g_frames)) pthread_cond_wait(&g_cv, &g_mu);
+    while (g_qin - g_qout >= NJOB || (j->kind == J_PRESENT && g_pres_in - g_pres_out >= (uint64_t)g_frames)) { g_prod_wait++; pthread_cond_wait(&g_cv, &g_mu); g_prod_wait--; }
     { uint64_t w = wns() - t0; g_room_ns += w; atomic_fetch_add_explicit(&g_room_all, w, memory_order_relaxed); }
     g_q[g_qin % NJOB] = *j; g_qin++; if (j->kind == J_PRESENT) g_pres_in++;
-    pthread_cond_broadcast(&g_cv);
+    if (!mali_worker_opt_on()) pthread_cond_broadcast(&g_cv);
+    else if (g_worker_wait) pthread_cond_signal(&g_cv);
     pthread_mutex_unlock(&g_mu);
 }
 

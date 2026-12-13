@@ -304,8 +304,15 @@ static int cpuw_take(uint64_t s, int add) {   // add: insert; else: remove and s
     return vksm_del(&g_cpuw, s);
 }
 
+// Arm Erratum 3786926: gate RT VkImageView retention on Mali (default 0 = OFF).
+// im->views are already retained for the lifetime of vka_img and destroyed after GPU retirement in img_destroy().
+static inline int mali_keep_rtview_on(void) {
+    return (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.mali_staging) && VKA_ENV("DM_VK_MALI_KEEP_RTVIEW", 0);
+}
+
 static void img_destroy(void *arg) {
     vka_img *im = arg;
+    (void)mali_keep_rtview_on;
     if (im->mali_bc_dec && im->bytes) {
         // Subtract live decoded BCn image memory for M9B bcprof
         extern void vka_bc_prof_mem_delta(int64_t delta);

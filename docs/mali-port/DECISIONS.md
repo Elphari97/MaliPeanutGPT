@@ -43,6 +43,10 @@
 
 - **Decision**: Recommend **Option A — READY FOR IC-G19 GENERAL IMPLEMENTATION** (keeping **IC-G19 LOCKED** until explicit Project Owner & Technical Lead approval). Adopt general `!V.clip_dist` capability-gated SPIR-V `BuiltIn ClipDistance` → collision-free ordinary varying + fragment prologue-discard lowering (`vka_spvpatch.c` / `vka_shader.c` / `vka_pso.c` `pstate_fill()`, reversible via `DM_VK_MALI_CLIP_EMU=0/1`, zero `vka_gkey` layout change, `csm_pfb` late-Z twin enforcement, and 8 fail-closed admission guards rejecting `CullDistance`, dynamic indexing, MSAA `> 1`, GS/TES, `EarlyFragmentTests`, and FS `ClipDistance` reads). Reject per-shader whitelisting, unconditional clip stripping, and draw-time UBO neutralization as primary strategies. Preserve explicit documentation of the verified Mali-G925 `r49p1` nonfinite `NaN` smooth-varying discard limitation. [IC-G18G-R final report](IC_G18GR_FINAL_RESEARCH_REPORT.md) · [IC-G19 proposal](IC_G19_IMPLEMENTATION_PROPOSAL.md)
 
+### ADR-012 — Plan-Scoped Naming Rule for Feature-Test APKs (`2026-12-09`)
+
+- **Decision**: Every new APK built for feature testing MUST include the active Plan name in its archived artifact filename (and `-PnxVersion` / `-PnxMilestone` metadata where applicable), using the format `MaliPeanutGPT-Plan <PlanName>-test<N>.apk` (for example, `MaliPeanutGPT-Plan MaliBridge-test1.apk`).
+
 ## Git Checkpoints
 
 | Commit | Branch | Milestone | Summary | Verification |

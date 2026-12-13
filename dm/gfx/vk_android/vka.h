@@ -299,6 +299,7 @@ void vka_mali_set_arch_opt_override(int mode);
 int vka_mali_arch_opt_on(void);
 int vka_mali_bar_opt_on(void);
 int vka_mali_tbdr_opt_on(void);
+int vka_mali_sw_ub_opt_on(void);
 uint32_t vka_exec_discard_mask(const p_set_rt *rt, int has_rt, uint32_t w, uint32_t h);
 void vka_mali_sync_reset(void);
 uint32_t vka_mali_iv_gen(void);

@@ -141,6 +141,8 @@ static const lock_t k_locks[] = {
     { "464512b32a94dd3b6517a5b5d711d0d0", "FIFA frame regulator", 0xda5d0f8, 0x8, FPS_F64, 2, 0 },
     // MaliPeanutGPT M6G: EA SPORTS FC 27 1.8e.50bc (v589824): verified by disassembly of main.patched.bin (0x5d75da4 ldrb +0x1f5, 0x5d75db8 fmov v1.2d #30.0, 0x5d75dc8 stur q1 [x9, #8], tick 0x9a1ddfc ldr d0 [x8, #8] -> global 0xda5d0f8)
     { "e7dd1e26ca35d3bdacbe6aee17965760", "FIFA frame regulator", 0xda5d0f8, 0x8, FPS_F64, 2, 0 },
+    // Plan MALI-BRIDGE: EA SPORTS FC 27 1.8f.2caf (v655360): verified from NSO main (setter 0x5d784a4: ldrb +0x1f5, 0x5d784b8 fmov v1.2d #30.0, 0x5d784c0 ldr x9 [x9, #0x198], 0x5d784c8 stur q1 [x9, #8] -> global 0xda67198)
+    { "731ae9feaa0c8856657f5123951cf2d2", "FIFA frame regulator", 0xda67198, 0x8, FPS_F64, 2, 0 },
 };
 #define NLOCKS ((int)(sizeof k_locks / sizeof k_locks[0]))
 // Fixed steps per frame, the profile's fps_steps rows (dm/games/game.py; one per main build): a framework at [main + global] then [that + each member], whose frame function picks
@@ -369,12 +371,21 @@ static int ue_rows(const module_t *m, lock_t *out, int *missing) {
 
 // The running main's engine limiters, found once: by the first present (dm_fps_lock_tick) or by the graphics layer's present cap, which may ask first (dm_fps_lock_engine, from the acquire)
 #define NROWS (NLOCKS + 4 + NSTEPS)
-static lock_t ue[3], target_lock, steps[NSTEPS > 0 ? NSTEPS : 1]; static const lock_t *rows[NROWS]; static int nrow, nier, ue_missing; static uint8_t *base; static uint32_t display;
+static lock_t ue[3], target_lock, fc27_18f_lock, steps[NSTEPS > 0 ? NSTEPS : 1]; static const lock_t *rows[NROWS]; static int nrow, nier, ue_missing; static uint8_t *base; static uint32_t display;
 static pthread_once_t g_found = PTHREAD_ONCE_INIT;
 static void lock_find(void) {
     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) {
         for (int k = 0; k < (int)(sizeof k_nier_dr / sizeof *k_nier_dr); k++) if (!strcmp(g_mod[i].build_id, k_nier_dr[k].build)) { base = g_mod[i].base; nier = 1; display = k_nier_dr[k].display; }
         for (int k = 0; k < NLOCKS; k++) if (!strcmp(g_mod[i].build_id, k_locks[k].build)) { rows[nrow++] = &k_locks[k]; base = g_mod[i].base; }
+        if (!strcmp(g_mod[i].build_id, "731ae9feaa0c8856657f5123951cf2d2")) {
+            const char *off_env = getenv("DM_FC27_REG_OFF");
+            uint64_t off = off_env && off_env[0] ? strtoull(off_env, NULL, 0) : 0;
+            if (off && nrow > 0) {
+                fc27_18f_lock = (lock_t){ "731ae9feaa0c8856657f5123951cf2d2", "FIFA frame regulator (override)", off, 0x8, FPS_F64, 2, 0 };
+                rows[nrow - 1] = &fc27_18f_lock;
+                LOG("main: FC27 1.8f.2caf regulator override at main+%#llx (DM_FC27_REG_OFF)", (unsigned long long)off);
+            }
+        }
         if (target_row(&g_mod[i], &target_lock)) { rows[nrow++] = &target_lock; base = g_mod[i].base; }
         int nue = ue_rows(&g_mod[i], ue, &ue_missing);
         for (int k = 0; k < nue; k++) { rows[nrow++] = &ue[k]; base = g_mod[i].base; }

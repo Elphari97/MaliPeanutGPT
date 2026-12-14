@@ -94,6 +94,8 @@
 #define DM_GAME_NRT_POOL (g_profile.nrt_pool)
 #define DM_GAME_IMAGE_RAW32 (g_profile.image_raw32)   // PEANUTS: profile image_raw32 (vka_tex.c id_view)
 #define DM_GAME_SPARSE_PLAIN_ALL (g_profile.sparse_plain_all)   // PEANUTS: profile sparse_plain_all (vka_tex.c)
+#define DM_GAME_IKB_APPEAR_DELAY (g_profile.ikb_appear_delay)   // PEANUTS: game.tsv ikb_appear_delay (hle_swkbd.c h_ikb_Appear)
+#define DM_GAME_IKB_WORD_GUARD (g_profile.ikb_word_guard)   // PEANUTS: game.tsv ikb_word_guard (hle_swkbd.c h_ikb_UnsetWords)
 
 // Presence macros: upstream's #ifdef/#if-defined call sites are themselves converted (hle_sdk16.c, hle_nvn.c) to read g_profile.has_x at run time under
 // #ifdef DM_RUNTIME_PROFILE; nothing here needs to fake "definedness". Kept as plain reads for anywhere else that just wants the value when present.

@@ -13,17 +13,17 @@
 
 ## Community Preview Status
 
-**MaliPeanutGPT `0.22.0-community-preview.1`** is an **experimental Community Preview**, **not** a Stable 1.0 release.
+**MaliPeanutGPT `0.22.0-community-preview.2`** is an **experimental Community Preview**, **not** a Stable 1.0 release.
 
-- Includes the full **153-game** upstream Peanuts Native catalog (`dm/games/`), Generic Host (`libnxhost.so`), and the on-device native shader/pack builder.
-- **Important**: Having 153 game profiles in the catalog does **not** mean all 153 games are playable. Only **5 titles** have verified test evidence on Mali-G925; the remaining **148 titles** are **Untested**.
+- Includes the full **198-game** Peanuts Native `v0.2.1-1` catalog (`dm/games/`), Generic Host (`libnxhost.so`), on-device native shader/pack builder, and the locked **G5B** Mali Vulkan & frame-pacing defaults (`HOST_CACHED=0`, `VIDX_MEMO=1`, `RP_BAR_NARROW=1`, `CHUNK_PASS=600`, `ENC_SPIN=20`, `SW_HASH_OPT=1`, Phase F).
+- **Important**: Having 198 game profiles in the catalog does **not** mean all 198 games are playable. Only a small set of reference titles have verified test evidence on Mali-G925; the remaining catalog titles are **Untested**.
 - See [GAME_COMPATIBILITY.md](GAME_COMPATIBILITY.md) for the evidence-based compatibility matrix, [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) for the audited ENV reference, and [KNOWN_ISSUES.md](KNOWN_ISSUES.md) for current limitations.
 
 ---
 
 ## Project Introduction & Relationship to Upstream
 
-**MaliPeanutGPT** is a fork of [Peanuts Native](https://github.com/igawa6/peanuts-native) (`v0.1.11-1`), which is itself built on [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) and [nxnative](https://github.com/seedds/nxnative).
+**MaliPeanutGPT** is a fork of [Peanuts Native](https://github.com/igawa6/peanuts-native) (with `v0.2.1-1` runtime fixes and `198` game profiles synced onto the `v0.1.11-1` Mali base), which is itself built on [Banana Native](https://git.eden-emu.dev/moceure/BananaNative) and [nxnative](https://github.com/seedds/nxnative).
 
 Upstream Banana Native / Peanuts Native primarily targets Qualcomm Adreno / Turnip GPUs where extensions such as `VK_EXT_map_memory_placed`, opaque FD aliasing, and native `ClipDistance` are available. ARM Mali's stock Android Vulkan driver lacks several of these extensions, which previously caused black screens, GPU MMU faults, texture corruption, or shader crashes.
 
@@ -92,7 +92,7 @@ MaliPeanutGPT addresses these Mali stock-driver limitations through capability-g
 
 ## Game Compatibility & Environment Variables
 
-- **Evidence-Based Matrix**: See [GAME_COMPATIBILITY.md](GAME_COMPATIBILITY.md) (5 validated/tested titles on Xiaomi 15T Pro; 148 remaining catalog titles are **Untested**).
+- **Evidence-Based Matrix**: See [GAME_COMPATIBILITY.md](GAME_COMPATIBILITY.md) (validated reference titles on Xiaomi 15T Pro; remaining catalog titles are **Untested**).
 - **Environment Variable Reference**: See [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) for audited `DM_*` switches, defaults, UI mappings, and Guardian precedence.
 - **Known Issues & Bug Reports**: See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) and [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/). Strip personal info from logs before uploading; never attach keys, firmware, or copyrighted game files.
 
@@ -101,7 +101,7 @@ MaliPeanutGPT addresses these Mali stock-driver limitations through capability-g
 ## Building from Source & Technical Documentation
 
 - **Build Guide**: See [docs/mali-port/BUILD_GUIDE.md](docs/mali-port/BUILD_GUIDE.md) and [android/README.md](android/README.md).
-- **Corresponding Source (`0.22.0-community-preview.1`)**: Tag `community-preview-1-src-08647d5c` (commit `08647d5c`, archive `MaliPeanutGPT-CommunityPreview-1-source-08647d5c.tar.gz`).
+- **Corresponding Source (`0.22.0-community-preview.2`)**: Tag `community-preview-2` (superseding `community-preview-1` / `08647d5c`).
 - **Technical & Research Suite**:
   - [docs/DEVELOPMENT_CHRONICLE.md](docs/DEVELOPMENT_CHRONICLE.md) — Complete PASS & FAIL engineering chronicle (also [TECHNICAL_DEVELOPMENT_CHRONICLE.md](TECHNICAL_DEVELOPMENT_CHRONICLE.md))
   - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Mali stock-driver Vulkan, memory, texture, and FG/SR architecture

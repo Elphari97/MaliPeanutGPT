@@ -97,8 +97,11 @@ if (nxKits == 'remote' || nxModKits) {
 // What the on-device job checks a dump against and stamps its outputs with: the profile's builds (game.tsv build rows: version, then module=NSO build ID) and the
 // shader chain versions (a job translated with other versions starts its translation over, ONDEVICE.md "Versions")
 nxGames.each { g ->
-    if (!new File(repo, "dm/games/$g/game.tsv").isFile()) throw new GradleException("nxGames: $g has no profile (dm/games/$g/game.tsv)")
-    if (!new File(repo, "dm/games/$g/shader_map.tsv").isFile()) throw new GradleException("nxGames: $g has no shader_map.tsv (dm/games/$g/shader_map.tsv)")
+    def gf = new File(repo, "dm/games/$g/game.tsv")
+    if (!gf.isFile()) throw new GradleException("nxGames: $g has no profile (dm/games/$g/game.tsv)")
+    def noNvn = gf.readLines('UTF-8').any { it.startsWith('shader_note\t') && it.toLowerCase().contains('no nvn shaders') } ||
+        new File(repo, "dm/games/$g/vk_capture.tsv").isFile() || new File(repo, "dm/games/$g/gl_capture.tsv").isFile()
+    if (!noNvn && !new File(repo, "dm/games/$g/shader_map.tsv").isFile()) throw new GradleException("nxGames: $g has no shader_map.tsv (dm/games/$g/shader_map.tsv)")
 }
 // M7C-2 / M8B-0B3R: Permanent full-profile safeguard. Every normal build must include the complete upstream
 // profile inventory (peanuts/release-titles.txt) and generic host unless -PnxDevSingleGame=true is explicitly passed.
@@ -229,7 +232,7 @@ def fpsLockerOf = { String game ->
                  'inverse_f32', 'frame_scaled_f32', 'target_scaled_f32', 'time_ratio_f32',
                  'flag_cap_u8', 'target_i32', 'zero_u16', 'time_step_pair_f32', 'constant_i32',
                  'elapsed_fps_f32', 'flag_cap_u32_gt', 'step_ticks_u32', 'target_offset_f32',
-                 'frame_offset_ms_f32', 'vsync_index_u32', 'vsync_floor_u32']
+                 'frame_offset_ms_f32', 'vsync_index_u32', 'vsync_floor_u32', 'zero_u8']
     // PEANUTS: reviewed typed rows include dynamic elapsed FPS and full-width state caps.
     (tsvRows(game, 'fpslocker') + tsvRows(game, 'fps_memory')).collect { c ->
         if (c.size() != 6 || !(c[1] ==~ /[0-9a-f]{32}/) || !(c[2] in kinds)

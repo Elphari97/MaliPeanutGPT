@@ -659,7 +659,8 @@ final class Prefs {
         out.add("DM_VK_MALI_READBACK_OPT=" + (mode >= MALI_BACKEND_FLOWSTATE ? "1" : "0"));
         out.add("DM_VK_MALI_UPLOAD_OPT=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));
         out.add("DM_VK_MALI_ARCH_OPT=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));
-        out.add("DM_VK_MALI_HOST_CACHED=" + (mode >= MALI_BACKEND_M6G ? "1" : "0"));
+        // MB-6 G5-ZERO: default to HOST_COHERENT (0) on Mali staging; Extra environment DM_VK_MALI_HOST_CACHED=1 still overrides.
+        out.add("DM_VK_MALI_HOST_CACHED=0");
         return out;
     }
 

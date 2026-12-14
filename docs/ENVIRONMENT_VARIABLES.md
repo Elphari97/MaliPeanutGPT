@@ -46,7 +46,7 @@ When you toggle a Guardian-managed UI switch or apply **Recommended Settings**, 
 | Environment Variable | Supported Values | Default | Runtime Behavior | Precedence / Notes |
 |---|---|---|---|---|
 | `DM_VK_MALI_STAGING` | `0`, `1` | `1` on ARM Mali without placed/fd alias; `0` elsewhere | Enables copy-mode shadow/staging buffer architecture and CPU BCn fallback. | Startup; controlled automatically by capability check unless overridden. |
-| `DM_VK_MALI_HOST_CACHED` | `0`, `1` | Policy-driven (`1` in Performance/Auto on Mali-G925) | Uses `HOST_CACHED` staging memory with explicit flush/invalidate instead of uncached `HOST_COHERENT`. | Controlled by **Mali backend profile**. |
+| `DM_VK_MALI_HOST_CACHED` | `0`, `1` | `0` (`HOST_COHERENT`) on Mali staging | `0`: uses `HOST_COHERENT` shadow buffers (avoids per-sync `vkFlush`/`vkInvalidate`); `1`: opts in to non-coherent `HOST_CACHED` memory. | Startup; Extra environment `=1` overrides. |
 | `DM_VK_MALI_READBACK_OPT` | `0`, `1` | `1` when Mali staging active | Skips redundant GPU-to-CPU shadow readbacks for `CPU_NO_ACCESS` pools unless needed. | Controlled by **Mali backend profile**. |
 | `DM_VK_MALI_UPLOAD_OPT` | `0`, `1` | Policy-driven | Dirty-tracked read-only shadow upload optimization. | Controlled by **Mali backend profile**. |
 | `DM_VK_MALI_ARCH_OPT` | `0`, `1` | Policy-driven | Mali TBDR render-pass optimization (avoids mid-pass splits). | Controlled by **Mali backend profile**. |

@@ -114,6 +114,8 @@ int main(void) {
       } }
     printf("image_raw32=%d\n", (int)DM_GAME_IMAGE_RAW32);   // PEANUTS
     printf("sparse_plain_all=%d\n", (int)DM_GAME_SPARSE_PLAIN_ALL);   // PEANUTS
+    printf("ikb_appear_delay=%d\n", (int)DM_GAME_IKB_APPEAR_DELAY);   // PEANUTS
+    printf("ikb_word_guard=%d\n", (int)DM_GAME_IKB_WORD_GUARD);   // PEANUTS
 #ifdef DM_GAME_NVN_API_MAJOR
     printf("has_nvn_api=1\n"); printf("nvn_api_major=%d\n", (int)DM_GAME_NVN_API_MAJOR); printf("nvn_api_minor=%d\n", (int)DM_GAME_NVN_API_MINOR);
 #else

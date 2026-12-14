@@ -834,8 +834,7 @@ static inline void chunk_check(void) {
     uint64_t in = g_stat_draws - g_chunk_d0;
     int arch_opt = vka_mali_arch_opt_on();
     if (g_chunk_draws > 0 && in >= (uint64_t)g_chunk_draws && vka_rp_split_ok(&S.rt, S.has_rt)) { vka_rp_end(); chunk(); return; }
-    const char *e_cp = getenv("DM_VK_CHUNK_PASS");
-    int cp = (arch_opt && (!e_cp || !*e_cp)) ? 0 : VKA_ENV("DM_VK_CHUNK_PASS", VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: the default above
+    int cp = VKA_ENV("DM_VK_CHUNK_PASS", arch_opt ? 600 : VKA_CHUNK_PASS_DEFAULT);   // PEANUTS: MB-6 G3-Zero validated 600 under Mali ARCH_OPT; 150 otherwise
     if (arch_opt && in >= (uint64_t)VKA_CHUNK_PASS_DEFAULT) {
         if (vka_rp_open_for(&S.rt, S.has_rt) && !cp) {
             static uint64_t last_ap;

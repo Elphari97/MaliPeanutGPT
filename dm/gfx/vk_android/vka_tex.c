@@ -1054,7 +1054,9 @@ static void gw_add_locked(int kind, uint64_t dst, uint64_t n, uint64_t src, uint
             }
             if (g_gw[i].lo < dst + n && dst < g_gw[i].hi) break;
         }
-    uint8_t *cp = NULL; if (kind == GW_UPDATE && (cp = malloc(n))) memcpy(cp, data, n); else if (kind == GW_UPDATE) kind = GW_OPAQUE;
+    uint8_t *cp = NULL;
+    if (kind == GW_UPDATE && (cp = malloc(n))) memcpy(cp, data, n);
+    else if (kind == GW_UPDATE) kind = GW_OPAQUE;
     g_gw[g_ngw++] = (gw_t){dst, dst + n, src, g_gwseq++, 0, (uint32_t)kind, value, cp, 0};
     gwf_add(&g_gwf, dst, dst + n);   // PEANUTS
     if (kind == GW_OPAQUE && value) { gwf_add(&g_gwtbf, dst, dst + n); atomic_fetch_add_explicit(&g_gw_tb, 1, memory_order_relaxed); }   // PEANUTS: (g_gw_tb)
@@ -1296,6 +1298,25 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int ro) {
             cur += mapped; rem -= mapped;
         }
         if (!nq) q[nq++] = (m5c_gw_span_t){addr, end};
+    }
+    if (V.mali_staging && VKA_ENV("DM_VK_MALI_GW_SYNC_BLOOM", 1) != 0) {
+        if (!atomic_load_explicit(&g_ngw_atom, memory_order_acquire)) {
+            if (ro) vka_mali_sync_ro(addr, size);
+            else vka_mali_sync_to_gpu_preserve_auth(addr, size);
+            return;
+        }
+        int may_hit = 0;
+        for (int qi = 0; qi < nq; qi++) {
+            if (q[qi].hi <= q[qi].lo || gwf_may_hit(&g_gwf, q[qi].lo, q[qi].hi - q[qi].lo)) {
+                may_hit = 1;
+                break;
+            }
+        }
+        if (!may_hit) {
+            if (ro) vka_mali_sync_ro(addr, size);
+            else vka_mali_sync_to_gpu_preserve_auth(addr, size);
+            return;
+        }
     }
     uint64_t done = vka_done();
     static m5c_gw_span_t *gw_s; static int gw_cap;

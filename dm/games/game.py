@@ -14,6 +14,11 @@ from typing import cast   # PEANUTS(upstream-candidate): regex results validated
 HERE = Path(__file__).resolve().parent
 
 
+# Memory keys almost every profile repeats (mem_stack in 214 of 218, app_pool in 200 when this was written): a profile states them only when it
+# differs (peanuts-docs/project/ARCHITECTURE.md P2). A profile that has the row keeps it.
+KEY_DEFAULTS = {'mem_stack': '0x10000000', 'app_pool': '0xCD500000'}
+
+
 class Game:
     def __init__(self, d):
         self.dir = Path(d).resolve(); self.id = self.dir.name; self.rows = []
@@ -27,6 +32,7 @@ class Game:
     def get(self, key, default=None):
         r = self.values(key)
         if r: return '\t'.join(r[0])
+        if default is None and key in KEY_DEFAULTS: return KEY_DEFAULTS[key]
         if default is None: raise KeyError(f'{self.dir / "game.tsv"} has no key {key}')
         return default
 
@@ -216,6 +222,10 @@ def header(g):
     # PEANUTS: Android, track uncompressed SPARSE plain-pool textures and mirror 2D_ARRAY / SPARSE plain mip copies (vka_tex.c; DM_VK_SPARSE_PLAIN_ALL overrides): on / off
     spa = g.get('sparse_plain_all', 'off')
     if spa not in ('on', 'off'): sys.exit(f'{g.id}: sparse_plain_all must be on or off: {spa}')
+    ikbd = g.get('ikb_appear_delay', '0')   # PEANUTS: Calc ticks between InlineKeyboard::Appear and prompting (hle_swkbd.c h_ikb_Appear); 0 = default (1 tick)
+    if not ikbd.isdigit() or int(ikbd) > 120: sys.exit(f'{g.id}: ikb_appear_delay must be 0 (default 1 tick) to 120: {ikbd}')   # PEANUTS
+    ikbwg = g.get('ikb_word_guard', 'off')   # PEANUTS: on/off (default off): fire UnsetUserWordInfo released callback only when SetUserWordInfo registered words (hle_swkbd.c)
+    if ikbwg not in ('on', 'off'): sys.exit(f'{g.id}: ikb_word_guard must be on or off: {ikbwg}')   # PEANUTS
     # Android, devices of 12 GB or less (MemTotal up to 12 GiB; vka_lowram.h): defaults the Vulkan replay takes there only, for a profile that sets them. 0 = not set
     lpp = g.get('low_ram_place_part_mb', '0')   # memory pools of at least this many MiB placed by parts (vka_mem.c part_min; the default elsewhere 1024, DM_VK_PLACE_PART_MB overrides)
     if not lpp.isdigit() or int(lpp) and not 16 <= int(lpp) <= 65536: sys.exit(f'{g.id}: low_ram_place_part_mb must be 0 (not set) or 16 to 65536 MiB: {lpp}')
@@ -507,6 +517,8 @@ def header(g):
          f'#define DM_GAME_IMAGE_RAW32 {int(ir32 == "on")}',   # PEANUTS
          f'#define DM_GAME_MOVIE_NV12_COLORSPACE {int(mncs)}',   # PEANUTS
          f'#define DM_GAME_SPARSE_PLAIN_ALL {int(spa == "on")}',   # PEANUTS
+         f'#define DM_GAME_IKB_APPEAR_DELAY {int(ikbd)}',   # PEANUTS
+         f'#define DM_GAME_IKB_WORD_GUARD {1 if ikbwg == "on" else 0}',   # PEANUTS
          f'#define DM_GAME_LOW_RAM_PLACE_PART_MB {int(lpp)}', f'#define DM_GAME_LOW_RAM_IMG_CACHE_MAX_MB {int(lic)}', f'#define DM_GAME_LOW_RAM_APP_POOL_MB {int(lap)}',
          f'#define DM_GAME_PLACE_JOIN_MB {int(pjm)}',   # PEANUTS: place_join_mb (0 = the host's 256)
          f'#define DM_GAME_PUSH_DESC_QCOM_OLD_OFF {int(pdq == "off")}',   # PEANUTS: push_desc_qcom_old (0 = push descriptors on, as on every other driver)

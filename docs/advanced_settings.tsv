@@ -443,6 +443,7 @@ DM_SPLIT_TARGETED	developer	Packing			text			both
 DM_SPLIT_WORKER	developer	Diagnostics			text			both						
 DM_STALL_DUMP	developer	Diagnostics			text			both						
 DM_SVC	developer	Diagnostics			text			both						
+DM_SWKBD_INLINE_DELAY	developer	Game			text			both						
 DM_SYMCHECK	developer	Diagnostics			text			both						
 DM_TBUF_ALIGN	internal	Diagnostics			text			both						Mac or iOS only
 DM_TEAM_ID	developer	Game			text			both						
@@ -506,7 +507,7 @@ DM_VK_BISECT	developer	Diagnostics			text			both
 DM_VK_BLEND_COPY	developer	Graphics			text			both						
 DM_VK_CAPTURE	internal	Diagnostics			text			both						Mac or iOS only
 DM_VK_CHUNK	developer	Graphics			text			both						
-DM_VK_CHUNK_PASS	developer	Graphics			text			both						
+DM_VK_CHUNK_PASS	developer	Graphics		Use 0 to disable in-pass splitting	text		600 under Mali ARCH_OPT; 150 otherwise	both						MB-6 G3-Zero validated 600 under Mali ARCH_OPT (0 disables)
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes				
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
 DM_VK_COMPILE_TRACE	developer	Diagnostics			text			both						
@@ -548,7 +549,7 @@ DM_VK_DYN_FILTER	developer	Diagnostics			text		On; 0 (off) with Qualcomm's drive
 DM_VK_EAGER_TEX	developer	Diagnostics			text			both						
 DM_VK_ENC	developer	Graphics			text			both						
 DM_VK_ENC_BATCH	developer	Graphics			text			both						
-DM_VK_ENC_SPIN	developer	Performance			text			both						
+DM_VK_ENC_SPIN	developer	Performance		Use 200 to restore non-Mali spin default	text		20 on Mali staging; 200 otherwise	both						Mali-only default 20 on Mali staging; 200 on non-Mali
 DM_VK_ENC_TAIL	developer	Graphics			text			both						
 DM_VK_EVENT_GATE	developer	Graphics			text			both						
 DM_VK_EVENT_LOG	developer	Diagnostics			text			both						
@@ -635,6 +636,15 @@ DM_VK_LEVEL_SHARE	developer	Graphics			text			both
 DM_VK_LOG	internal	Diagnostics			text			both						Mac or iOS only
 DM_VK_LOW_RAM	developer	Memory			text			both						
 DM_VK_LRZ_TOUCH	developer	Graphics			text			both						
+DM_VK_MALI_GW_SYNC_BLOOM	developer	Graphics	Mali GW sync bloom fast-path	Use 0 to disable lock-free g_gwf bloom fast-path in vka_tex_gw_sync_cpu_to_gpu on Mali staging	bool		1	both						Mali-only default 1 on Mali staging (0 disables)
+DM_VK_MALI_INVAL_SKIP_DEAD	developer	Graphics	Mali skip dead sync cache invalidation	Use 0 to disable skipping dead 1024-entry g_mali_sync_cache loop in mali_invalidate_range_one on Mali staging	bool		1	both						Mali-only default 1 on Mali staging (0 disables)
+DM_VK_MALI_INVAL_BSEARCH	developer	Graphics	Mali interval invalidation binary search	Use 0 to restore linear g_mali_ivs invalidation in mali_invalidate_range_one on Mali staging	bool		1	both						Mali-only default 1 on Mali staging (0 disables)
+DM_VK_MALI_SW_CACHE_SIZE	developer	Graphics	Mali SW buffer cache size	Set 512 to test expanded g_sw_buf capacity (default 256; invalid values fall back to 256)	text		256	both						Experimental 512-entry g_sw_buf capacity opt-in (default 256)
+DM_VK_MALI_SW_HASH_OPT	developer	Graphics	Mali SW buffer hash mix	Use 0 to restore legacy low-bit hash on Mali staging	bool		1	both						Mali-only default 1 on Mali staging (0 disables)
+DM_VK_MALI_RP_BAR_NARROW	developer	Graphics	Mali narrow RP-end barrier	Use 0 to restore full ALL_COMMANDS vka_rp_end barrier on Mali staging	bool		1	both						Mali-only default 1 on Mali staging (0 disables)
+DM_VK_MALI_HOST_CACHED	developer	Graphics	Mali HOST_CACHED shadow buffers	Use 1 to opt in to non-coherent HOST_CACHED shadow memory (0 uses HOST_COHERENT by default on Mali staging)	bool		0	both						Mali-only default 0 on Mali staging (1 opts in)
+DM_VK_MALI_VIDX_MEMO	developer	Graphics	Mali vertex/index sync memo	Use 0 to disable lock-free per-submission vertex/index buffer resolve and sync memoization on Mali staging	bool		1	both						Mali-only default 1 on Mali staging (0 disables)
+DM_VK_MALI_UB_BAR_NARROW	developer	Graphics	Mali narrow RP-end ub_flush barrier	Use 1 to coalesce vka_rp_end + ub_flush barriers on Mali staging when UB.q.n > 0	bool		0	both						Mali-only opt-in (default 0)
 DM_VK_MAPS	developer	Graphics			text			both						
 DM_VK_MAPS_BUDGET	developer	Graphics			text			both						
 DM_VK_MAPS_CACHE	developer	Diagnostics			text			both						

@@ -1,5 +1,9 @@
 # Changelog — MaliPeanutGPT
 
+## `0.22.0-community-preview.2` (`community-preview-2`) — Locked G5B Mali Baseline & `v0.2.1-1` Sync
+- **Locked G5B Mali Vulkan Baseline**: Defaulted `DM_VK_MALI_HOST_CACHED=0`, `DM_VK_MALI_VIDX_MEMO=1`, `DM_VK_MALI_RP_BAR_NARROW=1`, `DM_VK_CHUNK_PASS=600`, `DM_VK_ENC_SPIN=20`, `DM_VK_MALI_SW_HASH_OPT=1`, and Phase F Bloom/binary-search invalidation on Mali staging (lowering CPU recording latency, cache flush overhead, and SoC thermals across *BOTW* and *FC 27*).
+- **Peanuts Native `v0.2.1-1` Sync (`153 -> 198` Profiles)**: Added `+45` new release game profiles (with `zero_u8` FPSLocker support and native-Vulkan `no nvn shaders` packaging), null memory callback fault hook (*SSB Adventure*, *Mario Tennis Aces*), 64 KB `StandardAllocator` alignment (*13 Sentinels*, *Unicorn Overlord*), UTF-8 `InlineKeyboard` support (*MH Stories 2*), `nvnQueueResetMemoryUsageCounts` no-op, and `:pack` worker Scudo OOM step-down, while preserving existing MaliPeanutGPT UI, saves, and `DMSH_CHAIN` (`f36b2a1bcf19`).
+
 ## `0.22.0-community-preview.1` (`community-preview-1`) — Operation Guardian, Community Preview & Compliance
 - **Operation Guardian**: Added **Mali Compatibility** (`Texel Buffer GPU Writeback`, `G-buffer Recovery`, `ClipDistance Emulation`), simplified `BCn Alias` & `ASTC Compression` to ON/OFF toggles, added data-driven **Recommended Game Profiles** (`RecommendedProfiles.java`), cleaned up Mali Driver UI (hiding Adreno/Turnip repos on Mali, adding PanVK links), and fixed the `Extra environment` vs UI toggle precedence bug (`Prefs.clearEnvKey()`).
 - **Community Preview 1**: Applied official `MaliPeanutGPT` branding, rounded `48×48 dp` in-app logo, `MaliPeanutGPT-0.22.0-community-preview.1-dev` build identity, GitHub Issue Templates, and clean-installation guidance.

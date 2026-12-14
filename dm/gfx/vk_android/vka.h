@@ -791,6 +791,11 @@ void vka_gbar_cb(VkCommandBuffer cb);       // the replay's command buffer (a su
 void vka_gbar_settle(VkCommandBuffer cb);   // before it ends: what is pending, recorded
 int vka_gbar_game(VkCommandBuffer cb, uint32_t bits);   // a game barrier outside a draw pass: 1 = taken, 0 = record the full barrier
 void vka_gbar_stats(char *b, size_t n, double frames);
+// MB-6 G4: Deferred/stage-scoped vka_rp_end() barrier (opt-in DM_VK_MALI_RP_BAR_NARROW, default 0, Mali staging only)
+void vka_rp_bar_settle(VkCommandBuffer cb);
+void vka_rp_bar_settle_pend(VkCommandBuffer cb);
+void vka_rp_bar_reset(void);
+void vka_rp_bar_on_full_bar(void);
 void vka_enc_start(VkCommandBuffer cb);     // after vkBeginCommandBuffer on the replay thread: its calls into cb are deferred (when DM_VK_ENC is on)
 void vka_enc_stop(void);                    // before vkEndCommandBuffer / a submit / a pool use: every deferred call made, none deferred from now on
 void vka_enc_sync(void);                    // every deferred call made (a direct call that must land in order follows)

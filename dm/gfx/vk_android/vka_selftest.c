@@ -668,6 +668,125 @@ static int mali_m6d_authority_selftest(uint8_t *cmd, const prog_t *cp) {
     return bad;
 }
 
+/* P2-B: Verify seqlock-guarded M6D GPU authority bloom filter (DM_VK_MALI_AUTH_BLOOM=0/1) */
+static int mali_m6d_bloom_selftest(uint8_t *cmd) {
+    if (!V.mali_staging) return 0;
+    int bad = 0, ok = 1;
+    vka_tex_set_readback_opt_override(1);
+
+    size_t psz = 320 * 1024;
+    uint8_t *pc = mmap(NULL, psz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (pc == MAP_FAILED) {
+        vka_tex_set_readback_opt_override(-1);
+        return 1;
+    }
+    size_t align_off = (65536u - ((uintptr_t)pc & 65535u)) & 65535u;
+    uint8_t *c0 = pc + align_off; /* 4 x 64 KiB cleanly aligned chunks: c0+0, c0+64K, c0+128K, c0+192K */
+
+    for (size_t i = 0; i < 4096 / 4; i++) {
+        ((uint32_t *)c0)[i] = 0xAAAAAAAAu;
+        ((uint32_t *)(c0 + 65536))[i] = 0x11223344u;
+    }
+    mtl_pool_add(pc, psz);
+    mtl_pool_set_cpu_no_access(pc, psz, 1);
+    mtl_pool_need(pc, psz, "m6d bloom selftest");
+
+    vka_mali_sync_ro((uintptr_t)c0, 4096);
+    vka_mali_sync_ro((uintptr_t)(c0 + 65536), 4096);
+
+    /* GPU writes 0xDEADBEEF into chunk 0 [c0..c0+4096) and marks it GPU-authoritative */
+    p_clear_buf cl = {(uintptr_t)c0, 4096, 0xDEADBEEFu};
+    uint8_t *p = rec(cmd, OP_CLEAR_BUF, &cl, sizeof cl); p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); uint64_t f0 = mtl_sub_commit();
+    if (!mtl_wait(f0, 2000000000ull)) ok = 0;
+    vka_mali_auth_mark_gpu((uintptr_t)c0, 4096);
+
+    /* 1. Bloom=1: disjoint chunk takes lock-free fast-path miss (auth_cpu_ns unchanged) and uploads fresh CPU data,
+     * while overlapping chunk preserves GPU-authoritative shadow bytes. */
+    vka_mali_set_auth_bloom_override(1);
+    if (!vka_mali_auth_bloom_probe((uintptr_t)c0, 4096, NULL, NULL) ||
+        !vka_mali_auth_bloom_probe((uintptr_t)(c0 + 8192), 4096, NULL, NULL) ||
+        vka_mali_auth_bloom_probe((uintptr_t)(c0 + 65536), 4096, NULL, NULL) != 0) {
+        VLOG("selftest: m6d bloom chunk probe FAIL");
+        ok = 0;
+    }
+    for (size_t i = 0; i < 4096 / 4; i++) ((uint32_t *)(c0 + 65536))[i] = 0x55667788u;
+    vka_mali_sync_reset();
+    uint64_t cpu0 = atomic_load_explicit(&g_m5b_diag.auth_cpu_ns, memory_order_relaxed);
+    vka_mali_sync_ro((uintptr_t)(c0 + 65536), 4096);
+    uint64_t cpu1 = atomic_load_explicit(&g_m5b_diag.auth_cpu_ns, memory_order_relaxed);
+    if (cpu1 != cpu0) {
+        VLOG("selftest: m6d bloom fast-miss bumped auth_cpu_ns (%llu -> %llu)", (unsigned long long)cpu0, (unsigned long long)cpu1);
+        ok = 0;
+    }
+    vka_mali_sync_ro((uintptr_t)c0, 4096);
+
+    struct { uint64_t s, d, n; } cp0 = {(uintptr_t)c0, (uintptr_t)(c0 + 196608), 64};
+    struct { uint64_t s, d, n; } cp1 = {(uintptr_t)(c0 + 65536), (uintptr_t)(c0 + 196672), 64};
+    p = rec(cmd, OP_COPY_B2B, &cp0, sizeof cp0);
+    p = rec(p, OP_COPY_B2B, &cp1, sizeof cp1);
+    p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); uint64_t f1 = mtl_sub_commit();
+    if (!mtl_wait(f1, 2000000000ull)) ok = 0;
+    vka_mali_sync_from_gpu((uintptr_t)(c0 + 196608), 128);
+    if (((const uint32_t *)(c0 + 196608))[0] != 0xDEADBEEFu ||
+        ((const uint32_t *)(c0 + 196672))[0] != 0x55667788u) {
+        VLOG("selftest: m6d bloom=1 verify FAIL (auth=%#x miss=%#x)",
+             ((const uint32_t *)(c0 + 196608))[0], ((const uint32_t *)(c0 + 196672))[0]);
+        ok = 0;
+    }
+
+    /* 2. Cross-64KiB boundary mark + partial clear rebuild clears freed chunk while preserving remaining half */
+    vka_mali_auth_mark_gpu((uintptr_t)(c0 + 131072 - 128), 256);
+    if (!vka_mali_auth_bloom_probe((uintptr_t)(c0 + 65536), 4096, NULL, NULL) ||
+        !vka_mali_auth_bloom_probe((uintptr_t)(c0 + 131072), 4096, NULL, NULL)) {
+        VLOG("selftest: m6d bloom cross-boundary mark FAIL");
+        ok = 0;
+    }
+    vka_mali_auth_clear_range((uintptr_t)(c0 + 131072 - 64), 192);
+    if (vka_mali_auth_bloom_probe((uintptr_t)(c0 + 131072), 4096, NULL, NULL) != 0 ||
+        !vka_mali_auth_bloom_probe((uintptr_t)(c0 + 131072 - 128), 64, NULL, NULL)) {
+        VLOG("selftest: m6d bloom partial-clear rebuild FAIL");
+        ok = 0;
+    }
+    vka_mali_auth_clear_range((uintptr_t)(c0 + 131072 - 128), 128);
+    if (vka_mali_auth_bloom_probe((uintptr_t)(c0 + 65536), 4096, NULL, NULL) != 0) {
+        VLOG("selftest: m6d bloom full-clear rebuild FAIL");
+        ok = 0;
+    }
+
+    /* 3. Bloom=0 fallback: mutex path preserves GPU authority and uploads disjoint CPU range */
+    vka_mali_set_auth_bloom_override(0);
+    for (size_t i = 0; i < 4096 / 4; i++) ((uint32_t *)(c0 + 65536))[i] = 0x99AABBCCu;
+    vka_mali_sync_reset();
+    vka_mali_sync_ro((uintptr_t)(c0 + 65536), 4096);
+    vka_mali_sync_ro((uintptr_t)c0, 4096);
+    p = rec(cmd, OP_COPY_B2B, &cp0, sizeof cp0);
+    p = rec(p, OP_COPY_B2B, &cp1, sizeof cp1);
+    p = rec(p, OP_END, NULL, 0);
+    mtl_sub_begin(); mtl_exec(cmd); uint64_t f2 = mtl_sub_commit();
+    if (!mtl_wait(f2, 2000000000ull)) ok = 0;
+    vka_mali_sync_from_gpu((uintptr_t)(c0 + 196608), 128);
+    if (((const uint32_t *)(c0 + 196608))[0] != 0xDEADBEEFu ||
+        ((const uint32_t *)(c0 + 196672))[0] != 0x99AABBCCu) {
+        VLOG("selftest: m6d bloom=0 fallback FAIL (auth=%#x miss=%#x)",
+             ((const uint32_t *)(c0 + 196608))[0], ((const uint32_t *)(c0 + 196672))[0]);
+        ok = 0;
+    }
+
+    /* 4. Unit tests: 16 wide ranges, coalescing, 17th ovf + clear recovery, >4 MiB query, u64 overflow, 256 MiB wraparound, seqlock stress */
+    vka_mali_auth_clear_range((uintptr_t)pc, psz);
+    if (!vka_mali_auth_bloom_selftest_unit()) ok = 0;
+
+    vka_mali_set_auth_bloom_override(-1);
+    vka_tex_set_readback_opt_override(-1);
+    mtl_pool_del(pc);
+    munmap(pc, psz);
+    if (!ok) bad++;
+    VLOG("selftest: m6d auth-bloom: %s", ok ? "PASS" : "FAIL");
+    return bad;
+}
+
 /* M6E.2: Verify persistent dirty-tracked RO sync cache (DM_VK_MALI_UPLOAD_OPT=1) */
 static int mali_upload_opt_selftest(uint8_t *cmd) {
     if (!V.mali_staging) return 0;
@@ -1601,6 +1720,7 @@ int nxhost_vk_selftest(ANativeWindow *w, int frames) {
     bad += mali_noncoherent_selftest(cmd, base);    // PEANUTS(mali-port M6B)
     bad += mali_readback_opt_selftest(cmd);         // PEANUTS(mali-port M6C)
     bad += mali_m6d_authority_selftest(cmd, &cp);   // PEANUTS(mali-port M6D)
+    bad += mali_m6d_bloom_selftest(cmd);            // PEANUTS(mali-port P2-B)
     bad += mali_upload_opt_selftest(cmd);           // PEANUTS(mali-port M6E)
     bad += mali_arch_opt_selftest(&gp, &t, vbuf, ubo, rb + 128); // PEANUTS(mali-port M6F)
     if (VKA_ENV("DM_VK_MALI_BENCH", 0)) bad += mali_host_cached_bench();   // PEANUTS(mali-port M6B)

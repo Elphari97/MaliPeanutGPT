@@ -683,10 +683,19 @@ final class GameSettings {
     }
 
     private static void bcnDecoder(MainActivity a, Game g, Runnable done) {
+        // Decouple logical display order from persisted enum values (0=CPU, 1=GPU, 2=Auto, 3=GPU Advanced)
+        // so saved prefs, RecommendedProfiles, GameActivity, and DM_VK_MALI_BC_DECODE stay backwards-compatible.
+        int[] values = {
+            Prefs.BCN_DECODE_AUTO,
+            Prefs.BCN_DECODE_GPU_ADV,
+            Prefs.BCN_DECODE_GPU,
+            Prefs.BCN_DECODE_CPU
+        };
         String[] labels = {
-            "CPU (Default — legacy software decoder)",
+            "Auto (GPU for >= 65,536 px, CPU for smaller)",
+            "GPU Advanced (Guarded GPU decode: 256B align, limits, tail-mip safe + GPU-direct copy)",
             "GPU (Compute shader for all supported BCn)",
-            "Auto (GPU for >= 65,536 px, CPU for smaller)"
+            "CPU (Default — legacy software decoder)"
         };
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -696,7 +705,7 @@ final class GameSettings {
         for (int k = 0; k < labels.length; k++) {
             android.widget.RadioButton rb = new android.widget.RadioButton(a);
             rb.setText(labels[k]);
-            rb.setId(k + 1);
+            rb.setId(values[k] + 1);
             rg.addView(rb);
         }
         rg.check(Prefs.bcnDecoder(a, g.titleId) + 1);

@@ -1317,6 +1317,13 @@ typedef struct {
     uint8_t is_vpool;
 } mali_interval_t;
 
+static _Atomic int g_m6d_bloom_override = -1;
+void vka_mali_set_auth_bloom_override(int mode) { atomic_store_explicit(&g_m6d_bloom_override, mode, memory_order_relaxed); }
+static inline int mali_auth_bloom_on(void) {
+    if (!V.mali_staging) return 0;
+    int ov = atomic_load_explicit(&g_m6d_bloom_override, memory_order_relaxed);
+    return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_AUTH_BLOOM", 0) != 0);
+}
 static _Atomic int g_m6e_opt_override = -1;
 void vka_mali_set_upload_opt_override(int mode) { atomic_store_explicit(&g_m6e_opt_override, mode, memory_order_relaxed); }
 int vka_mali_upload_opt_on(void) {
@@ -1532,6 +1539,102 @@ static uint64_t g_gpu_auth_bytes;
 static _Atomic int g_gpu_auth_cnt;
 static pthread_mutex_t g_gpu_auth_mu = PTHREAD_MUTEX_INITIALIZER;
 
+// PEANUTS begin: P2-B seqlock-guarded 64-KiB chunk bloom filter + 16-entry wide-range table for g_gpu_auth[]
+enum {
+    MALI_AUTH_BM_BITS = 4096,
+    MALI_AUTH_BM_WORDS = MALI_AUTH_BM_BITS / 64,
+    MALI_AUTH_WIDE_MAX = 16,
+    MALI_AUTH_WIDE_BYTES = 4u << 20
+};
+typedef struct {
+    _Atomic uint64_t seq;   /* even = stable, odd = writer updating under g_gpu_auth_mu */
+    _Atomic uint64_t bm[MALI_AUTH_BM_WORDS];
+    _Atomic uint64_t wlo[MALI_AUTH_WIDE_MAX];
+    _Atomic uint64_t whi[MALI_AUTH_WIDE_MAX];
+    _Atomic int nwide;
+    _Atomic int ovf;
+} mali_auth_bloom_t;
+static mali_auth_bloom_t g_gpu_auth_bloom;
+
+static inline void mali_auth_bloom_begin_write_locked(void) {
+    uint64_t s = atomic_load_explicit(&g_gpu_auth_bloom.seq, memory_order_relaxed);
+    atomic_store_explicit(&g_gpu_auth_bloom.seq, s + 1, memory_order_relaxed);
+    atomic_thread_fence(memory_order_release);
+}
+static inline void mali_auth_bloom_end_write_locked(void) {
+    uint64_t s = atomic_load_explicit(&g_gpu_auth_bloom.seq, memory_order_relaxed);
+    atomic_store_explicit(&g_gpu_auth_bloom.seq, s + 1, memory_order_release);
+}
+static void mali_auth_bloom_add_entry_locked(uint64_t lo, uint64_t hi) {
+    if (hi <= lo) return;
+    if (hi - lo <= MALI_AUTH_WIDE_BYTES) {
+        uint64_t c0 = lo >> 16, c1 = (hi - 1) >> 16;
+        for (uint64_t c = c0; c <= c1; c++) {
+            unsigned b = (unsigned)(c & (MALI_AUTH_BM_BITS - 1));
+            uint64_t w = atomic_load_explicit(&g_gpu_auth_bloom.bm[b >> 6], memory_order_relaxed) | (1ull << (b & 63));
+            atomic_store_explicit(&g_gpu_auth_bloom.bm[b >> 6], w, memory_order_relaxed);
+        }
+    } else {
+        int nw = atomic_load_explicit(&g_gpu_auth_bloom.nwide, memory_order_relaxed);
+        for (int i = 0; i < nw; i++) {
+            uint64_t wlo = atomic_load_explicit(&g_gpu_auth_bloom.wlo[i], memory_order_relaxed);
+            uint64_t whi = atomic_load_explicit(&g_gpu_auth_bloom.whi[i], memory_order_relaxed);
+            if (wlo <= hi && lo <= whi) {
+                if (lo < wlo) atomic_store_explicit(&g_gpu_auth_bloom.wlo[i], lo, memory_order_relaxed);
+                if (hi > whi) atomic_store_explicit(&g_gpu_auth_bloom.whi[i], hi, memory_order_relaxed);
+                return;
+            }
+        }
+        if (nw < MALI_AUTH_WIDE_MAX) {
+            atomic_store_explicit(&g_gpu_auth_bloom.wlo[nw], lo, memory_order_relaxed);
+            atomic_store_explicit(&g_gpu_auth_bloom.whi[nw], hi, memory_order_relaxed);
+            atomic_store_explicit(&g_gpu_auth_bloom.nwide, nw + 1, memory_order_relaxed);
+        } else {
+            atomic_store_explicit(&g_gpu_auth_bloom.ovf, 1, memory_order_relaxed);
+        }
+    }
+}
+static void mali_auth_bloom_rebuild_locked(void) {
+    mali_auth_bloom_begin_write_locked();
+    for (int i = 0; i < MALI_AUTH_BM_WORDS; i++)
+        atomic_store_explicit(&g_gpu_auth_bloom.bm[i], 0, memory_order_relaxed);
+    atomic_store_explicit(&g_gpu_auth_bloom.nwide, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_gpu_auth_bloom.ovf, 0, memory_order_relaxed);
+    for (int i = 0; i < g_gpu_auth_n; i++)
+        mali_auth_bloom_add_entry_locked(g_gpu_auth[i].lo, g_gpu_auth[i].hi);
+    mali_auth_bloom_end_write_locked();
+}
+static int mali_auth_bloom_may_hit(uint64_t addr, uint64_t size) {
+    if (!size || size > MALI_AUTH_WIDE_BYTES || addr > UINT64_MAX - size) return 1;
+    uint64_t s0 = atomic_load_explicit(&g_gpu_auth_bloom.seq, memory_order_acquire);
+    if (s0 & 1u) return 1;
+    if (atomic_load_explicit(&g_gpu_auth_bloom.ovf, memory_order_relaxed)) return 1;
+    uint64_t end = addr + size;
+    int nw = atomic_load_explicit(&g_gpu_auth_bloom.nwide, memory_order_relaxed);
+    if (nw < 0 || nw > MALI_AUTH_WIDE_MAX) return 1;
+    for (int i = 0; i < nw; i++) {
+        uint64_t wlo = atomic_load_explicit(&g_gpu_auth_bloom.wlo[i], memory_order_relaxed);
+        uint64_t whi = atomic_load_explicit(&g_gpu_auth_bloom.whi[i], memory_order_relaxed);
+        if (wlo < end && addr < whi) return 1;
+    }
+    uint64_t c0 = addr >> 16, c1 = (end - 1) >> 16;
+    for (uint64_t c = c0; c <= c1; c++) {
+        unsigned b = (unsigned)(c & (MALI_AUTH_BM_BITS - 1));
+        if (atomic_load_explicit(&g_gpu_auth_bloom.bm[b >> 6], memory_order_relaxed) & (1ull << (b & 63)))
+            return 1;
+    }
+    atomic_thread_fence(memory_order_acquire);
+    uint64_t s1 = atomic_load_explicit(&g_gpu_auth_bloom.seq, memory_order_relaxed);
+    if (s0 != s1) return 1;
+    return 0;
+}
+int vka_mali_auth_bloom_probe(uint64_t addr, uint64_t size, int *out_nwide, int *out_ovf) {
+    if (out_nwide) *out_nwide = atomic_load_explicit(&g_gpu_auth_bloom.nwide, memory_order_acquire);
+    if (out_ovf) *out_ovf = atomic_load_explicit(&g_gpu_auth_bloom.ovf, memory_order_acquire);
+    return mali_auth_bloom_may_hit(addr, size);
+}
+// PEANUTS end
+
 static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_iv_t *out, int max_out, int *alias_fb) {
     if (!size || !out || max_out <= 0) return 0;
     uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
@@ -1580,7 +1683,8 @@ static void mali_auth_insert_one(uint64_t lo, uint64_t hi) {
             g_gpu_auth_bytes -= (evict_hi - evict_lo);
             g_gpu_auth_n--;
             if (g_gpu_auth_n > 0) memmove(&g_gpu_auth[0], &g_gpu_auth[1], (size_t)g_gpu_auth_n * sizeof *g_gpu_auth);
-            atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_relaxed);
+            mali_auth_bloom_rebuild_locked();
+            atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_release);
             atomic_store_explicit(&g_m5b_diag.auth_gpu_ranges, (uint64_t)g_gpu_auth_n, memory_order_relaxed);
             atomic_store_explicit(&g_m5b_diag.auth_gpu_bytes, g_gpu_auth_bytes, memory_order_relaxed);
             pthread_mutex_unlock(&g_gpu_auth_mu);
@@ -1600,7 +1704,16 @@ static void mali_auth_insert_one(uint64_t lo, uint64_t hi) {
         g_gpu_auth[first] = (mali_auth_iv_t){mlo, mhi};
         g_gpu_auth_n += delta;
         g_gpu_auth_bytes = g_gpu_auth_bytes - old_bytes + (mhi - mlo);
-        atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_relaxed);
+        if (mhi - mlo > MALI_AUTH_WIDE_BYTES &&
+            atomic_load_explicit(&g_gpu_auth_bloom.nwide, memory_order_relaxed) >= MALI_AUTH_WIDE_MAX &&
+            !atomic_load_explicit(&g_gpu_auth_bloom.ovf, memory_order_relaxed)) {
+            mali_auth_bloom_rebuild_locked();
+        } else {
+            mali_auth_bloom_begin_write_locked();
+            mali_auth_bloom_add_entry_locked(mlo, mhi);
+            mali_auth_bloom_end_write_locked();
+        }
+        atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_release);
         atomic_store_explicit(&g_m5b_diag.auth_gpu_ranges, (uint64_t)g_gpu_auth_n, memory_order_relaxed);
         atomic_store_explicit(&g_m5b_diag.auth_gpu_bytes, g_gpu_auth_bytes, memory_order_relaxed);
         uint64_t pr = atomic_load_explicit(&g_m5b_diag.auth_peak_ranges, memory_order_relaxed);
@@ -1614,7 +1727,7 @@ static void mali_auth_insert_one(uint64_t lo, uint64_t hi) {
 }
 
 static void mali_auth_clear_one(uint64_t lo, uint64_t hi) {
-    if (hi <= lo || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) return;
+    if (hi <= lo || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_acquire)) return;
     pthread_mutex_lock(&g_gpu_auth_mu);
     if (!g_gpu_auth_n) { pthread_mutex_unlock(&g_gpu_auth_mu); return; }
     int l = 0, r = g_gpu_auth_n;
@@ -1655,7 +1768,8 @@ static void mali_auth_clear_one(uint64_t lo, uint64_t hi) {
     if (has_right) { g_gpu_auth[pos++] = right_iv; new_bytes += right_iv.hi - right_iv.lo; }
     g_gpu_auth_n += delta;
     g_gpu_auth_bytes = g_gpu_auth_bytes - old_bytes + new_bytes;
-    atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_relaxed);
+    mali_auth_bloom_rebuild_locked();
+    atomic_store_explicit(&g_gpu_auth_cnt, g_gpu_auth_n, memory_order_release);
     atomic_store_explicit(&g_m5b_diag.auth_gpu_ranges, (uint64_t)g_gpu_auth_n, memory_order_relaxed);
     atomic_store_explicit(&g_m5b_diag.auth_gpu_bytes, g_gpu_auth_bytes, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_m5b_diag.auth_transitions, 1, memory_order_relaxed);
@@ -1674,8 +1788,10 @@ void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size) {
 }
 
 void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) return;
+    if (!V.mali_staging || !size || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_acquire)) return;
     vka_mali_ft_rec(M6DF_FT_CLEAR_AUTH, 0, addr, size);
+    if (mali_auth_bloom_on() && addr <= UINT64_MAX - size && vka_addr(addr, size, NULL, NULL, NULL) &&
+        !mali_auth_bloom_may_hit(addr, size)) return;
     uint64_t t0 = now_ns();
     mali_auth_iv_t sp[16]; int afb = 0;
     int n = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
@@ -1685,8 +1801,10 @@ void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
 }
 
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) return;
+    if (!V.mali_staging || !size || !atomic_load_explicit(&g_gpu_auth_cnt, memory_order_acquire)) return;
     vka_mali_ft_rec(M6DF_FT_RECONCILE, 0, addr, size);
+    if (mali_auth_bloom_on() && addr <= UINT64_MAX - size && vka_addr(addr, size, NULL, NULL, NULL) &&
+        !mali_auth_bloom_may_hit(addr, size)) return;
     uint64_t t0 = now_ns();
     mali_auth_iv_t sp[16]; int afb = 0;
     int nsp = mali_auth_resolve_spans(addr, size, sp, 16, &afb);
@@ -1710,9 +1828,13 @@ void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
 
 static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu);
 
-static void mali_sync_ro_subtract_gpu_auth(uint64_t addr, uint64_t size) {
+static void mali_sync_ro_subtract_gpu_auth(uint64_t addr, uint64_t size, int known_phys) {
     if (!size) return;
-    if (!atomic_load_explicit(&g_gpu_auth_cnt, memory_order_relaxed)) {
+    if (!atomic_load_explicit(&g_gpu_auth_cnt, memory_order_acquire)) {
+        mali_sync_dir(addr, size, 1);
+        return;
+    }
+    if (known_phys && mali_auth_bloom_on() && !mali_auth_bloom_may_hit(addr, size)) {
         mali_sync_dir(addr, size, 1);
         return;
     }
@@ -1765,6 +1887,144 @@ static void mali_sync_ro_subtract_gpu_auth(uint64_t addr, uint64_t size) {
     if (avoided) atomic_fetch_add_explicit(&g_m5b_diag.auth_upload_bytes_avoided, avoided, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_m5b_diag.auth_cpu_ns, now_ns() - t0, memory_order_relaxed);
     for (int i = 0; i < nup; i++) mali_sync_dir(up[i].lo, up[i].hi - up[i].lo, 1);
+}
+
+typedef struct {
+    uint64_t base;
+    _Atomic int stop;
+} mali_auth_bloom_thr_t;
+
+static void *mali_auth_bloom_stress_writer(void *arg) {
+    mali_auth_bloom_thr_t *ctx = (mali_auth_bloom_thr_t *)arg;
+    for (int i = 0; i < 4000 && !atomic_load_explicit(&ctx->stop, memory_order_relaxed); i++) {
+        uint64_t off = (uint64_t)(i & 15) * 131072ull;
+        mali_auth_insert_one(ctx->base + off, ctx->base + off + 4096ull);
+        mali_auth_clear_one(ctx->base + off, ctx->base + off + 4096ull);
+    }
+    atomic_store_explicit(&ctx->stop, 1, memory_order_release);
+    return NULL;
+}
+
+int vka_mali_auth_bloom_selftest_unit(void) {
+    int ok = 1;
+    uint64_t k_base = 0x700000000000ull;       /* synthetic high physical address outside real pools */
+    const uint64_t k_wide = (5u << 20);        /* 5 MiB (> 4 MiB wide threshold) */
+    const uint64_t k_step = (8u << 20);        /* 8 MiB spacing -> 3 MiB disjoint gaps */
+    int nw0 = 0, ovf0 = 0, nw = 0, ovf = 0;
+    /* Pick a k_base whose gap/adjacent test chunks do not alias any pre-existing selftest bitmap bits */
+    for (int tries = 0; tries < 64; tries++) {
+        if (!vka_mali_auth_bloom_probe(k_base + k_wide, 4096, &nw0, &ovf0) &&
+            !vka_mali_auth_bloom_probe(k_base + k_wide + 65536, 4096, NULL, NULL) &&
+            !vka_mali_auth_bloom_probe(k_base + (1ull << 24) + 65536, 4096, NULL, NULL))
+            break;
+        k_base += 65536ull;
+    }
+    if (nw0 != 0 || ovf0 != 0) {
+        VLOG("selftest: m6d bloom pre-state unexpected (nw0=%d ovf0=%d)", nw0, ovf0);
+        return 0;
+    }
+
+    /* 1. 16 disjoint >4 MiB wide ranges fill wide table without ovf */
+    for (int i = 0; i < MALI_AUTH_WIDE_MAX; i++) {
+        uint64_t lo = k_base + (uint64_t)i * k_step;
+        mali_auth_insert_one(lo, lo + k_wide);
+    }
+    if (!vka_mali_auth_bloom_probe(k_base + 4096, 4096, &nw, &ovf) || nw != MALI_AUTH_WIDE_MAX || ovf != 0) {
+        VLOG("selftest: m6d bloom wide-16 hit FAIL (nw=%d ovf=%d)", nw, ovf);
+        ok = 0;
+    }
+    if (vka_mali_auth_bloom_probe(k_base + k_wide + 65536, 4096, NULL, NULL) != 0) {
+        VLOG("selftest: m6d bloom wide-16 gap miss FAIL");
+        ok = 0;
+    }
+    /* Adjacent half-open endpoint [lo+k_wide, lo+k_wide+4096) must not overlap [lo, lo+k_wide) */
+    if (vka_mali_auth_bloom_probe(k_base + k_wide, 4096, NULL, NULL) != 0) {
+        VLOG("selftest: m6d bloom wide-16 half-open boundary FAIL");
+        ok = 0;
+    }
+
+    /* 2. Coalescing overlap onto existing wide range must NOT trigger ovf */
+    mali_auth_insert_one(k_base + k_wide - 4096, k_base + k_wide + 4096);
+    vka_mali_auth_bloom_probe(k_base + k_wide, 4096, &nw, &ovf);
+    if (nw != MALI_AUTH_WIDE_MAX || ovf != 0 || !vka_mali_auth_bloom_probe(k_base + k_wide, 4096, NULL, NULL)) {
+        VLOG("selftest: m6d bloom wide coalesce FAIL (nw=%d ovf=%d)", nw, ovf);
+        ok = 0;
+    }
+
+    /* 3. 17th disjoint wide range triggers ovf=1 -> conservative may_hit everywhere */
+    uint64_t lo16 = k_base + (uint64_t)MALI_AUTH_WIDE_MAX * k_step;
+    mali_auth_insert_one(lo16, lo16 + k_wide);
+    int hit_gap = vka_mali_auth_bloom_probe(k_base + k_wide + 65536, 4096, &nw, &ovf);
+    if (ovf != 1 || hit_gap != 1) {
+        VLOG("selftest: m6d bloom wide-17 ovf FAIL (hit=%d nw=%d ovf=%d)", hit_gap, nw, ovf);
+        ok = 0;
+    }
+
+    /* 4. Clearing the 17th wide range rebuilds and recovers ovf=0 */
+    mali_auth_clear_one(lo16, lo16 + k_wide);
+    int miss_gap = vka_mali_auth_bloom_probe(k_base + k_wide + 65536, 4096, &nw, &ovf);
+    if (ovf != 0 || nw != MALI_AUTH_WIDE_MAX || miss_gap != 0) {
+        VLOG("selftest: m6d bloom wide-17 recover FAIL (miss=%d nw=%d ovf=%d)", miss_gap, nw, ovf);
+        ok = 0;
+    }
+
+    /* Clear all 16 wide ranges */
+    mali_auth_clear_one(k_base, k_base + (uint64_t)(MALI_AUTH_WIDE_MAX + 1) * k_step);
+    vka_mali_auth_bloom_probe(k_base, 4096, &nw, &ovf);
+    if (nw != 0 || ovf != 0) {
+        VLOG("selftest: m6d bloom wide clear FAIL (nw=%d ovf=%d)", nw, ovf);
+        ok = 0;
+    }
+
+    /* 5. Query > 4 MiB and UINT64_MAX overflow guard -> conservative may_hit=1 */
+    if (!vka_mali_auth_bloom_probe(k_base, MALI_AUTH_WIDE_BYTES + 1, NULL, NULL)) {
+        VLOG("selftest: m6d bloom query>4MiB FAIL");
+        ok = 0;
+    }
+    if (!vka_mali_auth_bloom_probe(UINT64_MAX - 16, 64, NULL, NULL)) {
+        VLOG("selftest: m6d bloom u64-overflow FAIL");
+        ok = 0;
+    }
+
+    /* 6. 256 MiB bitmap alias wraparound -> safe false positive (may_hit=1) */
+    uint64_t small_a = k_base + (1ull << 24);
+    mali_auth_insert_one(small_a, small_a + 4096);
+    if (!vka_mali_auth_bloom_probe(small_a + ((uint64_t)MALI_AUTH_BM_BITS << 16), 4096, NULL, NULL)) {
+        VLOG("selftest: m6d bloom 256MiB wraparound FAIL");
+        ok = 0;
+    }
+    if (vka_mali_auth_bloom_probe(small_a + 65536, 4096, NULL, NULL) != 0) {
+        VLOG("selftest: m6d bloom adjacent chunk miss FAIL");
+        ok = 0;
+    }
+
+    /* 7. Multi-threaded seqlock stress: concurrent rebuilds must NEVER cause a false negative on permanent range B */
+    uint64_t perm_b = k_base + (2ull << 24);
+    mali_auth_insert_one(perm_b, perm_b + 4096);
+    mali_auth_bloom_thr_t ctx = { .base = k_base + (3ull << 24) };
+    atomic_init(&ctx.stop, 0);
+    pthread_t th;
+    if (pthread_create(&th, NULL, mali_auth_bloom_stress_writer, &ctx) == 0) {
+        int fn = 0;
+        while (!atomic_load_explicit(&ctx.stop, memory_order_acquire)) {
+            if (!mali_auth_bloom_may_hit(perm_b, 4096)) { fn = 1; break; }
+        }
+        atomic_store_explicit(&ctx.stop, 1, memory_order_relaxed);
+        pthread_join(th, NULL);
+        if (fn) {
+            VLOG("selftest: m6d bloom seqlock concurrent false-negative FAIL");
+            ok = 0;
+        }
+    } else {
+        VLOG("selftest: m6d bloom pthread_create FAIL");
+        ok = 0;
+    }
+
+    /* Clean up synthetic intervals */
+    mali_auth_clear_one(small_a, small_a + 4096);
+    mali_auth_clear_one(perm_b, perm_b + 4096);
+    mali_auth_clear_one(ctx.base, ctx.base + 16ull * 131072ull + 4096ull);
+    return ok;
 }
 
 uint32_t vka_mali_iv_gen(void) { return atomic_load_explicit(&g_mali_iv_gen, memory_order_relaxed); }
@@ -2029,7 +2289,8 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
 
 void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
-    mali_sync_ro_subtract_gpu_auth(addr, size);
+    int known_phys = (mali_auth_bloom_on() && addr <= UINT64_MAX - size && vka_addr(addr, size, NULL, NULL, NULL)) ? 1 : 0;
+    mali_sync_ro_subtract_gpu_auth(addr, size, known_phys);
 }
 
 static void mali_iv_insert_locked(uint64_t lo, uint64_t hi, uint64_t stamp, uint64_t vgen, const void *span, uint8_t is_vpool) {
@@ -2174,7 +2435,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
         }
 
         for (int g = 0; g < ngaps; g++)
-            mali_sync_ro_subtract_gpu_auth(gaps_lo[g], gaps_hi[g] - gaps_lo[g]);
+            mali_sync_ro_subtract_gpu_auth(gaps_lo[g], gaps_hi[g] - gaps_lo[g], !is_vp);
 
         pthread_mutex_lock(&g_mali_cache_mu);
         if (gen_before == atomic_load_explicit(&g_mali_iv_gen, memory_order_relaxed))
@@ -2202,7 +2463,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
     pthread_mutex_unlock(&g_mali_cache_mu);
     atomic_fetch_add_explicit(&g_m5b_diag.sync_cache_misses, 1, memory_order_relaxed);
 
-    mali_sync_ro_subtract_gpu_auth(addr, size);
+    mali_sync_ro_subtract_gpu_auth(addr, size, 0);
 
     pthread_rwlock_rdlock(&g_rw);
     int si = sg_find((uintptr_t)addr);

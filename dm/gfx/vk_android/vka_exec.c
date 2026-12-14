@@ -1404,6 +1404,136 @@ static void flush_wait_cb(void) {
     part_begin(&pa);
     vka_draw_cb_switch(g_cb);
 }
+typedef struct { VkBuffer b; VkDeviceSize o, len, dst_off; } cbt_chunk_t;
+
+// GPU-direct BCn decode for copy_bt(to_tex=1): binds the shadow/placed VkBuffer directly (or bounces via
+// GPU vkCmdCopyBuffer when offset-unaligned or split across placed/virtual-pool chunks), avoiding CPU readback waits.
+// Returns 1 when decoded on GPU into *s_dec_out (with *used_gpu_dec_out = 1), 0 for atomic no-side-effect fallback.
+static int copy_bt_gpu_direct(vka_img *im, const p_copy_b2t *c, int nz, size_t row, size_t rows, size_t img,
+                              uint64_t span, int native_bw, int native_bpb, size_t dec_span,
+                              size_t packed_pitch, size_t packed_total,
+                              vka_span *s_dec_out, int *used_gpu_dec_out) {
+    int cbt_def = (VKA_ENV("DM_VK_MALI_BC_DECODE", 0) == 3) ? 1 : 0;
+    if (!V.mali_staging || !VKA_ENV("DM_VK_MALI_CBT_DIRECT", cbt_def)) return 0;
+    if (row < packed_pitch || (nz > 1 && (img % row != 0 || img < row * rows))) return 0;
+    size_t row_blocks_sz = row / (size_t)native_bpb;
+    size_t slice_rows_sz = (nz == 1) ? rows : (img / row);
+    if (!row_blocks_sz || row_blocks_sz > INT32_MAX / 4u || !slice_rows_sz || slice_rows_sz > INT32_MAX / 4u) return 0;
+
+    uint32_t gx = ((uint32_t)c->r.width + 7u) / 8u, gy = ((uint32_t)c->r.height + 7u) / 8u;
+    uint32_t limx = V.props.limits.maxComputeWorkGroupCount[0];
+    uint32_t limy = V.props.limits.maxComputeWorkGroupCount[1];
+    uint32_t limz = V.props.limits.maxComputeWorkGroupCount[2];
+    if ((limx && gx > limx) || (limy && gy > limy) || (limz && (uint32_t)nz > limz)) return 0;
+    if (V.sb_range && ((VkDeviceSize)span > V.sb_range || (VkDeviceSize)dec_span > V.sb_range)) return 0;
+    if (!vka_bc_gpu_init()) return 0;
+
+    VkDeviceSize align = vka_mali_bc_scratch_align();
+    VkBuffer src_b = VK_NULL_HANDLE;
+    VkDeviceSize src_o = 0;
+    int contig = vka_gpu_addr(c->src, span, &src_b, &src_o);
+    int aligned_direct = contig && (src_o % align == 0);
+
+    cbt_chunk_t inline_chunks[64];
+    cbt_chunk_t *chunks = inline_chunks;
+    int nchunks = 0, chunk_cap = 64;
+    if (!aligned_direct) {
+        if (contig) {
+            chunks[nchunks++] = (cbt_chunk_t){src_b, src_o, (VkDeviceSize)span, 0};
+        } else {
+            uint64_t done = 0;
+            while (done < span) {
+                VkBuffer cb = VK_NULL_HANDLE;
+                VkDeviceSize co = 0;
+                uint64_t k = vka_gpu_addr_run(c->src + done, span - done, &cb, &co);
+                if (!k) {
+                    if (chunks != inline_chunks) free(chunks);
+                    return 0;
+                }
+                if (nchunks == chunk_cap) {
+                    int ncap = chunk_cap * 2;
+                    cbt_chunk_t *nc = (chunks == inline_chunks)
+                        ? malloc((size_t)ncap * sizeof *nc)
+                        : realloc(chunks, (size_t)ncap * sizeof *nc);
+                    if (!nc) {
+                        if (chunks != inline_chunks) free(chunks);
+                        return 0;
+                    }
+                    if (chunks == inline_chunks) memcpy(nc, inline_chunks, (size_t)nchunks * sizeof *nc);
+                    chunks = nc;
+                    chunk_cap = ncap;
+                }
+                chunks[nchunks++] = (cbt_chunk_t){cb, co, (VkDeviceSize)k, (VkDeviceSize)done};
+                done += k;
+            }
+        }
+    }
+
+    vka_span s_in = {0}, s_dec = {0};
+    if (!aligned_direct && !vka_scratch((VkDeviceSize)span, align, &s_in)) {
+        if (chunks != inline_chunks) free(chunks);
+        vka_bc_prof_fb(4); // scratch_fail
+        return 0;
+    }
+    if (!vka_scratch((VkDeviceSize)dec_span, align, &s_dec)) {
+        if (chunks != inline_chunks) free(chunks);
+        vka_bc_prof_fb(4); // scratch_fail
+        return 0;
+    }
+
+    uint64_t sync_t0 = now_ns();
+    vka_tex_gw_sync_cpu_to_gpu_src(c->src, span, 1, M6E_SRC_EXEC_COPY);
+    uint64_t sync_ns = now_ns() - sync_t0;
+
+    if (!aligned_direct) {
+        for (int i = 0; i < nchunks; i++) {
+            VkBufferCopy bc = {chunks[i].o, s_in.off + chunks[i].dst_off, chunks[i].len};
+            vk.vkCmdCopyBuffer(g_cb, chunks[i].b, s_in.buf, 1, &bc);
+        }
+        VkMemoryBarrier t2c = {
+            VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+            .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+        };
+        vk.vkCmdPipelineBarrier(g_cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                0, 1, &t2c, 0, NULL, 0, NULL);
+        if (chunks != inline_chunks) free(chunks);
+    }
+
+    uint64_t gpu_t0 = now_ns();
+    if (!vka_bc_gpu_dispatch(g_cb, im->d.format,
+                             aligned_direct ? src_b : s_in.buf,
+                             aligned_direct ? src_o : s_in.off,
+                             (VkDeviceSize)span,
+                             s_dec.buf, s_dec.off, (VkDeviceSize)dec_span,
+                             (uint32_t)c->r.width, (uint32_t)c->r.height, (uint32_t)nz,
+                             (uint32_t)row_blocks_sz, (uint32_t)slice_rows_sz)) {
+        vka_bc_prof_fb(5); // dispatch_fail
+        return 0;
+    }
+    uint64_t gpu_rec_ns = now_ns() - gpu_t0;
+    uint64_t temp_bytes = (uint64_t)dec_span + (aligned_direct ? 0ull : (uint64_t)span);
+    vka_bc_prof_gpu_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format,
+                         (uint32_t)c->r.width, (uint32_t)c->r.height,
+                         packed_total, dec_span, gpu_rec_ns, sync_ns, temp_bytes, 1);
+    if (aligned_direct) {
+        static _Atomic int logged_dir;
+        if (!atomic_exchange(&logged_dir, 1))
+            VLOG("P1 cbt-direct: zero-copy SSBO decode active serial=%llu %ux%u fmt=%#x off=%#llx",
+                 (unsigned long long)im->serial, c->r.width, c->r.height, im->d.format, (unsigned long long)src_o);
+    } else {
+        static _Atomic int logged_bnc;
+        if (!atomic_exchange(&logged_bnc, 1))
+            VLOG("P1 cbt-direct: GPU bounce/gather decode active serial=%llu %ux%u fmt=%#x chunks=%d contig=%d",
+                 (unsigned long long)im->serial, c->r.width, c->r.height, im->d.format, nchunks, contig);
+    }
+    *s_dec_out = s_dec;
+    *used_gpu_dec_out = 1;
+    (void)native_bw;
+    return 1;
+}
+
 // Buffer ↔ texture: c->src is the buffer's guest address. Rows are SetCopyRowStride bytes apart (tightly packed without it), layers / slices SetCopyImageStride
 static void copy_bt(const p_copy_b2t *c, int to_tex) {
     g_part_info[g_cur_slot][g_cur_part < NCHUNK + 1 ? g_cur_part : NCHUNK].copies++;
@@ -1435,42 +1565,6 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             VRED_ONCE("CopyTextureToBuffer from Mali software-decoded BCn texture not supported; skipped");
             return;
         }
-        if (V.mali_staging && vka_tex_gw_since(c->src, span, 0)) {
-            uint64_t rwt0 = now_ns();
-            if (VKA_ENV("DM_VK_MALI_BATCH_READBACK", 1)) {
-                int need_flush = 0; uint64_t wait_fence = 0;
-                if (vka_tex_gw_pending_fence(c->src, span, g_readback_safe_seq, &need_flush, &wait_fence)) {
-                    if (need_flush) flush_wait_cb();
-                    else if (wait_fence) vka_wait_done(wait_fence, vka_hang_ns());
-                }
-            } else if (vka_tex_gw_since(c->src, span, g_readback_safe_seq)) {
-                flush_wait_cb();
-            }
-            vka_tex_gw_sync_done(vka_done());
-            uint64_t b0 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
-            vka_mali_sync_from_gpu(c->src, span);
-            uint64_t b1 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
-            atomic_fetch_add_explicit(&g_m5b_diag.rb_copy_bt_calls, 1, memory_order_relaxed);
-            if (b1 > b0) atomic_fetch_add_explicit(&g_m5b_diag.rb_copy_bt_bytes, b1 - b0, memory_order_relaxed);
-            atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
-            atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);
-        }
-        uint64_t bc_rb_t0 = now_ns();
-        uint8_t *bc_src = malloc(span);
-        if (!bc_src) return;
-        /* Mali staging: clamp guest memcpy to the placed segment's boundary to avoid reading past the pool's guard page.
-         * vka_addr_run returns how many bytes from c->src are inside the placed segment (at most span).
-         * If the full span is placed, cpu_read succeeds and we are done.  When only part of it is placed
-         * (address near the end of the pool), copy the available bytes and zero-fill the rest so the BCn
-         * decoder always receives a fully-initialised buffer of exactly `span` bytes. */
-        if (!vka_cpu_read(c->src, bc_src, span)) {
-            VkBuffer _b; VkDeviceSize _o;
-            uint64_t safe = vka_addr_run(c->src, span, &_b, &_o);
-            if (safe > 0) memcpy(bc_src, (const void *)(uintptr_t)c->src, (size_t)safe);
-            if (safe < span) memset(bc_src + safe, 0, span - (size_t)safe);
-        }
-        uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
-
         uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(im->d.format);
         size_t dec_span = (size_t)c->r.width * c->r.height * dst_bpp * (size_t)nz;
         uint32_t grid_w = (c->r.width + native_bw - 1) / native_bw;
@@ -1480,84 +1574,132 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
 
         int fb_reason = 0;
         int want_gpu = vka_bc_gpu_want(im, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height, &fb_reason);
+        int cbt_gpu_eligible = want_gpu;
+        if (!cbt_gpu_eligible && V.mali_staging && VKA_ENV("DM_VK_MALI_BC_DECODE", 0) == 3 &&
+            fb_reason == 3 && vka_tex_gw_since(c->src, span, 0)) {
+            /* BCn=3 (GPU Advanced): allow GPU-written copy_bt regions below min_px/16px to use
+             * copy_bt_gpu_direct() instead of stalling on synchronous CPU readback_wait; format,
+             * SNORM, stride/slice, sb_range, workgroup, and >=256B align guardrails still apply. */
+            cbt_gpu_eligible = 1;
+        }
         vka_span s_in = {0}, s_dec = {0};
         int use_gpu = 0, used_gpu_dec = 0;
-        if (want_gpu) {
-            VkDeviceSize align = V.sb_align ? V.sb_align : 256;
-            if (vka_scratch(packed_total, align, &s_in) && vka_scratch(dec_span, align, &s_dec)) {
-                use_gpu = 1;
-            } else {
-                vka_bc_prof_fb(4); // scratch_fail
+        int direct_done = cbt_gpu_eligible && copy_bt_gpu_direct(im, c, nz, row, rows, img, span, native_bw, native_bpb,
+                                                                 dec_span, packed_pitch, packed_total, &s_dec, &used_gpu_dec);
+        if (!direct_done) {
+            if (V.mali_staging && vka_tex_gw_since(c->src, span, 0)) {
+                uint64_t rwt0 = now_ns();
+                if (VKA_ENV("DM_VK_MALI_BATCH_READBACK", 1)) {
+                    int need_flush = 0; uint64_t wait_fence = 0;
+                    if (vka_tex_gw_pending_fence(c->src, span, g_readback_safe_seq, &need_flush, &wait_fence)) {
+                        if (need_flush) flush_wait_cb();
+                        else if (wait_fence) vka_wait_done(wait_fence, vka_hang_ns());
+                    }
+                } else if (vka_tex_gw_since(c->src, span, g_readback_safe_seq)) {
+                    flush_wait_cb();
+                }
+                vka_tex_gw_sync_done(vka_done());
+                uint64_t b0 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
+                vka_mali_sync_from_gpu(c->src, span);
+                uint64_t b1 = atomic_load_explicit(&g_m5b_diag.bytes_from_gpu, memory_order_relaxed);
+                atomic_fetch_add_explicit(&g_m5b_diag.rb_copy_bt_calls, 1, memory_order_relaxed);
+                if (b1 > b0) atomic_fetch_add_explicit(&g_m5b_diag.rb_copy_bt_bytes, b1 - b0, memory_order_relaxed);
+                atomic_fetch_add_explicit(&g_m5b_diag.readback_waits, 1, memory_order_relaxed);
+                atomic_fetch_add_explicit(&g_m5b_diag.readback_wait_ns, now_ns() - rwt0, memory_order_relaxed);
             }
-        } else if (fb_reason > 0) {
-            vka_bc_prof_fb(fb_reason);
-        }
+            uint64_t bc_rb_t0 = now_ns();
+            uint8_t *bc_src = malloc(span);
+            if (!bc_src) return;
+            /* Mali staging: clamp guest memcpy to the placed segment's boundary to avoid reading past the pool's guard page.
+             * vka_addr_run returns how many bytes from c->src are inside the placed segment (at most span).
+             * If the full span is placed, cpu_read succeeds and we are done.  When only part of it is placed
+             * (address near the end of the pool), copy the available bytes and zero-fill the rest so the BCn
+             * decoder always receives a fully-initialised buffer of exactly `span` bytes. */
+            if (!vka_cpu_read(c->src, bc_src, span)) {
+                VkBuffer _b; VkDeviceSize _o;
+                uint64_t safe = vka_addr_run(c->src, span, &_b, &_o);
+                if (safe > 0) memcpy(bc_src, (const void *)(uintptr_t)c->src, (size_t)safe);
+                if (safe < span) memset(bc_src + safe, 0, span - (size_t)safe);
+            }
+            uint64_t bc_rb_ns = now_ns() - bc_rb_t0;
 
-        if (use_gpu) {
-            for (int z = 0; z < nz; z++) {
-                const uint8_t *slice_src = bc_src + (size_t)z * img;
-                uint8_t *in_slice = s_in.ptr + (size_t)z * packed_slice;
-                if (row == packed_pitch) {
-                    memcpy(in_slice, slice_src, packed_slice);
+            if (want_gpu) {
+                VkDeviceSize align = vka_mali_bc_scratch_align();
+                if (vka_scratch(packed_total, align, &s_in) && vka_scratch(dec_span, align, &s_dec)) {
+                    use_gpu = 1;
                 } else {
-                    for (size_t y = 0; y < rows; y++) {
-                        memcpy(in_slice + y * packed_pitch, slice_src + y * row, packed_pitch);
+                    vka_bc_prof_fb(4); // scratch_fail
+                }
+            } else if (fb_reason > 0) {
+                vka_bc_prof_fb(fb_reason);
+            }
+
+            if (use_gpu) {
+                for (int z = 0; z < nz; z++) {
+                    const uint8_t *slice_src = bc_src + (size_t)z * img;
+                    uint8_t *in_slice = s_in.ptr + (size_t)z * packed_slice;
+                    if (row == packed_pitch) {
+                        memcpy(in_slice, slice_src, packed_slice);
+                    } else {
+                        for (size_t y = 0; y < rows; y++) {
+                            memcpy(in_slice + y * packed_pitch, slice_src + y * row, packed_pitch);
+                        }
                     }
                 }
-            }
-            free(bc_src);
+                free(bc_src);
 
-            int decoded_on_gpu = 0;
-            uint64_t gpu_t0 = now_ns();
-            if (vka_bc_gpu_dispatch(g_cb, im->d.format, s_in.buf, s_in.off, packed_total,
-                                    s_dec.buf, s_dec.off, dec_span,
-                                    (uint32_t)c->r.width, (uint32_t)c->r.height, (uint32_t)nz,
-                                    grid_w, (uint32_t)rows)) {
-                uint64_t gpu_rec_ns = now_ns() - gpu_t0;
-                vka_bc_prof_gpu_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format,
-                                     (uint32_t)c->r.width, (uint32_t)c->r.height,
-                                     packed_total, dec_span, gpu_rec_ns, bc_rb_ns,
-                                     (uint64_t)packed_total + (uint64_t)dec_span, 1);
-                decoded_on_gpu = 1;
-                used_gpu_dec = 1;
+                int decoded_on_gpu = 0;
+                uint64_t gpu_t0 = now_ns();
+                if (vka_bc_gpu_dispatch(g_cb, im->d.format, s_in.buf, s_in.off, packed_total,
+                                        s_dec.buf, s_dec.off, dec_span,
+                                        (uint32_t)c->r.width, (uint32_t)c->r.height, (uint32_t)nz,
+                                        grid_w, (uint32_t)rows)) {
+                    uint64_t gpu_rec_ns = now_ns() - gpu_t0;
+                    vka_bc_prof_gpu_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format,
+                                         (uint32_t)c->r.width, (uint32_t)c->r.height,
+                                         packed_total, dec_span, gpu_rec_ns, bc_rb_ns,
+                                         (uint64_t)packed_total + (uint64_t)dec_span, 1);
+                    decoded_on_gpu = 1;
+                    used_gpu_dec = 1;
+                } else {
+                    vka_bc_prof_fb(5); // dispatch_fail
+                }
+                if (!decoded_on_gpu) {
+                    uint64_t bc_cpu_t0 = now_ns();
+                    for (int z = 0; z < nz; z++) {
+                        const uint8_t *slice_src = s_in.ptr + (size_t)z * packed_slice;
+                        uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
+                        vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
+                    }
+                    uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+                    vka_bc_prof_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height,
+                                     packed_total, dec_span, bc_cpu_ns, bc_rb_ns);
+                }
             } else {
-                vka_bc_prof_fb(5); // dispatch_fail
-            }
-            if (!decoded_on_gpu) {
+                VkDeviceSize dec_align = im->mali_astc_out ? vka_mali_bc_scratch_align() : 16;
+                if (!vka_scratch(dec_span, dec_align, &s_dec)) {
+                    free(bc_src);
+                    return;
+                }
+                uint8_t *packed_buf = (row == packed_pitch) ? NULL : malloc(packed_slice);
                 uint64_t bc_cpu_t0 = now_ns();
                 for (int z = 0; z < nz; z++) {
-                    const uint8_t *slice_src = s_in.ptr + (size_t)z * packed_slice;
+                    const uint8_t *slice_src = bc_src + (size_t)z * img;
+                    if (packed_buf) {
+                        for (size_t y = 0; y < rows; y++) {
+                            memcpy(packed_buf + y * packed_pitch, slice_src + y * row, packed_pitch);
+                        }
+                        slice_src = packed_buf;
+                    }
                     uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
                     vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
                 }
                 uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
+                free(packed_buf);
+                free(bc_src);
                 vka_bc_prof_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height,
                                  packed_total, dec_span, bc_cpu_ns, bc_rb_ns);
             }
-        } else {
-            VkDeviceSize dec_align = im->mali_astc_out ? (V.sb_align ? V.sb_align : 256) : 16;
-            if (!vka_scratch(dec_span, dec_align, &s_dec)) {
-                free(bc_src);
-                return;
-            }
-            uint8_t *packed_buf = (row == packed_pitch) ? NULL : malloc(packed_slice);
-            uint64_t bc_cpu_t0 = now_ns();
-            for (int z = 0; z < nz; z++) {
-                const uint8_t *slice_src = bc_src + (size_t)z * img;
-                if (packed_buf) {
-                    for (size_t y = 0; y < rows; y++) {
-                        memcpy(packed_buf + y * packed_pitch, slice_src + y * row, packed_pitch);
-                    }
-                    slice_src = packed_buf;
-                }
-                uint8_t *slice_dst = s_dec.ptr + (size_t)z * ((size_t)c->r.width * c->r.height * dst_bpp);
-                vka_bc_decode(im->d.format, slice_src, slice_dst, c->r.width, c->r.height);
-            }
-            uint64_t bc_cpu_ns = now_ns() - bc_cpu_t0;
-            free(packed_buf);
-            free(bc_src);
-            vka_bc_prof_note(VKA_BC_SITE_COPY_BT, im->serial, im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height,
-                             packed_total, dec_span, bc_cpu_ns, bc_rb_ns);
         }
 
         if (im->mali_astc_out && !is3d) {

@@ -247,8 +247,38 @@ static vka_img **g_live; static int g_nlive, g_livecap; static uint64_t g_live_g
 #include "vka_livemap.h"
 static vkl_index g_lvx;   // (under g_tmu)
 static vka_img **g_tracked; static int g_ntracked, g_tracked_cap, g_tracked_oom;   // P2-A: compact list of tracked images (under g_tmu)
+// P4-A: dirty_scan edge-check ordering (mode >= 1) + hot_mode streaming for write-every-frame small tgt 10 buffers (mode >= 2) (DM_VK_MALI_DIRTY_OPT=0|1|2)
+static int g_nhot_tracked;
+static uint64_t g_p4a_edge_fast_dirty, g_p4a_edge_clean_rehash_saved;
+static uint64_t g_p4a_hot_checks, g_p4a_hot_uploads, g_p4a_hot_skips, g_p4a_hot_enters, g_p4a_hot_exits;
+static inline int mali_dirty_opt_mode(void) {
+    if (!V.mali_staging) return 0;
+    int m = VKA_ENV("DM_VK_MALI_DIRTY_OPT", 0);
+    return m < 0 ? 0 : (m > 2 ? 2 : m);
+}
+static inline int mali_hot_tbuf_eligible(const vka_img *im) {
+    return im && im->track && im->mem && !im->vpool && !im->mali_bc_dec && !im->gpu_owned &&
+           im->d.target == NVN_TEXTURE_TARGET_BUFFER &&
+           im->levels <= 1 && im->layers <= 1 && im->depth <= 1 && im->f.kind < 3 &&
+           im->L.size > 0 && im->L.size <= 262144u;
+}
+static void img_edges_take(vka_img *im);
+static int img_pool_dead(vka_img *im);
+static void hot_mode_leave_locked(vka_img *im, int reprotect) {
+    if (!im || !im->hot_mode) return;
+    im->hot_mode = 0;
+    im->hot_dirty = 0;
+    im->hot_clean = 0;
+    if (g_nhot_tracked > 0) g_nhot_tracked--;
+    if (reprotect && im->track && im->mem && !im->vpool && !im->pdead && !img_pool_dead(im)) {
+        im->stamp = nvn_dirty_now();
+        nvn_dirty_protect(im->mem, im->L.size);
+        img_edges_take(im);
+    }
+}
 static int img_is_tracked(const vka_img *im) { return !im->pdead && (im->track || im->is_video || im->vbind || im->vtrack); }
 static void tracked_del_locked(vka_img *im) {
+    hot_mode_leave_locked(im, 0);
     int pos = im->tracked_ix;
     if (!pos) return;
     int idx = pos - 1, last = --g_ntracked;
@@ -1809,9 +1839,36 @@ static uint8_t *unmapped_content(const tex_t *t) {
     return c;
 }
 static uint64_t ft_hash(uintptr_t lo, uintptr_t hi) {
-    const uint8_t *p = (const uint8_t *)lo; size_t n = hi - lo, i = 0; uint64_t h = 0x9e3779b97f4a7c15ull ^ n, w;
-    for (; i + 8 <= n; i += 8) { memcpy(&w, p + i, 8); h ^= w * 0x87c37b91114253d5ull; h = ((h << 31) | (h >> 33)) * 0x4cf5ad432745937full; }
+    const uint8_t *p = (const uint8_t *)lo; size_t n = hi - lo, i = 0;
+    uint64_t h0 = 0x9e3779b97f4a7c15ull ^ (uint64_t)n;
+    uint64_t h1 = 0xbf58476d1ce4e5b9ull ^ (uint64_t)n;
+    uint64_t h2 = 0x94d049bb133111ebull ^ (uint64_t)n;
+    uint64_t h3 = 0x517cc1b727220a95ull ^ (uint64_t)n;
+    for (; i + 32 <= n; i += 32) {
+        uint64_t w0, w1, w2, w3;
+        memcpy(&w0, p + i, 8);
+        memcpy(&w1, p + i + 8, 8);
+        memcpy(&w2, p + i + 16, 8);
+        memcpy(&w3, p + i + 24, 8);
+        h0 = (h0 ^ w0) * 0x87c37b91114253d5ull;
+        h1 = (h1 ^ w1) * 0x4cf5ad432745937full;
+        h2 = (h2 ^ w2) * 0xff51afd7ed558ccdull;
+        h3 = (h3 ^ w3) * 0xc4ceb9fe1a85ec53ull;
+        h0 = (h0 << 31) | (h0 >> 33);
+        h1 = (h1 << 27) | (h1 >> 37);
+        h2 = (h2 << 33) | (h2 >> 31);
+        h3 = (h3 << 29) | (h3 >> 35);
+    }
+    uint64_t h = h0 ^ (h1 * 0x9e3779b97f4a7c15ull) ^ (h2 * 0xbf58476d1ce4e5b9ull) ^ (h3 * 0x94d049bb133111ebull);
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w;
+        memcpy(&w, p + i, 8);
+        h ^= w * 0x87c37b91114253d5ull;
+        h = ((h << 31) | (h >> 33)) * 0x4cf5ad432745937full;
+    }
     for (; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdull;
     return h ^ (h >> 29);
 }
 static void img_edges_take(vka_img *im) {
@@ -1830,27 +1887,42 @@ static void img_edges_take(vka_img *im) {
 }
 static int img_edges_clean(vka_img *im) {
     if (!im || !im->edged || im->vpool || !im->span || !im->mem) return 0;
-    if (dm_guest_unmapped((uintptr_t)im->mem, im->L.size)) return 0;
     uintptr_t pg = nvn_dirty_block_bytes(); if (!pg) pg = (uintptr_t)getpagesize();
     uintptr_t r[2][2], ia, ie;
     uintptr_t a = (uintptr_t)im->mem, e = a + im->L.size;
     ia = (a + pg - 1) & ~(pg - 1); ie = e & ~(pg - 1);
     if (ie <= ia) { r[0][0] = a; r[0][1] = e; r[1][0] = r[1][1] = 0; ia = ie = 0; }
     else { r[0][0] = a; r[0][1] = ia; r[1][0] = ie; r[1][1] = e; }
+    int dirty_opt = mali_dirty_opt_mode() >= 1;
+    /* P4-A.1: check interior pages BEFORE dm_guest_unmapped() and nvn_dirty_protect() so
+     * already-dirty interior buffers do not trigger a wasted mprotect(RO) + TLB shootdown. */
+    if (dirty_opt && ie > ia && nvn_dirty_since_span(im->span, (const void *)ia, ie - ia, im->stamp)) {
+        g_p4a_edge_fast_dirty++;
+        return 0;
+    }
+    if (dm_guest_unmapped((uintptr_t)im->mem, im->L.size)) return 0;
     uint64_t st = nvn_dirty_now();
     nvn_dirty_protect(im->mem, im->L.size);
     int in_dirty = (ie > ia && nvn_dirty_since_span(im->span, (const void *)ia, ie - ia, im->stamp));
+    if (dirty_opt && in_dirty) return 0;
     int h0_bad = (r[0][1] > r[0][0] && ft_hash(r[0][0], r[0][1]) != im->edge_h[0]);
     int h1_bad = (r[1][1] > r[1][0] && ft_hash(r[1][0], r[1][1]) != im->edge_h[1]);
     if (in_dirty || h0_bad || h1_bad) return 0;
     im->stamp = st;
-    img_edges_take(im);
+    if (dirty_opt) {
+        /* Edge bytes matched im->edge_h[0..1] after nvn_dirty_protect(); skip redundant double ft_hash(). */
+        im->edged = !nvn_dirty_since_span(im->span, im->mem, im->L.size, im->stamp);
+        g_p4a_edge_clean_rehash_saved++;
+    } else {
+        img_edges_take(im);
+    }
     static uint64_t g_edge_skips;
     if (++g_edge_skips <= 8) VLOG("texture serial %llu %ux%u format %#x: only shared pages written beside it, re-upload skipped (%llu so far)",
                                   (unsigned long long)im->serial, im->w, im->h, im->d.format, (unsigned long long)g_edge_skips);
     return 1;
 }
 static void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // stamp, protect, then read (nvn_mtl.m pkg_upload): a write during the copy is seen at the next check
+    if (im->hot_mode) { hot_mode_leave_locked(im, 0); g_p4a_hot_exits++; }
     if (V.mali_staging && t->mem && t->L.size) {
         if (VKA_ENV("DM_VK_MALI_READBACK_OPT", 1)) mali_gw_sync_spans_locked(vka_done(), (uintptr_t)t->mem, (uintptr_t)t->mem + t->L.size, M6C_SRC_RECONCILE, NULL, 0, 0, 0);
         vka_mali_auth_reconcile((uintptr_t)t->mem, t->L.size);
@@ -1914,8 +1986,9 @@ static int upload_rows_tracked_ovr(vka_img *im, const tex_t *t, VkCommandBuffer 
     uint32_t r0 = (uint32_t)(lo / st), r1 = (uint32_t)((hi + st - 1) / st); if (r1 > by) r1 = by;
     if (r0 >= r1) r0 = 0, r1 = by;
     int prep_opt = from_gw && V.mali_staging && VKA_ENV("DM_VK_MALI_PREP_OPT", 1);
-    if (!prep_opt && im->track) { im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); }   // stamp, protect, then read (upload_tracked)
-    if (!prep_opt) img_edges_take(im);
+    int skip_prot = prep_opt || (!from_gw && im->hot_mode);
+    if (!skip_prot && im->track) { im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); }   // stamp, protect, then read (upload_tracked)
+    if (!skip_prot) img_edges_take(im);
     if (V.mali_staging && t->mem && t->L.size) {
         size_t sync_off = (size_t)r0 * st, sync_len = (size_t)(r1 - r0) * st;
         if (sync_off < t->L.size) {
@@ -6767,10 +6840,10 @@ static void dirty_scan_promote_video_locked(vka_img *im, uint64_t ve) {
 static void dirty_scan_one_locked(vka_img *im, VkCommandBuffer cb, int full_scan, int prep_opt_ds, int vid_new, uint64_t ve,
                                   int g_wbf_on, uint64_t done, int *wbf_wait, uint64_t *wbf_up, uint64_t *wbf_waits,
                                   int m6e_attr, int rows) {
-    if (!wbf_visit(full_scan, im->wbf_waiting)) return;
+    if (!wbf_visit(full_scan, im->wbf_waiting) && !im->hot_mode) return;
     im->wbf_waiting = 0;   // (set again below while it still waits)
     if (prep_opt_ds && !im->track && !im->is_video && !im->vbind && !im->vtrack && (!vid_new || !im->mem || im->vep == ve)) return;
-    if (img_pool_dead(im)) return;
+    if (img_pool_dead(im)) { hot_mode_leave_locked(im, 0); return; }
     if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_imgs, 1, memory_order_relaxed);
     dirty_scan_promote_video_locked(im, ve);
     if (im->is_video && im->mem) {
@@ -6802,17 +6875,73 @@ static void dirty_scan_one_locked(vka_img *im, VkCommandBuffer cb, int full_scan
     }
     int wbf = im->gpu_owned;   // (counted below once its pages were found written: DM_VK_WB_FOLLOW's line)
     uint64_t size = im->L.size;
+    int dirty_mode = mali_dirty_opt_mode();
+    int hot_on = dirty_mode >= 2;
+    if (im->hot_mode) {
+        if (!hot_on || !mali_hot_tbuf_eligible(im) || dm_guest_unmapped((uintptr_t)im->mem, size)) {
+            hot_mode_leave_locked(im, 1);
+            g_p4a_hot_exits++;
+        } else {
+            g_p4a_hot_checks++;
+            uint64_t h = ft_hash((uintptr_t)im->mem, (uintptr_t)im->mem + size);
+            if (h == im->hot_hash) {
+                g_p4a_hot_skips++;
+                if (++im->hot_clean >= 60) {
+                    hot_mode_leave_locked(im, 1);
+                    g_p4a_hot_exits++;
+                }
+                if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed);
+                return;
+            }
+            im->hot_clean = 0;
+            if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_hits, 1, memory_order_relaxed);
+            tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
+            uint64_t m5c_du0 = now_ns();
+            if (rows && upload_rows_tracked(im, &t, cb, 0, size)) {
+                im->hot_hash = h;
+                im->stamp = nvn_dirty_now();
+                g_p4a_hot_uploads++;
+                atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed);
+                m5c_tstat_note(im, size, 0);
+                g_m5c_dirty_up_ns += now_ns() - m5c_du0;
+                return;
+            }
+            hot_mode_leave_locked(im, 1);
+            g_p4a_hot_exits++;
+        }
+    }
     if (!im->span) im->span = nvn_dirty_span(im->mem, size);
-    if (!nvn_dirty_since_span(im->span, im->mem, size, im->stamp)) { if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); return; }
-    if (img_edges_clean(im)) { if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); return; }
+    if (!nvn_dirty_since_span(im->span, im->mem, size, im->stamp)) { if (im->hot_dirty) im->hot_dirty--; if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); return; }
+    if (img_edges_clean(im)) { if (im->hot_dirty) im->hot_dirty--; if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); return; }
     size_t lo, hi;
-    if (!nvn_dirty_bounds_since(im->span, im->mem, size, im->stamp, &lo, &hi)) { if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); return; }
+    if (!nvn_dirty_bounds_since(im->span, im->mem, size, im->stamp, &lo, &hi)) { if (im->hot_dirty) im->hot_dirty--; if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_clean, 1, memory_order_relaxed); return; }
     if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_hits, 1, memory_order_relaxed);
     tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
     if (wbf) { uint64_t k = ++(*wbf_up); if (k <= 4 || !(k & (k - 1))) VLOG("texture serial %llu %ux%u format %#x: the CPU wrote it after its copy-back, its written part uploaded (%llu so far; %llu scans waited for a copy-back; DM_VK_WB_FOLLOW=0 turns this off)",
                                                                  (unsigned long long)im->serial, im->w, im->h, im->d.format, (unsigned long long)k, (unsigned long long)(*wbf_waits)); }
+    if (hot_on && rows && mali_hot_tbuf_eligible(im)) {
+        im->hot_dirty = (im->hot_dirty <= 0xffffu - 4u) ? (uint16_t)(im->hot_dirty + 4u) : 0xffffu;
+        if (im->hot_dirty >= 24u && !dm_guest_unmapped((uintptr_t)im->mem, size)) {
+            im->hot_mode = 1;
+            im->hot_clean = 0;
+            im->hot_hash = ft_hash((uintptr_t)im->mem, (uintptr_t)im->mem + size);
+            g_nhot_tracked++;
+            g_p4a_hot_enters++;
+            static _Atomic int logged_hot;
+            if (atomic_fetch_add(&logged_hot, 1) < 8)
+                VLOG("P4-A hot-mode: streaming tgt=10 serial=%llu %ux%u fmt=%#x (%llu B) without mprotect(RO)",
+                     (unsigned long long)im->serial, im->w, im->h, im->d.format, (unsigned long long)size);
+        }
+    }
     uint64_t m5c_du0 = now_ns();
-    if (rows && upload_rows_tracked(im, &t, cb, lo, hi)) { atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed); m5c_tstat_note(im, hi > lo ? hi - lo : im->L.size, 0); g_m5c_dirty_up_ns += now_ns() - m5c_du0; return; }
+    if (rows && upload_rows_tracked(im, &t, cb, lo, hi)) {
+        if (im->hot_mode) im->stamp = nvn_dirty_now();
+        atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed);
+        m5c_tstat_note(im, hi > lo ? hi - lo : im->L.size, 0);
+        g_m5c_dirty_up_ns += now_ns() - m5c_du0;
+        return;
+    }
+    if (im->hot_mode) { hot_mode_leave_locked(im, 0); g_p4a_hot_exits++; }
     if (upload_bands_tracked(im, &t, cb, lo, hi, im->stamp)) { atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed); m5c_tstat_note(im, hi > lo ? hi - lo : im->L.size, 0); g_m5c_dirty_up_ns += now_ns() - m5c_du0; if (g_reup++ < 8) VLOG("texture serial %llu %ux%u format %#x: the bands of its storage that changed re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format); return; }
     upload_tracked(im, &t, cb);
     atomic_fetch_add_explicit(&g_m5b_diag.tex_reupload_dirty, 1, memory_order_relaxed);
@@ -7067,7 +7196,7 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
     int vid_ep_new = ve != ve_seen, vid_new = vw != vw_seen || vid_ep_new;
     static int g_wbf_wait; static uint64_t g_wbf_up, g_wbf_waits; int g_wbf_on = VKA_ENV("DM_VK_WB_FOLLOW", 1) != 0; uint64_t done = vka_done();   // g_wbf_wait: a GPU-written linear texture waited for its copy-back in the last scan
     int full_scan = now != seen || vnow != vseen || vid_new;   // (else the scan runs only for the images that waited for a copy-back: vka_wbfollow.h wbf_visit)
-    if (full_scan || g_wbf_wait) {
+    if (full_scan || g_wbf_wait || g_nhot_tracked > 0) {
         uint64_t m5c_ds0 = now_ns();
         int m6e_attr = VKA_ENV("DM_VK_MALI_UPLOAD_ATTRIB", 0) != 0;
         if (m6e_attr) atomic_fetch_add_explicit(&g_m5b_diag.tex_dirty_scans, 1, memory_order_relaxed);
@@ -7125,6 +7254,12 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image r
             VLOG("P3-A tbuf-gpu-sync: gpu_copies %llu (%.2f MB), sync_skips %llu (%.2f MB)",
                  (unsigned long long)g_p3a_tbuf_gpu_copies, g_p3a_tbuf_gpu_bytes / (1024.0 * 1024.0),
                  (unsigned long long)g_p3a_tbuf_sync_skips, g_p3a_tbuf_sync_skip_bytes / (1024.0 * 1024.0));
+        if (g_p4a_edge_fast_dirty || g_p4a_edge_clean_rehash_saved || g_p4a_hot_checks || g_p4a_hot_enters)
+            VLOG("P4-A dirty-opt (mode=%d): edge_fast_dirty %llu, rehash_saved %llu; hot active=%d enters=%llu exits=%llu checks=%llu uploads=%llu skips=%llu",
+                 mali_dirty_opt_mode(),
+                 (unsigned long long)g_p4a_edge_fast_dirty, (unsigned long long)g_p4a_edge_clean_rehash_saved,
+                 g_nhot_tracked, (unsigned long long)g_p4a_hot_enters, (unsigned long long)g_p4a_hot_exits,
+                 (unsigned long long)g_p4a_hot_checks, (unsigned long long)g_p4a_hot_uploads, (unsigned long long)g_p4a_hot_skips);
         int top[4] = {-1, -1, -1, -1};
         for (int i = 0; i < g_m5c_ntstat; i++) {
             for (int r = 0; r < 4; r++) {

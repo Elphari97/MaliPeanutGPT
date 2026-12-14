@@ -1666,6 +1666,12 @@ static void mali_auth_insert_one(uint64_t lo, uint64_t hi) {
             if (g_gpu_auth[m].hi < lo) l = m + 1;
             else r = m;
         }
+        if (VKA_ENV("DM_VK_MALI_AUTH_SKIP_DUP", 1) &&
+            l < g_gpu_auth_n && g_gpu_auth[l].lo <= lo && g_gpu_auth[l].hi >= hi) {
+            /* P4-B: [lo, hi) is already completely covered by g_gpu_auth[l]; skip redundant bloom/seqlock/transition work. */
+            pthread_mutex_unlock(&g_gpu_auth_mu);
+            return;
+        }
         int first = l, last = l;
         uint64_t mlo = lo, mhi = hi, old_bytes = 0;
         while (last < g_gpu_auth_n && g_gpu_auth[last].lo <= hi) {
@@ -2018,6 +2024,42 @@ int vka_mali_auth_bloom_selftest_unit(void) {
     } else {
         VLOG("selftest: m6d bloom pthread_create FAIL");
         ok = 0;
+    }
+
+    /* 8. P4-B duplicate-coverage fast-skip: re-inserting covered exact/sub/wide ranges causes 0 transitions & 0 wide[] growth */
+    {
+        uint64_t dup_a = k_base + (4ull << 24);
+        mali_auth_insert_one(dup_a, dup_a + 16384);
+        uint64_t tr0 = atomic_load_explicit(&g_m5b_diag.auth_transitions, memory_order_relaxed);
+        mali_auth_insert_one(dup_a, dup_a + 16384);
+        mali_auth_insert_one(dup_a + 4096, dup_a + 8192);
+        uint64_t tr1 = atomic_load_explicit(&g_m5b_diag.auth_transitions, memory_order_relaxed);
+        if (tr1 != tr0) {
+            VLOG("selftest: m6d p4b dup-skip small FAIL (tr0=%llu tr1=%llu)", (unsigned long long)tr0, (unsigned long long)tr1);
+            ok = 0;
+        }
+        /* Extending past hi must still transition and extend coverage */
+        mali_auth_insert_one(dup_a + 8192, dup_a + 24576);
+        uint64_t tr2 = atomic_load_explicit(&g_m5b_diag.auth_transitions, memory_order_relaxed);
+        if (tr2 <= tr1) {
+            VLOG("selftest: m6d p4b extend FAIL (tr1=%llu tr2=%llu)", (unsigned long long)tr1, (unsigned long long)tr2);
+            ok = 0;
+        }
+        /* Repeated wide-range (>4 MiB) re-insert must not grow wide[] or overflow */
+        uint64_t dup_w = k_base + (5ull << 24);
+        mali_auth_insert_one(dup_w, dup_w + k_wide);
+        uint64_t trw0 = atomic_load_explicit(&g_m5b_diag.auth_transitions, memory_order_relaxed);
+        for (int i = 0; i < MALI_AUTH_WIDE_MAX + 4; i++)
+            mali_auth_insert_one(dup_w + 4096, dup_w + k_wide - 4096);
+        uint64_t trw1 = atomic_load_explicit(&g_m5b_diag.auth_transitions, memory_order_relaxed);
+        vka_mali_auth_bloom_probe(dup_w + 4096, 4096, &nw, &ovf);
+        if (trw1 != trw0 || nw != 1 || ovf != 0) {
+            VLOG("selftest: m6d p4b wide dup-skip FAIL (trw0=%llu trw1=%llu nw=%d ovf=%d)",
+                 (unsigned long long)trw0, (unsigned long long)trw1, nw, ovf);
+            ok = 0;
+        }
+        mali_auth_clear_one(dup_a, dup_a + 24576);
+        mali_auth_clear_one(dup_w, dup_w + k_wide);
     }
 
     /* Clean up synthetic intervals */

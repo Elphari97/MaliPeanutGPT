@@ -357,6 +357,10 @@ typedef struct vka_img {
     int wbf_waiting;         // the prepare's last scan found it waiting for that copy-back; a scan that only runs for waiting images visits just these (wbf_visit)
     int wt;                  // the game writes it through WriteTexels (vka_tex.c mtl_tex_write_region): never tracked again
     uint64_t edge_h[2]; int edged;
+    uint64_t hot_hash;       // P4-A.2: last uploaded content hash while hot_mode == 1
+    uint16_t hot_dirty;      // P4-A.2: consecutive dirty prepares (enters hot_mode at >= 8)
+    uint16_t hot_clean;      // P4-A.2: consecutive unchanged prepares in hot_mode (exits at >= 60)
+    uint8_t hot_mode;        // P4-A.2: 1 = streaming without mprotect(RO), hash-checked each prepare
     uint64_t hash;           // DM_VK_NANSCAN: a hash of the storage at the last upload (vka_tex_id_check)
     uint64_t gw_seen; int from_mem; uint64_t head, up_fence; uint8_t *snap;   // head, up_fence: DM_VK_NANSCAN's storage watch   // the newest GPU write into guest memory its last upload included (vka_tex.c gw_t); content from guest storage (ST_TRACK / ST_FILL)
     // In a sparse virtual pool (hle_nvn.c nvn_sparse_*): the storage is read through the pool's 4 KB page table, never at mem (unmapped pages there are inaccessible);

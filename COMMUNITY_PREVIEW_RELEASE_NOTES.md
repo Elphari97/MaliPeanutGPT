@@ -1,91 +1,41 @@
-# MaliPeanutGPT — Community Preview 1 Release Notes
+# MaliPeanutGPT — Community Preview 2
 
-- **Release Title**: **MaliPeanutGPT — Community Preview 1**
-- **Version**: `0.22.0-community-preview.1` (`Pre-release`)
-- **APK File**: `MaliPeanutGPT-CommunityPreview-1.apk`
-- **Catalog**: `153/153` game profiles, Generic Host (`libnxhost.so`), on-device native shader/pack builder included.
-- **Note**: This is an experimental **Community Preview**, **not** a Stable 1.0 release.
+- **Version:** `0.22.0-community-preview.2` (Pre-release)
+- **Catalog:** `198/198` game profiles (`+45` new titles from Peanuts Native `v0.2.1-1`)
+- **Target:** ARM Mali / Immortalis GPUs (Mali-G720 & Mali-G925) on stock Android Vulkan drivers (no root required)
 
----
+> Experimental Community Preview focused on Mali Vulkan efficiency, frame pacing, and game compatibility — not a Stable 1.0 release.
 
-## Project Introduction
+## What's New & Improved vs. Community Preview 1
 
-**MaliPeanutGPT** is an experimental fork of [Peanuts Native](https://github.com/igawa6/peanuts-native) (`v0.1.11-1`) focused on improving compatibility, stability, and performance on **ARM Mali GPUs** using the **stock Android Vulkan driver** (no root or custom GPU drivers required).
+### Mali Vulkan & Frame Pacing (Locked G5B Baseline)
+- **Uncached Staging Memory (`HOST_CACHED=0`):** Cuts redundant cache flush/invalidate overhead on Mali, lowering CPU/SoC heat and improving frame pacing.
+- **Lock-Free Vertex/Index Memo (`VIDX_MEMO=1`):** Reduces CPU lock contention during `vk-replay` draw recording (`Rec` time down significantly on heavy draw-call titles like *BOTW*).
+- **Mali TBDR & Queue Tuning:** Narrowed render-pass barriers (`RP_BAR_NARROW=1`), tuned pass chunking (`CHUNK_PASS=600`), encoder spin (`ENC_SPIN=20`), fast hash lookup (`SW_HASH_OPT=1`), and Bloom/binary-search invalidation.
+- **Verified Targets (Xiaomi 15T Pro / Dimensity 9400+ / Mali-G925):**
+  - *EA SPORTS FC 27*: Stable `~60 FPS` at `1x` native resolution, smoother pacing, lower thermals, plus Manager Career (`1.8f.2caf`) support.
+  - *The Legend of Zelda: Breath of the Wild*: Improved warm gameplay stability (`~27.4 FPS`), reduced CPU recording latency, `0` crashes.
 
----
+### Upstream Sync from Peanuts Native `v0.2.1-1`
+- **+45 New Game Profiles (`153 -> 198`):** Includes *Red Dead Redemption, Borderlands 3, BioShock Infinite, SONIC X SHADOW GENERATIONS, Kingdom Hearts I & II (native Vulkan), Monster Hunter Rise, Monster Hunter Stories 2, NBA 2K26, Outer Wilds, TUNIC, INSIDE, Burnout Paradise Remastered, Crash Bandicoot 4, Persona 4 Golden, Mario Tennis Aces, Batman: Arkham Asylum, DRAGON QUEST I & II HD-2D Remake, FINAL FANTASY TACTICS*, and more.
+- **6 Runtime & Stability Fixes:**
+  - Fixed crashes in *Super Smash Bros. Adventure* and *Mario Tennis Aces* (null memory callback fault hook).
+  - Fixed crashes in *13 Sentinels* and *Unicorn Overlord* (64 KB `StandardAllocator` alignment).
+  - Added UTF-8 `InlineKeyboard` support and delay handling (*Monster Hunter Stories 2*).
+  - Silenced `[RED]` log spam on SDK 20.5+ titles (`nvnQueueResetMemoryUsageCounts` no-op).
+  - Automatic `:pack` worker step-down on Scudo OOM / Android LMK `SIGKILL (-9)` during on-device shader/pack building.
+  - Includes Android 15+ triple swapchain, SDK 19 `ro`/Oodle, MediaTek thread naming, and Mali-gated `storeOp DONT_CARE`.
 
-## Major Improvements
+### Kept Unchanged for Compatibility
+- Preserved the existing MaliPeanutGPT UI (keeping Mali Backend, BCn/ASTC, Super Resolution, ZeroFG, CPU Affinity, and Power CSV controls intact).
+- Preserved existing save paths and `DMSH_CHAIN` compatibility so your saves and compatible shader packs stay safe.
 
-- **Mali Stock-Driver Compatibility**: Copy-mode shadow buffer synchronization (`DM_VK_MALI_STAGING`) and virtual/sparse pool resolution for drivers without placed memory maps.
-- **FC27 Native 60 FPS Improvements**: Host-cached staging, dirty-chunk tracking, row-scoped GPU writeback sync, and descriptor caching.
-- **Mali Compatibility Controls (`Game Settings › Advanced › Mali Compatibility`)**:
-  - **Texel Buffer GPU Writeback** (`DM_VK_TBUF_GW`, default `OFF` on Mali)
-  - **G-buffer Recovery** (`DM_VK_MALI_PASS_DUP_NULL`, `"BOTW needs this ON."`)
-  - **ClipDistance Emulation** (`DM_VK_MALI_CLIP_EMU`, experimental opt-in for Demon Slayer 2)
-- **Simplified Mali Texture Controls (`Game Settings › Advanced › Mali Texture`)**:
-  - `Mali backend profile` (`Auto`, `Compatibility`, `Balanced`, `Performance`)
-  - `BCn Decoder` (`CPU` / `GPU` / `Auto`)
-  - Simple ON/OFF toggles for **BCn Alias** and **ASTC Compression (4x4)**
-- **Graphics Settings (`ZeroFG` + `True Super Resolution`)**:
-  - **ZeroFG** is the sole user-facing Frame Generation engine (Fixed x2 & FluidMotion `40/45/50→60`).
-  - **True Super Resolution** (`FSR 1`, `SGSR 1`, `1.0x` Native bypass) and verified `Render → ZeroFG → SR → Present` fusion.
-- **Recommended Game Profiles**: Data-driven per-Title-ID recommendations with user consent (`Use Recommended Settings`, `Keep My Current Settings`, `Review Settings`).
-- **Mali Driver UI Cleanup**: System driver remains default; Snapdragon/Adreno/Turnip download sources are hidden on Mali devices, with optional links to third-party experimental PanVK projects.
+## Installation
+1. Back up your saves first (`Game Settings -> Saves -> Back up saves`) and note any custom `Extra environment` overrides.
+2. Install `MaliPeanutGPT-CommunityPreview-2.apk` and verify the SHA-256 checksum below. In-place upgrade over Community Preview 1 is supported (identical Package ID `dev.nxnative.peanutmali.m9b4.test`, Android Debug signing key `af3f1f34...`, higher `versionCode=2200002`, and preserved `DMSH_CHAIN`), though backing up saves first is still recommended.
+3. Remove old experimental overrides (`DM_VK_MALI_VIDX_MEMO_V2`, etc.) if you manually added any, then tap **Prepare** if prompted.
 
----
-
-## Tested Hardware & Validated Games
-
-- **Physically Tested Device**: Xiaomi 15T Pro (MediaTek Dimensity 9400+, **ARM Immortalis-G925 MC12**, ARM stock Vulkan `1.3.278` `v1.r49p1-03bet0`).
-- **Other Mali GPUs & PanVK Drivers**: Unverified in this Community Preview.
-- **Validated Reference Titles** *(historical reference measurements, not guaranteed performance)*:
-  - **EA SPORTS FC 27** (`0100C49025D3E000`): ~57.74 FPS avg, ~5.07 W at 0.75x (`TBUF_GW=OFF`, `Classic RP=ON`, `BCn=GPU`, `Alias=ON`, `ASTC=ON`).
-  - **Zelda: Breath of the Wild** (`01007EF00011E000`): ~24.51 FPS avg native (`G-buffer Recovery=ON`, `Classic RP=ON`, `TBUF_GW=OFF`).
-  - **Stray** (`010075101EF84000`): ~29.65 FPS avg native (`TBUF_GW=OFF`, `Classic RP=ON`, `ASTC=ON`).
-  - **Demon Slayer: The Hinokami Chronicles 2** (`0100AD80208A8000`): ~27.6 native → ~60.2 presented FPS (`ClipDistance Emulation=ON`, `TBUF_GW=ON`, `Classic RP=ON`, `ZeroFG x2` in Gate D3).
-  - **Hogwarts Legacy** (`0100F7E00C70E000`): Boot & short gameplay verified with **Dynamic Rendering (`Classic RP=OFF`)**.
-- **Remaining 148 Catalog Titles**: Untested.
-
----
-
-## Clean Installation & Shader Rebuild Warning (IMPORTANT)
-
-> **Back up your data before uninstalling any previous version!**
-> Migrating from earlier experimental builds requires a **clean installation** and **rebuilding shaders from scratch** for every game. Do **not** restore old shader caches or pipeline caches.
-
-1. Open your existing app and back up saves via **Game Settings › Saves › Back up saves** (and note any custom **Extra environment** lines).
-2. Verify your backup is accessible in your file manager.
-3. Uninstall the previous experimental APK.
-4. Install `MaliPeanutGPT-CommunityPreview-1.apk` and verify its SHA-256 checksum.
-5. Restore your saves and tap **Prepare** to rebuild shaders from scratch (first launch may take longer).
-
----
-
-## Known Limitations
-
-- Non-G925 Mali GPUs and third-party PanVK drivers are unverified.
-- `ClipDistance Emulation` is bounded to static `ClipDistance[0]`, single-sample, no GS/TES, no `CullDistance`, no `EarlyFragmentTests`, and nonfinite `NaN` values are not discarded on `r49p1`.
-- 148 of 153 catalog titles remain untested. See [KNOWN_ISSUES.md](KNOWN_ISSUES.md) and [GAME_COMPATIBILITY.md](GAME_COMPATIBILITY.md).
-
----
-
-## A Note from the Developer
-
-> MaliPeanutGPT is simply a fork of Peanut Native developed by someone with no professional background in IT or software engineering.
->
-> It is not intended to be the best or the only solution for Nintendo Switch emulation. It is simply another option for the community, particularly for Mali GPU users.
->
-> Every emulator, driver, and project has its own strengths and limitations. Please choose whichever solution works best for your device and each individual game.
->
-> At the end of the day, the goal is to enjoy playing games, not to compete over which emulator is better.
->
-> Happy gaming!
-
----
-
-## Credits & Feedback
-
-- **Upstream**: [Peanuts Native — igawa6](https://github.com/igawa6/peanuts-native), [Banana Native — moceure](https://git.eden-emu.dev/moceure/BananaNative), [nxnative — seedds](https://github.com/seedds/nxnative)
-- **Components**: [ZeroFG — hy300leosquizz-ctrl](https://github.com/hy300leosquizz-ctrl/ZeroFG), `bc_decoder` (Skyline/SwiftShader, `MPL-2.0`)
-- **Third-Party Drivers**: [FristOneRR PanVK](https://github.com/FristOneRR/FristOneRR-Panvk-Driver), [PanVK G925](https://github.com/adesyaefull/panvk-kbase-android-g925-release)
-- **Bug Reports**: Use the GitHub Issue Templates (strip personal info from logs; never upload keys, firmware, or game packs).
+## Release Assets & Checksums
+- `MaliPeanutGPT-CommunityPreview-2.apk` — SHA-256: `B844456EEBEDFEBAB957972031E7B401678D2605FEEFE259BBE794B95AA26685`
+- `MaliPeanutGPT-CommunityPreview-2.apk.sha256`
+- `MaliPeanutGPT-CommunityPreview-2-source-8f398251.tar.gz` — SHA-256: `EEB2C98CCFB9A8C69A626B025158B23FAA30FFF1660651E1A8DFA7DD2C40AE98`

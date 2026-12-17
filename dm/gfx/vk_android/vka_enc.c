@@ -34,7 +34,7 @@
     X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdBeginQuery) X(vkCmdEndQuery) \
     X(vkCmdSetAttachmentFeedbackLoopEnableEXT) /* PEANUTS: feedback loops (vka_draw.c), recorded in order with the draws */
 #define ENC_ID(f) E_##f,
-enum { E_WRAP = 0, E_CALL, ENC_FNS(ENC_ID) E_N };
+enum { E_WRAP = 0, E_CALL, E_DESC_SET, ENC_FNS(ENC_ID) E_N };
 #define ENC_REAL(f) PFN_##f f;
 static struct { ENC_FNS(ENC_REAL) } R;   // the driver's entry points
 
@@ -154,6 +154,15 @@ typedef struct { CB_FIELD uint32_t nb, na; const VkVertexInputBindingDescription
 typedef struct { CB_FIELD VkPipelineLayout l; VkShaderStageFlags st; uint32_t o, n; const void *p; } r_pc;
 typedef struct { CB_FIELD VkQueryPool qp; uint32_t q; VkQueryControlFlags f; } r_qry;   // PEANUTS: query opcodes (#263)
 typedef struct { CB_FIELD void (*fn)(const void *); } r_call;   // a function of the replay's own, made in order with the calls (its argument bytes follow)
+typedef struct {
+    CB_FIELD unsigned slot;
+    VkPipelineBindPoint bp;
+    VkPipelineLayout l;
+    VkDescriptorSetLayout dsl;
+    uint32_t n;
+    VkWriteDescriptorSet *w;
+    VkDescriptorSet (*alloc_fn)(unsigned, VkDescriptorSetLayout);
+} r_dset;   // P5-B: fused non-push descriptor set alloc+update+bind on encoder thread
 
 static inline int mine(VkCommandBuffer cb) { return cb && cb == atomic_load_explicit(&g_ecb, memory_order_relaxed); }
 static inline uint8_t *cpy(uint8_t **at, const void *src, size_t n) { uint8_t *d = *at; if (n) memcpy(d, src, n); *at += A8(n); return d; }
@@ -430,6 +439,15 @@ static void run(const hdr *h) {
     case E_vkCmdEndQuery: { C(r_qry); R.vkCmdEndQuery(r->cb, r->qp, r->q); break; }
     case E_vkCmdSetAttachmentFeedbackLoopEnableEXT: { C(r_val); R.vkCmdSetAttachmentFeedbackLoopEnableEXT(r->cb, r->v[0]); break; }   // PEANUTS: feedback loops
     case E_CALL: { C(r_call); r->fn((const uint8_t *)r + A8(sizeof *r)); break; }
+    case E_DESC_SET: {
+        C(r_dset);
+        VkDescriptorSet set = r->alloc_fn(r->slot, r->dsl);
+        if (!set) break;
+        for (uint32_t k = 0; k < r->n; k++) r->w[k].dstSet = set;
+        if (r->n) vk.vkUpdateDescriptorSets(V.dev, r->n, r->w, 0, NULL);
+        R.vkCmdBindDescriptorSets(r->cb, r->bp, r->l, 0, 1, &set, 0, NULL);
+        break;
+    }
     default: break;
     }
     #undef C
@@ -538,6 +556,33 @@ int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n) {
     BEGIN(r_call, E_CALL, A8(n)); r->fn = fn; cpy(&at, arg, n); END();
     return 1;
 }
+// P5-B: fused non-push descriptor set alloc+update+bind on the encoder thread, in FIFO order with deferred commands.
+// Returns 1 if enqueued; returns 0 (after draining encoder) if direct fallback is required.
+int vka_enc_alloc_update_bind_set(VkCommandBuffer cb, unsigned slot, VkPipelineBindPoint bp,
+                                  VkPipelineLayout layout, VkDescriptorSetLayout dsl,
+                                  uint32_t n, const VkWriteDescriptorSet *w,
+                                  VkDescriptorSet (*alloc_fn)(unsigned, VkDescriptorSetLayout)) {
+    if (!mine(cb)) { vka_enc_sync(); return 0; }
+    size_t extra = A8(n * sizeof *w);
+    for (uint32_t k = 0; k < n; k++) {
+        size_t sz;
+        if (w[k].pNext || !info_of(&w[k], &sz)) { g_n_direct++; vka_enc_sync(); return 0; }
+        extra += A8(sz);
+    }
+    BEGIN(r_dset, E_DESC_SET, extra);
+    r->slot = slot; r->bp = bp; r->l = layout; r->dsl = dsl; r->n = n; r->alloc_fn = alloc_fn;
+    VkWriteDescriptorSet *ww = (VkWriteDescriptorSet *)cpy(&at, w, n * sizeof *w);
+    r->w = ww;
+    for (uint32_t k = 0; k < n; k++) {
+        size_t sz; const void *src = info_of(&w[k], &sz); void *p = cpy(&at, src, sz);
+        ww[k].pImageInfo = NULL; ww[k].pBufferInfo = NULL; ww[k].pTexelBufferView = NULL;
+        if (is_img(w[k].descriptorType)) ww[k].pImageInfo = p;
+        else if (is_texel(w[k].descriptorType)) ww[k].pTexelBufferView = p;
+        else ww[k].pBufferInfo = p;
+    }
+    END();
+    return 1;
+}
 // The replay thread goes on in another command buffer (a part of the submission, vka_exec.c chunk) whose reset and begin it queued with vka_enc_call
 void vka_enc_switch(VkCommandBuffer cb) { atomic_store(&g_ecb, cb); flush_pub(); }   // (the part's submit handed over at once)
 // The pace line's view of the encoder: per frame, the time of each kind of call (from the timed sample) and their counts, since the last reading
@@ -552,7 +597,7 @@ void vka_enc_pace(char *b, size_t n, double frames) {
         uint64_t dn = kn - ln[i], dt = kt - lt[i], dtn = ktn - ltn[i]; ln[i] = kn; lt[i] = kt; ltn[i] = ktn;
         int g = i == E_vkCmdPushDescriptorSetKHR ? G_PUSH : i == E_vkCmdDraw || i == E_vkCmdDrawIndexed || i == E_vkCmdDrawIndirect || i == E_vkCmdDrawIndexedIndirect || i == E_vkCmdDrawIndirectCount || i == E_vkCmdDrawIndexedIndirectCount || i == E_vkCmdDrawMeshTasksEXT ? G_DRAW
               : i == E_vkCmdBindPipeline ? G_PIPE : i == E_vkCmdBindVertexBuffers2 || i == E_vkCmdBindIndexBuffer || i == E_vkCmdBindIndexBuffer2KHR || i == E_vkCmdSetVertexInputEXT ? G_VTX   // PEANUTS: bounded draw ranges
-              : i == E_vkCmdBindDescriptorSets || i == E_vkCmdPushConstants ? G_SETS
+              : i == E_vkCmdBindDescriptorSets || i == E_vkCmdPushConstants || i == E_DESC_SET ? G_SETS
               : i == E_vkCmdBeginRendering || i == E_vkCmdEndRendering || i == E_vkCmdBeginRenderPass || i == E_vkCmdEndRenderPass || i == E_vkCmdClearAttachments ? G_PASS
               : i == E_vkCmdPipelineBarrier ? G_BAR : i == E_vkCmdDispatch || i == E_vkCmdDispatchBase || i == E_vkCmdDispatchIndirect ? G_DISP
               : i == E_vkCmdBeginQuery || i == E_vkCmdEndQuery ? G_QRY : i == E_CALL ? G_OWN

@@ -92,6 +92,7 @@ static _Atomic uint64_t g_m11_desc_tot, g_m11_desc_tid0, g_m11_desc_noview, g_m1
 static _Atomic uint64_t g_m11c_dup_passes, g_m11c_dup_slots, g_m11c_dup_dropped, g_m11c_dup_both_active, g_m11c_dup_neither_active, g_m11c_dup_split;
 static int mali_pass_dup_null_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_PASS_DUP_NULL", 0); }
 static inline int drv_stamp_guard_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_DRV_STAMP_GUARD", 0) != 0; }
+static inline int vin_stamp_guard_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_VIN_STAMP_GUARD", 0) != 0; }
 int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
     if (!d->inited) vka_dstate_reset(d);
     if (op != OP_BIND_UBO && op != OP_BIND_UBO_SMALL) { d->bind_gen++; }
@@ -118,16 +119,65 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
         case 5: memcpy(&d->ds, b->bytes, sizeof d->ds); break;
         }
         break; }
-    case OP_BIND_VATTR: { const p_bind_vattr *b = a; d->s_vfmt = vka_stamp();
+    case OP_BIND_VATTR: { const p_bind_vattr *b = a;
         // The bind replaces the attribute state, as the Metal backend does (S.nattr = b->n): shader inputs past its count read the zero buffer (vin_build).
         // Merging kept the attributes past the count from earlier binds, so such an input read another mesh's format and offset from this mesh's stream.
-        if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {   // PEANUTS: bounded draw ranges
-            if (g_vattr_clear) { memset(d->attr, 0, sizeof d->attr); d->nattr = 0; }
-            memcpy(&d->attr[b->first], b->st, 4 * (size_t)b->n); if (b->first + b->n > d->nattr) d->nattr = b->first + b->n;
+        if (vin_stamp_guard_on()) {
+            if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {   // PEANUTS: bounded draw ranges
+                va_st cand[16];
+                int new_n;
+                if (g_vattr_clear) {
+                    memset(cand, 0, sizeof cand);
+                    new_n = b->first + b->n;
+                } else {
+                    memcpy(cand, d->attr, sizeof cand);
+                    new_n = (b->first + b->n > d->nattr) ? (b->first + b->n) : d->nattr;
+                }
+                if (b->n) memcpy(&cand[b->first], b->st, 4 * (size_t)b->n);
+                if (new_n != d->nattr || memcmp(d->attr, cand, sizeof cand) != 0) {
+                    memcpy(d->attr, cand, sizeof cand);
+                    d->nattr = new_n;
+                    d->s_vfmt = vka_stamp();
+                }
+            }
+        } else {
+            d->s_vfmt = vka_stamp();
+            if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {   // PEANUTS: bounded draw ranges
+                if (g_vattr_clear) { memset(d->attr, 0, sizeof d->attr); d->nattr = 0; }
+                memcpy(&d->attr[b->first], b->st, 4 * (size_t)b->n); if (b->first + b->n > d->nattr) d->nattr = b->first + b->n;
+            }
         }
         break; }
-    case OP_BIND_VSTREAM: { const p_bind_vstream *b = a; d->s_vfmt = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) { memcpy(&d->stream[b->first], b->st, 8 * (size_t)b->n); if (b->first + b->n > d->nstream) d->nstream = b->first + b->n; } break; }   // PEANUTS: bounded draw ranges
-    case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp); d->s_vbuf = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) memcpy(&d->vbuf[b->first], b->r, sizeof *b->r * (size_t)b->n); break; }
+    case OP_BIND_VSTREAM: { const p_bind_vstream *b = a;
+        if (vin_stamp_guard_on()) {
+            if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {   // PEANUTS: bounded draw ranges
+                int new_n = (b->first + b->n > d->nstream) ? (b->first + b->n) : d->nstream;
+                size_t nb = 8 * (size_t)b->n;
+                if (new_n != d->nstream || (nb && memcmp(&d->stream[b->first], b->st, nb) != 0)) {
+                    if (nb) memcpy(&d->stream[b->first], b->st, nb);
+                    d->nstream = new_n;
+                    d->s_vfmt = vka_stamp();
+                }
+            }
+        } else {
+            d->s_vfmt = vka_stamp();
+            if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) { memcpy(&d->stream[b->first], b->st, 8 * (size_t)b->n); if (b->first + b->n > d->nstream) d->nstream = b->first + b->n; }
+        }
+        break; }   // PEANUTS: bounded draw ranges
+    case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp);
+        if (vin_stamp_guard_on()) {
+            if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {
+                size_t nb = sizeof *b->r * (size_t)b->n;
+                if (nb && memcmp(&d->vbuf[b->first], b->r, nb) != 0) {
+                    memcpy(&d->vbuf[b->first], b->r, nb);
+                    d->s_vbuf = vka_stamp();
+                }
+            }
+        } else {
+            d->s_vbuf = vka_stamp();
+            if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) memcpy(&d->vbuf[b->first], b->r, sizeof *b->r * (size_t)b->n);
+        }
+        break; }
     case OP_BIND_UBO: case OP_BIND_UBO_SMALL: { p_bind_buf tmp; const p_bind_buf *b = bind_buf_rec(op, a, &tmp); if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) { d->ubo_dirty[b->stage] |= 1u << b->index; d->b.ubo[b->stage][b->index] = (vka_range){b->addr, b->size}; } break; }
     case OP_BIND_SSBO: { const p_bind_buf *b = a; if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) {
         if (drv_stamp_guard_on()) {
@@ -258,7 +308,7 @@ typedef struct {
 static vidx_memo_ent_t g_vidx_memo[VIDX_MEMO_N];
 static int g_vidx_memo_replay = 0;
 static int g_mali_upload_opt_replay = 0;
-static int g_push_dedup_replay = 1, g_push_delta_replay = 0;
+static int g_push_dedup_replay = 1, g_push_delta_replay = 0, g_enc_desc_set_replay = 0;
 // MB-6 G4/G5B: deferred/stage-scoped vka_rp_end() & ub_flush() barrier state (vk-replay thread only)
 int g_rp_bar_narrow_replay;
 static int g_ub_bar_narrow_replay = 0;
@@ -417,6 +467,8 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_prof_all = VKA_ENV("DM_VK_PROF", 0) != 0; g_prof = g_prof_all; g_prof_every = VKA_ENV("DM_VK_PACE_LOG", 5000) > 0 ? VKA_ENV("DM_VK_PACE_PROF", 16) : 0; g_dyn_filter = VKA_ENV("DM_VK_DYN_FILTER", !V.qcom_old); g_pass_keep = VKA_ENV("DM_VK_PASS_KEEP", 1); g_vb_filter = VKA_ENV("DM_VK_VB_FILTER", 1); g_inst_on = VKA_ENV("DM_VK_INSTANCE", 0);   // live: from this submission; PEANUTS(upstream-candidate): !V.qcom_old
     g_vin_skip = VKA_ENV("DM_VK_VIN_SKIP", 1);
     g_vattr_clear = VKA_ENV("DM_VK_VATTR_CLEAR", 1);
+    vka_enc_sync();   // P5-B: guarantee encoder has finished all prior pool accesses before resetting g_dp[g_slot]
+    g_enc_desc_set_replay = V.mali_staging && vka_enc_on() && VKA_ENV("DM_VK_MALI_ENC_DESC_SET", 0) != 0;
     for (int i = 0; i < g_ndp[g_slot]; i++) vk.vkResetDescriptorPool(V.dev, g_dp[g_slot][i], 0);   // the slot's last submission is done (mtl_sub_begin waited for it)
     g_cur_dp[g_slot] = 0;
     vka_pso_save(0);
@@ -426,25 +478,27 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
         for (size_t i = 0; i < sizeof dims; i++) for (int c = 0; c < 3; c++) placeholder(dims[i] | (c == 1 ? DMSH_VK_DIM_SINT : c == 2 ? DMSH_VK_DIM_UINT : 0), 0);
     }
 }
-static VkDescriptorSet set_alloc(VkDescriptorSetLayout l) {
+static VkDescriptorSet set_alloc_slot(unsigned slot, VkDescriptorSetLayout l) {
+    slot %= NSLOT;
     for (;;) {
-        int i = g_cur_dp[g_slot];
-        if (i == g_ndp[g_slot]) {
+        int i = g_cur_dp[slot];
+        if (i == g_ndp[slot]) {
             if (i == MAXPOOLS) { VRED_ONCE("descriptor pools exhausted in one submission"); return VK_NULL_HANDLE; }
             VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 8192}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2048}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8192},
                                          {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 1024}, {VK_DESCRIPTOR_TYPE_SAMPLER, 1024}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1024},
                                          {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 256}, {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 256}};
             VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1024, .poolSizeCount = sizeof ps / sizeof *ps, .pPoolSizes = ps};
-            if (vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dp[g_slot][i])) { VRED_ONCE("descriptor pool not made"); return VK_NULL_HANDLE; }
-            g_ndp[g_slot]++;
+            if (vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_dp[slot][i])) { VRED_ONCE("descriptor pool not made"); return VK_NULL_HANDLE; }
+            g_ndp[slot]++;
         }
-        VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_dp[g_slot][i], .descriptorSetCount = 1, .pSetLayouts = &l};
+        VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_dp[slot][i], .descriptorSetCount = 1, .pSetLayouts = &l};
         VkDescriptorSet s; VkResult r = vk.vkAllocateDescriptorSets(V.dev, &ai, &s);
         if (!r) return s;
         if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) { VRED_ONCE("vkAllocateDescriptorSets %d", r); return VK_NULL_HANDLE; }
-        g_cur_dp[g_slot]++;
+        g_cur_dp[slot]++;
     }
 }
+static VkDescriptorSet set_alloc(VkDescriptorSetLayout l) { return set_alloc_slot(g_slot, l); }
 
 // ---------- The render pass ----------
 static struct {
@@ -2856,11 +2910,13 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
                      else if (ps == 2) vk.vkCmdPushDescriptorSetKHR(g_cb, bp, lay->layout, 0, g_dwn, g_dw); }
     else {
         g_pd[bp == VK_PIPELINE_BIND_POINT_COMPUTE].n = 0;   // set 0 bound as a set: the last push is no longer what the draws see
-        VkDescriptorSet set = set_alloc(lay->set0); if (!set) return 0;
-        for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
         set_no_nulls();
-        if (g_w.n) vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL);
-        vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 0, 1, &set, 0, NULL);
+        if (!(g_enc_desc_set_replay && vka_enc_alloc_update_bind_set(g_cb, g_slot, bp, lay->layout, lay->set0, g_w.n, g_w.w, set_alloc_slot))) {
+            VkDescriptorSet set = set_alloc(lay->set0); if (!set) return 0;
+            for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
+            if (g_w.n) vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL);
+            vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 0, 1, &set, 0, NULL);
+        }
     }
     if (g_prof) g_ps[2] += cntvct() - t2_;
     if (any_pool) vka_tex_pfb_draw();   // (its pool reads are reported: this submission copies the bitmap out, vka_tex.c "Texture pool reads")
@@ -3335,18 +3391,45 @@ static void vin_bind(const vka_dstate *d) {
 // come or gone (vka_mem_gen: the address lookups), into a command buffer that holds what the last vin_bind bound (VB.valid, no pipeline bind since: vin_stale), sets and
 // binds nothing (every slot equal to the bound one, DM_VK_VB_FILTER), so it is not run (VBC). Any other vin_bind (an instanced run's) forgets VBC
 static uint64_t g_vin_kept, g_vin_built, g_vb_kept, g_vb_bound;
-static struct { int valid; const vka_shader *vs; uint64_t s_vfmt; uint32_t vin_u, vin_s; } VC;
-static struct { int valid; uint32_t ser; uint64_t s_vbuf; vka_gmem_gen_t mg; } VBC;   // PEANUTS: segment + sparse pair gen
+static struct { int valid; const vka_shader *vs; uint32_t vin_mask; uint64_t vin_types; uint64_t s_vfmt; uint32_t vin_u, vin_s; } VC;
+static struct { int valid; uint32_t ser; uint64_t s_vbuf; vka_gmem_gen_t mg; uint64_t sub, gw_ep; uint32_t iv_gen, ub_seq; } VBC;   // PEANUTS: segment + sparse pair gen (+ Mali staging sync epoch/gen)
 static void vin_build_kept(const vka_dstate *d, const vka_shader *vs, vka_gkey *k) {
-    if (g_vin_skip && V.vin_dyn && VC.valid && VC.vs == vs && VC.s_vfmt == d->s_vfmt) { k->vin_u = VC.vin_u; k->vin_s = VC.vin_s; g_vin_kept++; return; }
+    int vs_match = vin_stamp_guard_on()
+        ? (VC.vin_mask == vs->e->vin_mask && VC.vin_types == vs->e->vin_types)
+        : (VC.vs == vs);
+    if (g_vin_skip && V.vin_dyn && VC.valid && vs_match && VC.s_vfmt == d->s_vfmt) { k->vin_u = VC.vin_u; k->vin_s = VC.vin_s; g_vin_kept++; return; }
     vin_build(d, vs, k); g_vin_built++;
-    VC.valid = 1; VC.vs = vs; VC.s_vfmt = d->s_vfmt; VC.vin_u = k->vin_u; VC.vin_s = k->vin_s;
+    VC.valid = 1; VC.vs = vs; VC.vin_mask = vs->e->vin_mask; VC.vin_types = vs->e->vin_types; VC.s_vfmt = d->s_vfmt; VC.vin_u = k->vin_u; VC.vin_s = k->vin_s;
 }
 static void vin_bind_kept(const vka_dstate *d) {
     vka_gmem_gen_t mg = vka_gmem_gen();   // PEANUTS: segment + sparse pair gen
-    if (g_vin_skip && V.vin_dyn && g_vb_filter && VB.valid && !VB.vin_stale && VBC.valid && VBC.ser == g_vi_ser && VBC.s_vbuf == d->s_vbuf && vka_gmem_gen_eq(VBC.mg, mg)) { g_vb_kept++; return; }   // PEANUTS
+    uint64_t gw_ep = 0; uint32_t iv_gen = 0, ub_seq = 0;
+    int mali_sync_ok = 1;
+    if (V.mali_staging) {
+        gw_ep = vka_tex_gw_epoch();
+        iv_gen = vka_mali_iv_gen();
+        ub_seq = UB.q.seq;
+        mali_sync_ok = VBC.sub == g_sw_sub && VBC.gw_ep == gw_ep && VBC.iv_gen == iv_gen && VBC.ub_seq == ub_seq;
+    }
+    int guard = vin_stamp_guard_on();
+    if (g_vin_skip && V.vin_dyn && g_vb_filter && VB.valid && VBC.valid &&
+        VBC.ser == g_vi_ser && VBC.s_vbuf == d->s_vbuf && vka_gmem_gen_eq(VBC.mg, mg) && mali_sync_ok) {
+        if (!VB.vin_stale) { g_vb_kept++; return; }
+        if (guard) {
+            /* P5-A: pipeline bind set VB.vin_stale solely for vkCmdSetVertexInputEXT hardening;
+             * vertex buffer bindings and sync state are unchanged, so re-emit VI only. */
+            vk.vkCmdSetVertexInputEXT(g_cb, VI.nb, VI.b, VI.na, VI.a);
+            VB.vnb = VI.nb; VB.vna = VI.na;
+            memcpy(VB.vb, VI.b, VI.nb * sizeof *VI.b);
+            memcpy(VB.va, VI.a, VI.na * sizeof *VI.a);
+            VB.vin_stale = 0;
+            g_vb_kept++;
+            return;
+        }
+    }
     vin_bind(d); g_vb_bound++;
     VBC.valid = 1; VBC.ser = g_vi_ser; VBC.s_vbuf = d->s_vbuf; VBC.mg = mg;
+    VBC.sub = g_sw_sub; VBC.gw_ep = gw_ep; VBC.iv_gen = iv_gen; VBC.ub_seq = ub_seq;
 }
 
 // The guest indices of an indexed draw as 32-bit values (the CPU's view): for primitives Vulkan has no topology for and 8-bit indices on a device without them

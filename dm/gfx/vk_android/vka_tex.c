@@ -2992,6 +2992,11 @@ static void img_evict_locked(vka_img *im) {
 // used first, never one used in this frame or the last, and never one of the working set (the scene's own images, which evicting only makes the next frames upload again); a working
 // set larger than the limit stays (logged), as uploading it again every frame costs far more than the memory
 static uint64_t g_img_lim, g_lim_frame, g_prune_dry, g_img_ws;   // g_img_ws: the working set at the last limit update (vktl_in ws_bytes)
+// P5-RAM (DM_VK_MALI_MEM_PRUNE=0/1): proactive cold-image pruning above VKPG_MEM_FREE_MB (2048 MiB) on Mali without VK_EXT_memory_budget
+enum { MALI_PRUNE_MIN_AGE = 600, MALI_PRUNE_RESERVE_MB = 2304, MALI_PRUNE_DEFAULT_MS = 2 };
+static uint64_t g_mali_soft_lim, g_mali_pro_dry, g_mali_last_avail, g_mali_pro_evict_n, g_mali_pro_evict_b;
+static inline int mali_mem_prune_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_MEM_PRUNE", 0) != 0; }
+static int pfb_is_active(void);
 static vktl_psi g_psi;   // the pressure policy across updates (vktl_psi_update: hysteresis, so a spike does not flap the limit)
 static uint64_t meminfo_kb(const char *buf, const char *key) { const char *p = strstr(buf, key); return p ? strtoull(p + strlen(key), NULL, 10) : 0; }
 // /proc/pressure/memory: the share of the last 10 s that some (full: every) task stalled on memory, in percent (-1 = not known). Android's lmkd decides by these, not by MemAvailable
@@ -3102,6 +3107,19 @@ static void img_limit_update(uint64_t cur_frame) {   // caller holds g_tmu
     // The profile's low-RAM ceiling (low_ram_img_cache_max_mb, vka_lowram.h): on top of the measured limit, which still acts below it; DM_VK_IMG_LIMIT_MB replaces both
     uint64_t measured = lim, ceil_mb = env <= 0 && DM_GAME_LOW_RAM_IMG_CACHE_MAX_MB && vka_low_ram() ? DM_GAME_LOW_RAM_IMG_CACHE_MAX_MB : 0;
     lim = vklr_ceiling(lim, ceil_mb << 20);
+    g_mali_last_avail = in.mem_avail;
+    if (mali_mem_prune_on() && env <= 0 && !V.mem_budget && in.mem_total >= (8ull << 30) && in.mem_avail) {
+        const uint64_t pro_resv = (uint64_t)MALI_PRUNE_RESERVE_MB * VKTL_MIB;
+        uint64_t pro_floor = in.ws_bytes * 2u;
+        if (pro_floor < VKTL_FLOOR) pro_floor = VKTL_FLOOR;
+        uint64_t pro_lim = in.mem_avail >= pro_resv
+            ? imgs + (in.mem_avail - pro_resv)
+            : vktl_sub(imgs, pro_resv - in.mem_avail);
+        if (pro_lim < pro_floor) pro_lim = pro_floor;
+        g_mali_soft_lim = pro_lim < lim ? pro_lim : 0;
+    } else {
+        g_mali_soft_lim = 0;
+    }
     // The state vktl_pressure_limit gives RAM back in, and so the one vktl_evictable may take a GPU-written image in: the policy's own shrink mark, not a literal. With the
     // pressure term off there is no such state, so the gate stays shut, as the build before this rule had it
     g_psi_shrink = env <= 0 && cfg.psi == 1 && pressed && in.psi_some10 >= cfg.shrink;
@@ -3138,11 +3156,22 @@ static void vka_tex_prune_locked(void) {
     // DM_VK_PRUNE_MS=<ms> (0, the default: all at once): the most replay-thread time a frame gives to evictions. A prune takes the cache from its limit down a sixteenth,
     // about 900 images in Mario Kart World at a 2300 MiB limit, and that took 0.8-1.2 s in one frame on Turnip (Adreno 740; each race lap met one). With a budget the
     // evictions go on in the next frames (g_prune_more) until the target is reached; the cache is over its limit by what was made meanwhile
-    static uint64_t prune_frame, prune_ns; static int g_prune_more;
-    uint64_t budget_ns = (uint64_t)VKA_ENV("DM_VK_PRUNE_MS", 0) * 1000000ull, t_prune = 0;
-    if (!budget_ns) g_prune_more = 0;
-    if (!vktl_prune_due(total_bytes, limit_bytes, vktl_target(limit_bytes, g_img_ws, &cfg, pressed), g_prune_more)) { g_prune_more = 0; return; }
-    if (g_prune_dry == cur_frame) return;   // (dry: this frame had nothing to evict; a miss after it finds nothing new)
+    static uint64_t prune_frame, prune_ns; static int g_prune_more, g_pro_more;
+    int env_prune_ms = VKA_ENV("DM_VK_PRUNE_MS", -1);
+    uint64_t emerg_target = vktl_target(limit_bytes, g_img_ws, &cfg, pressed);
+    int emerg_due = vktl_prune_due(total_bytes, limit_bytes, emerg_target, g_prune_more);
+    uint64_t pro_floor = g_img_ws * 2u; if (pro_floor < VKTL_FLOOR) pro_floor = VKTL_FLOOR;
+    uint64_t pro_target = g_mali_soft_lim > pro_floor ? g_mali_soft_lim : pro_floor;
+    int pro_on = mali_mem_prune_on() && g_mali_soft_lim && !g_img_pinned;
+    int pro_due = !emerg_due && pro_on && total_bytes > pro_target;
+    if (!emerg_due) g_prune_more = 0;
+    if (!pro_due) g_pro_more = 0;
+    if (!emerg_due && !pro_due) return;
+    int proactive = !emerg_due && pro_due;
+    uint64_t budget_ms = env_prune_ms >= 0 ? (uint64_t)env_prune_ms : (proactive ? (uint64_t)MALI_PRUNE_DEFAULT_MS : 0ull);
+    uint64_t budget_ns = budget_ms * 1000000ull, t_prune = 0;
+    if (!budget_ns) { if (proactive) g_pro_more = 0; else g_prune_more = 0; }
+    if (proactive ? (cur_frame < g_mali_pro_dry) : (g_prune_dry == cur_frame)) return;   // (dry: nothing to evict; proactive backs off 60 frames)
     if (budget_ns) {
         if (prune_frame != cur_frame) { prune_frame = cur_frame; prune_ns = 0; }
         if (prune_ns >= budget_ns) return;
@@ -3155,7 +3184,8 @@ static void vka_tex_prune_locked(void) {
     // so its last_frame does not move: evicting it rewrote its slot (redirty_ids), write_tex made it again at the next submission, and the cache evicted and
     // remade thousands of images a second (Turnip under 1 fps, a crash in Qualcomm's driver). An image a live pool slot names is in use: it stays, and a working
     // set over the limit is kept (logged below). Only with DM_VK_EAGER_TEX=1 (default 0): without it no image is made for a slot alone, so nothing to keep
-    int pool_keep = VKA_ENV("DM_VK_EAGER_TEX", 0), npool = 0;
+    // P5-RAM: during proactive pruning without active pool-read feedback (pfb), also keep live pool-slot images so unverified bindless textures are never evicted.
+    int pool_keep = VKA_ENV("DM_VK_EAGER_TEX", 0) || (proactive && !pfb_is_active()), npool = 0;
     if (pool_keep)
         for (int id = 0; id < g_ntreg; id++) {   // PEANUTS(upstream-candidate)
             const treg_ent *te = treg_at(id);
@@ -3168,19 +3198,21 @@ static void vka_tex_prune_locked(void) {
     // a GPU-only image is protected for 120 frames, so the oldest candidate can be one the scene used 3 frames ago (and g_img_ws is up to 60 frames stale). With the pressure
     // term off (DM_VK_IMG_PSI=0) there is none of that: the cache is the build before this rule. A pinned limit replaces the rule, and this guard with it
     int pinned = g_img_pinned > 0;
+    int allow_gpu = proactive ? 0 : g_psi_shrink;
     for (int i = 0; i < g_nlive; i++) {
         vka_img *im = g_live[i];
         if (pool_keep && im->pool_frame == cur_frame) continue;
         if (im->nkids) continue;   // (a level child's parent: its children see its image)
         if (vktl_skip_ws(&cfg, pinned, cur_frame, im->last_frame)) continue;
+        if (proactive && (im->gpu_owned || im->is_video || !im->last_frame || cur_frame <= im->last_frame || cur_frame - im->last_frame < (uint64_t)MALI_PRUNE_MIN_AGE)) continue;
         // PEANUTS(upstream-candidate): + rw_pend + cpu_dirty: a texture the game only writes (WriteTexels, no draw for two frames) has region writes or a whole redo upload queued
         // that hold/need the image; evicted, it was freed at once and the next prepare copied into, and released, whatever had taken its memory since (vka.h rw_pend; found after DM_RES_SCALE's first device run)
-        if (vktl_evictable(cur_frame, im->last_frame, im->holds + (int)im->rw_pend + im->cpu_dirty, im->gpu_owned, im->is_video && video, im->last_fence && done_fence < im->last_fence, g_psi_shrink))
+        if (vktl_evictable(cur_frame, im->last_frame, im->holds + (int)im->rw_pend + im->cpu_dirty, im->gpu_owned, im->is_video && video, im->last_fence && done_fence < im->last_fence, allow_gpu))
             c[nc++] = (prune_ent){im, im->last_frame, im->gpu_owned != 0};
         else if (im->gpu_owned) { gpu_kept += im->bytes; ngpu_kept++; }
     }
     qsort(c, (size_t)nc, sizeof *c, prune_cmp);
-    uint64_t target = vktl_target(limit_bytes, g_img_ws, &cfg, pressed), bytes_freed = 0; int pruned = 0;
+    uint64_t target = proactive ? pro_target : emerg_target, bytes_freed = 0; int pruned = 0;
     // An eviction is whole images, so one of them can cross what the target respects: refused when what would be left is under what the policy keeps. A zero-shared image
     // (im->bytes 0, its bytes the shared allocation's, counted once in total_bytes and released with the last image of its create info) is not predicted here: it is never
     // in the working set either (that exclusion ran above), and the working set is what this guard protects. The prerequisite is vktl_sub's: a lone image is the whole cache
@@ -3188,7 +3220,11 @@ static void vka_tex_prune_locked(void) {
     int cut = 0;
     for (int k = 0; k < nc && total_bytes > target; k++) {
         if (budget_ns && vktl_budget_spent(budget_ns, k, prune_ns + (now_ns() - t_prune))) { cut = 1; break; }
-        if (vktl_guard_ws(&cfg, pinned, total_bytes, (uint64_t)c[k].im->bytes, g_img_ws)) continue;
+        if (proactive) {
+            if (vktl_sub(total_bytes, (uint64_t)c[k].im->bytes) < pro_floor) continue;
+        } else {
+            if (vktl_guard_ws(&cfg, pinned, total_bytes, (uint64_t)c[k].im->bytes, g_img_ws)) continue;
+        }
         uint64_t before = g_img_bytes + vka_imem_zbytes();
         if (c[k].gpu) {   // (only under hard memory pressure: the image comes back empty, so say so)
             static _Atomic int ng;
@@ -3199,8 +3235,22 @@ static void vka_tex_prune_locked(void) {
         uint64_t after = g_img_bytes + vka_imem_zbytes(), b = before > after ? before - after : 0;
         pruned++; bytes_freed += b; total_bytes = after; last_age = cur_frame - c[k].last;   // (skipped candidates break the array's order: not c[pruned - 1])
     }
-    if (budget_ns) { prune_ns += now_ns() - t_prune; g_prune_more = cut; }
+    if (budget_ns) { prune_ns += now_ns() - t_prune; if (proactive) g_pro_more = cut; else g_prune_more = cut; }
     g_img_evict_n += (uint64_t)pruned; g_img_evict_b += bytes_freed;
+    if (proactive) {
+        if (pruned) {
+            g_mali_pro_evict_n += (uint64_t)pruned; g_mali_pro_evict_b += bytes_freed;
+            static _Atomic int npro; static int pro_was_cut;
+            int quiet = pro_was_cut; pro_was_cut = cut;
+            if (!quiet && atomic_fetch_add(&npro, 1) < 64)
+                VLOG("P5-RAM proactive prune: evicted %d cold images (>=%df, age %lluf, %.1f MiB freed, cum %.1f MiB; %d live %.1f MiB, target %.0f MiB, ws %.0f MiB, MemAvailable %.0f MiB)%s",
+                     pruned, MALI_PRUNE_MIN_AGE, (unsigned long long)last_age, bytes_freed / 1048576.0, g_mali_pro_evict_b / 1048576.0,
+                     g_nlive, total_bytes / 1048576.0, target / 1048576.0, g_img_ws / 1048576.0, g_mali_last_avail / 1048576.0,
+                     cut ? " [budget cut]" : "");
+        }
+        if (total_bytes > pro_target && !cut) g_mali_pro_dry = cur_frame + 60;
+        return;
+    }
     if (pruned) {
         static _Atomic int n; static int was_cut;   // (a prune spread over frames is one line, its first)
         int quiet = was_cut; was_cut = cut;
@@ -4520,6 +4570,7 @@ static VkImageView g_null_view;
 // seedds and 2026 EddizEge), which needs a library built with it; here no library change
 enum { PFB_BYTES = 1 << 17, PFB_RING = 8, PFB_WANT = 1, PFB_NULL = 2, PFB_MADE = 4 };
 static _Atomic int g_pfb = -1;   // -1 not decided; 0 off; 1 on (the bitmap and the ring made)
+static int pfb_is_active(void) { return atomic_load_explicit(&g_pfb, memory_order_relaxed) > 0; }
 static vka_span g_pfb_map, g_pfb_ring;
 static VkDescriptorSetLayout g_pfb_dsl; static VkDescriptorPool g_pfb_dpool; static VkDescriptorSet g_pfb_set;   // the bitmap's set (made in bindless_init)
 static struct { uint64_t fence; uint32_t n; int busy; } g_pfb_r[PFB_RING];   // (under g_tmu)

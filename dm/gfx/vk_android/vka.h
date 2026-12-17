@@ -814,6 +814,10 @@ void vka_enc_stop(void);                    // before vkEndCommandBuffer / a sub
 void vka_enc_sync(void);                    // every deferred call made (a direct call that must land in order follows)
 int vka_enc_on(void);
 int vka_enc_call(void (*fn)(const void *), const void *arg, size_t n);   // fn on the encoder thread in order (1), or 0: encoder off
+int vka_enc_alloc_update_bind_set(VkCommandBuffer cb, unsigned slot, VkPipelineBindPoint bp,
+                                  VkPipelineLayout layout, VkDescriptorSetLayout dsl,
+                                  uint32_t n, const VkWriteDescriptorSet *w,
+                                  VkDescriptorSet (*alloc_fn)(unsigned, VkDescriptorSetLayout));   // P5-B: fused set alloc+update+bind on encoder thread (1), or 0: fallback direct
 void vka_enc_switch(VkCommandBuffer cb);    // recording goes on in cb (queued reset / begin)
 void vka_enc_stats(char *b, size_t n, double frames);   // the replay statistics' line (empty when unused)
 int vka_nan_split(vka_img *const *ims, int n);

@@ -52,15 +52,17 @@ final class RecommendedProfiles {
     private static final Map<String, ProfileDef> PROFILES = new HashMap<>();
     static {
         PROFILES.put("0100C49025D3E000", new ProfileDef("0100C49025D3E000", 1,
-                "Validated Gate A reference for native 60 FPS gameplay (ZeroFG/resolution/FPS cap left to your choice)."));
+                "Validated Mali-G925 60 FPS settings (FG, res & FPS stay yours)."));
         PROFILES.put("01007EF00011E000", new ProfileDef("01007EF00011E000", 1,
-                "Validated Gate B Hyrule/Eclipse configuration."));
+                "Validated Mali-G925 settings (Hyrule/Eclipse)."));
         PROFILES.put("010075101EF84000", new ProfileDef("010075101EF84000", 1,
-                "Validated Gate C Eclipse configuration."));
+                "Validated Mali-G925 settings (Eclipse)."));
         PROFILES.put("0100AD80208A8000", new ProfileDef("0100AD80208A8000", 1,
-                "Validated Gate D3 configuration (tested with ZeroFG x2; FG itself is left to your choice)."));
-        PROFILES.put("0100F7E00C70E000", new ProfileDef("0100F7E00C70E000", 1,
-                "Validated Dynamic Rendering configuration on Mali-G925."));
+                "Validated Mali-G925 settings (FG stays yours)."));
+        PROFILES.put("0100F7E00C70E000", new ProfileDef("0100F7E00C70E000", 2,
+                "Validated Mali-G925 settings (res & FPS cap stay yours)."));
+        PROFILES.put("010035F022078000", new ProfileDef("010035F022078000", 1,
+                "Validated Mali-G925 settings (res & FPS cap stay yours)."));
     }
 
     private static final Set<String> PROMPTED_THIS_SESSION = new HashSet<>();
@@ -75,32 +77,45 @@ final class RecommendedProfiles {
         List<Entry> out = new ArrayList<>();
         switch (def.titleId) {
             case "0100C49025D3E000": // FC27
-                out.add(tbufGw(c, titleId, false, "Prevents Mali texel-buffer read-in-place flicker (H2B/Gate A)."));
-                out.add(clipEmu(c, titleId, false, "Not needed for FC27; keeps ClipDistance lowering inactive."));
-                out.add(classicRp(c, titleId, true, "Validated render pass mode on Mali-G925."));
-                out.add(bcnDecoder(c, titleId, Prefs.BCN_DECODE_GPU, "Offloads BCn texture decoding to GPU compute."));
-                out.add(bcnAlias(c, titleId, true, "Reuses compatible texture memory cleanly."));
-                out.add(astc(c, titleId, true, "Reduces texture VRAM usage (~50% lower image footprint)."));
+                out.add(tbufGw(c, titleId, false, "Prevents texel-buffer flicker."));
+                out.add(clipEmu(c, titleId, false, "Not needed."));
+                out.add(classicRp(c, titleId, true, "Validated render pass mode."));
+                out.add(bcnDecoder(c, titleId, Prefs.BCN_DECODE_GPU, "Offloads BCn decode to GPU."));
+                out.add(bcnAlias(c, titleId, true, "Reuses BCn memory cleanly."));
+                out.add(astc(c, titleId, true, "Lowers texture VRAM usage."));
                 break;
             case "01007EF00011E000": // BOTW
-                out.add(passDupNull(c, titleId, true, "Fixes G-buffer duplicate color attachments (restores character/terrain textures)."));
-                out.add(tbufGw(c, titleId, false, "Keeps texel-buffer readback safe on Mali."));
-                out.add(clipEmu(c, titleId, false, "Not needed for BOTW."));
-                out.add(classicRp(c, titleId, true, "Avoids Dynamic Rendering NaN/exposure flicker on Mali (M11D)."));
+                out.add(passDupNull(c, titleId, true, "Fixes G-buffer duplicate targets."));
+                out.add(tbufGw(c, titleId, false, "Safe texel-buffer readback."));
+                out.add(clipEmu(c, titleId, false, "Not needed."));
+                out.add(classicRp(c, titleId, true, "Avoids Dynamic Rendering flicker."));
                 break;
             case "010075101EF84000": // Stray
-                out.add(tbufGw(c, titleId, false, "Eliminates Stray lighting flicker on Mali (H2B/Gate C)."));
-                out.add(clipEmu(c, titleId, false, "Not needed for Stray."));
-                out.add(classicRp(c, titleId, true, "Validated render pass mode on Mali-G925."));
-                out.add(astc(c, titleId, true, "Reduces texture memory usage (validated in Gate C)."));
+                out.add(tbufGw(c, titleId, false, "Prevents lighting flicker."));
+                out.add(clipEmu(c, titleId, false, "Not needed."));
+                out.add(classicRp(c, titleId, true, "Validated render pass mode."));
+                out.add(astc(c, titleId, true, "Lowers texture VRAM usage."));
                 break;
             case "0100AD80208A8000": // Demon Slayer 2
-                out.add(clipEmu(c, titleId, true, "Required on Mali stock drivers to prevent ClipDistance shader crash."));
-                out.add(tbufGw(c, titleId, true, "Eliminates white-screen flickering in Demon Slayer 2 (Gate D3)."));
-                out.add(classicRp(c, titleId, true, "Validated render pass mode for Demon Slayer 2."));
+                out.add(clipEmu(c, titleId, true, "Prevents ClipDistance crash."));
+                out.add(tbufGw(c, titleId, true, "Fixes white-screen flicker."));
+                out.add(classicRp(c, titleId, true, "Validated render pass mode."));
                 break;
             case "0100F7E00C70E000": // Hogwarts Legacy
-                out.add(classicRpDynamic(c, titleId, "Dynamic Rendering improves Hogwarts Legacy compatibility."));
+                out.add(classicRpDynamic(c, titleId, "Avoids Classic RP crash."));
+                out.add(tbufGw(c, titleId, true, "Fixes coat/skin/urn corruption."));
+                out.add(envBool(c, titleId, "DM_VK_DISPATCH_ORDER", "Dispatch Order", true, "Fixes cloth/flag/Fig tearing."));
+                out.add(envBool(c, titleId, "DM_VK_MALI_TBUF_GPU_SYNC", "Texel Buffer GPU Sync", true, "Faster recording (3.6-4.7 ms)."));
+                out.add(bcnDecoder(c, titleId, Prefs.BCN_DECODE_AUTO, "Clean Auto BCn baseline."));
+                out.add(bcnAlias(c, titleId, true, "Ordered GPU BCn alias sync."));
+                out.add(clipEmu(c, titleId, false, "Not needed."));
+                break;
+            case "010035F022078000": // DRAGON BALL: Sparking! ZERO
+                out.add(tbufGw(c, titleId, true, "Fixes black slab and skin."));
+                out.add(bcnDecoder(c, titleId, Prefs.BCN_DECODE_GPU, "Avoids RVT CPU readback stalls."));
+                out.add(bcnAlias(c, titleId, true, "Ordered GPU RVT alias sync."));
+                out.add(classicRp(c, titleId, true, "Validated render pass mode."));
+                out.add(clipEmu(c, titleId, false, "Not needed."));
                 break;
         }
         return out;
@@ -161,6 +176,17 @@ final class RecommendedProfiles {
                 () -> Prefs.texOutput(c, id, want ? Prefs.TEX_OUTPUT_ASTC4X4 : Prefs.TEX_OUTPUT_UNCOMPRESSED));
     }
 
+    private static Entry envBool(Context c, String id, String envKey, String label, boolean want, String reason) {
+        String ovr = Prefs.envLineValue(c, id, envKey);
+        boolean cur = ovr != null && ("1".equals(ovr) || "true".equalsIgnoreCase(ovr));
+        return new Entry(label, want ? "ON" : "OFF", cur ? "ON" : "OFF", reason, cur == want, () -> {
+            Prefs.clearEnvKey(c, id, envKey);
+            String ge = Prefs.gameEnv(c, id);
+            String line = envKey + "=" + (want ? "1" : "0");
+            Prefs.gameEnv(c, id, ge.isEmpty() ? line : ge + "\n" + line);
+        });
+    }
+
     private static String prefKey(String id) {
         return "rec_profile_ver@" + id.toUpperCase(java.util.Locale.ROOT);
     }
@@ -189,21 +215,24 @@ final class RecommendedProfiles {
         List<Entry> entries = evaluate(a, def.titleId);
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(Ui.dp(a, 18), Ui.dp(a, 10), Ui.dp(a, 18), Ui.dp(a, 6));
-        box.addView(Ui.small(a, def.summary));
+        box.setPadding(Ui.dp(a, 16), Ui.dp(a, 6), Ui.dp(a, 16), Ui.dp(a, 4));
+        TextView intro = Ui.small(a, def.summary);
+        intro.setPadding(0, 0, 0, Ui.dp(a, 4));
+        box.addView(intro);
 
         for (Entry e : entries) {
-            TextView row = Ui.body(a, "• " + e.label + ": " + e.recommendedText
-                    + (e.matches ? " (matches current)" : " (current: " + e.currentText + ")")
-                    + "\n  " + e.reason);
-            row.setTextSize(13);
-            row.setPadding(0, Ui.dp(a, 6), 0, 0);
+            String line = "• " + e.label + ": " + e.recommendedText
+                    + (e.matches ? " (matches current)" : " (current: " + e.currentText + ")");
+            if (!e.matches && e.reason != null && !e.reason.isEmpty()) line += "\n  " + e.reason;
+            TextView row = Ui.body(a, line);
+            row.setTextSize(12);
+            row.setPadding(0, Ui.dp(a, 3), 0, 0);
             box.addView(row);
         }
 
         CheckBox remember = new CheckBox(a);
         remember.setText("Remember my choice for this game");
-        remember.setPadding(0, Ui.dp(a, 10), 0, 0);
+        remember.setPadding(0, Ui.dp(a, 6), 0, 0);
         box.addView(remember);
 
         ScrollView scroll = new ScrollView(a);

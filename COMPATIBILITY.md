@@ -4,7 +4,7 @@ This catalog lists all **153 Switch 1 game profiles** included in **MaliPeanutGP
 
 > **Important**:
 > - **153 profiles != 153 tested games.** Only **5 titles** have verified test evidence on **Xiaomi 15T Pro** (Mali-G925 `r49p1`); the remaining **148 titles** are **Untested**.
-> - For detailed test conditions, FPS, power consumption, and required settings for the 5 tested titles, see **[GAME_COMPATIBILITY.md](GAME_COMPATIBILITY.md)**.
+> - For detailed test conditions, FPS, power consumption, and required settings for the tested titles, see **[docs/GAME_COMPATIBILITY.md](docs/GAME_COMPATIBILITY.md)**.
 
 ## Summary
 

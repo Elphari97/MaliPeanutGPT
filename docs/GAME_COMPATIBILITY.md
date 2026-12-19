@@ -12,7 +12,7 @@ All validated compatibility results below were physically tested on:
 
 > **Important**:
 > - Results on Xiaomi 15T Pro (Mali-G925 `r49p1`) do **not** guarantee identical behavior on other Mali GPU generations (`G57`, `G68`, `G78`, `G610`, `G710`, `G715`, `G720`) or custom PanVK drivers.
-> - The presence of **153 game profiles** in [COMPATIBILITY.md](COMPATIBILITY.md) does **not** mean all 153 titles are playable. Only **5 titles** have verified test evidence; the remaining **148 titles** are **Untested**.
+> - The presence of **153 game profiles** in [COMPATIBILITY.md](../COMPATIBILITY.md) does **not** mean all 153 titles are playable. Only **5 titles** have verified test evidence; the remaining **148 titles** are **Untested**.
 > - Historical reference measurements are observed values from controlled validation gates (`IC-G19` / `Guardian`), not guaranteed performance.
 
 ---
@@ -42,10 +42,10 @@ All validated compatibility results below were physically tested on:
 | **Pokémon Legends: Arceus** | `01001F5010DFA000` | **Untested** | — | — | — | — | No validated MaliPeanutGPT run logs on current build | — | — |
 | **Pokémon Brilliant Diamond / Shining Pearl** | `0100000011D90000` / `010018E011D92000` | **Untested** | — | — | — | — | No validated MaliPeanutGPT run logs on current build | — | — |
 | **Pokémon Sword / Shield** | `0100ABF008968000` / `01008DB008C2C000` | **Untested** | — | — | — | — | No validated MaliPeanutGPT run logs on current build | — | — |
-| **Other 143 Catalog Titles** | See [COMPATIBILITY.md](COMPATIBILITY.md) | **Untested** | — | — | — | — | Community reports welcome via [GitHub Issue Templates](.github/ISSUE_TEMPLATE/) | — | — |
+| **Other 143 Catalog Titles** | See [COMPATIBILITY.md](../COMPATIBILITY.md) | **Untested** | — | — | — | — | Community reports welcome via [GitHub Issue Templates](../.github/ISSUE_TEMPLATE/) | — | — |
 
 ---
 
 ## Copyable Environment Blocks
 
-Use the **Recommended Settings** prompt or **Game Settings › Advanced** UI toggles whenever possible. See [docs/ENVIRONMENT_VARIABLES.md](docs/ENVIRONMENT_VARIABLES.md) for the full ENV reference and precedence rules.
+Use the **Recommended Settings** prompt or **Game Settings › Advanced** UI toggles whenever possible. See [docs/ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md) for the full ENV reference and precedence rules.

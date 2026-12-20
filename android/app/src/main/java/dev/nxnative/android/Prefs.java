@@ -699,6 +699,17 @@ final class Prefs {
         }
         return found;
     }
+    static boolean envBool(Context c, String titleId, String envKey, boolean def) {
+        String v = envLineValue(c, titleId, envKey);
+        if (v != null) return "1".equals(v) || "true".equalsIgnoreCase(v);
+        return def;
+    }
+    static void setEnvBool(Context c, String titleId, String envKey, boolean on) {
+        clearEnvKey(c, titleId, envKey);
+        String ge = gameEnv(c, titleId);
+        String line = envKey + "=" + (on ? "1" : "0");
+        gameEnv(c, titleId, ge.isEmpty() ? line : ge + "\n" + line);
+    }
     private static boolean maliCompatBool(Context c, String titleId, String prefKey, String envKey, boolean def) {
         String k = gameKey(prefKey, titleId);
         if (!of(c).contains(k)) {

@@ -59,7 +59,7 @@ final class RecommendedProfiles {
                 "Validated Mali-G925 settings (Eclipse)."));
         PROFILES.put("0100AD80208A8000", new ProfileDef("0100AD80208A8000", 1,
                 "Validated Mali-G925 settings (FG stays yours)."));
-        PROFILES.put("0100F7E00C70E000", new ProfileDef("0100F7E00C70E000", 2,
+        PROFILES.put("0100F7E00C70E000", new ProfileDef("0100F7E00C70E000", 3,
                 "Validated Mali-G925 settings (res & FPS cap stay yours)."));
         PROFILES.put("010035F022078000", new ProfileDef("010035F022078000", 1,
                 "Validated Mali-G925 settings (res & FPS cap stay yours)."));
@@ -104,7 +104,7 @@ final class RecommendedProfiles {
             case "0100F7E00C70E000": // Hogwarts Legacy
                 out.add(classicRpDynamic(c, titleId, "Avoids Classic RP crash."));
                 out.add(tbufGw(c, titleId, true, "Fixes coat/skin/urn corruption."));
-                out.add(envBool(c, titleId, "DM_VK_DISPATCH_ORDER", "Dispatch Order", true, "Fixes cloth/flag/Fig tearing."));
+                out.add(envBool(c, titleId, "DM_VK_DISPATCH_ORDER", "Dispatch Order", false, "Avoids blue/black flashing."));
                 out.add(envBool(c, titleId, "DM_VK_MALI_TBUF_GPU_SYNC", "Texel Buffer GPU Sync", true, "Faster recording (3.6-4.7 ms)."));
                 out.add(bcnDecoder(c, titleId, Prefs.BCN_DECODE_AUTO, "Clean Auto BCn baseline."));
                 out.add(bcnAlias(c, titleId, true, "Ordered GPU BCn alias sync."));

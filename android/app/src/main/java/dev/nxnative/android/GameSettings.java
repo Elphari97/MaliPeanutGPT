@@ -332,14 +332,6 @@ final class GameSettings {
         controls.add(new Ui.Setting(a, "🎯", "Motion sensitivity", v -> motionSens(a, g, again)).value(Prefs.MOTION_NAMES[Prefs.motionSens(a, id)]).note("How far the phone's gyro turns the aim; from the next start").chevron(a));
         // PEANUTS: the Xbox button labels row is removed (owner 2026-11-26; Prefs.dropXboxSwap)
 
-        if (RecommendedProfiles.of(id) != null) {
-            boolean usingRec = !RecommendedProfiles.hasMismatch(a, id);
-            Ui.Setting recRow = new Ui.Setting(a, "⭐", "Recommended Settings", v -> RecommendedProfiles.showDialog(a, g, again, true))
-                    .value(usingRec ? "Using recommended settings" : "Using your own settings")
-                    .chevron(a);
-            if (usingRec) recRow.value.setTextColor(a.getColor(R.color.bn_leaf));
-            picture.add(recRow);
-        }
         // ---- Advanced: for testers ----
         advanced.add(new Ui.Setting(a, "🧪", "Mali backend profile", v -> maliBackend(a, g, again))
                 .value(Prefs.MALI_BACKENDS[Prefs.maliBackend(a, id)]).chevron(a));
@@ -352,11 +344,23 @@ final class GameSettings {
                 .toggle(a, Prefs.texOutput(a, id) == Prefs.TEX_OUTPUT_ASTC4X4,
                         (b, on) -> { Prefs.texOutput(a, id, on ? Prefs.TEX_OUTPUT_ASTC4X4 : Prefs.TEX_OUTPUT_UNCOMPRESSED); again.run(); })
                 .says("Reduce texture memory usage.", "Reduce texture memory usage."));
-        // GU-B: Mali Compatibility Controls
+        // GU-B / CP3.1: Mali/Vulkan Workaround Toggles (grouped under "Advanced Switches" in GameAreas)
         advanced.add(new Ui.Setting(a, "🔄", "Texel Buffer GPU Writeback", null)
                 .toggle(a, Prefs.tbufGw(a, id), (b, on) -> { Prefs.tbufGw(a, id, on); again.run(); })
                 .says("OFF for FC27, BOTW and Stray. ON for Demon Slayer 2.",
                       "OFF for FC27, BOTW and Stray. ON for Demon Slayer 2."));
+        advanced.add(new Ui.Setting(a, "🔀", "Dispatch Order", null)
+                .toggle(a, Prefs.envBool(a, id, "DM_VK_DISPATCH_ORDER", false), (b, on) -> { Prefs.setEnvBool(a, id, "DM_VK_DISPATCH_ORDER", on); again.run(); })
+                .says("Full barrier after each dispatch (DM_VK_DISPATCH_ORDER=1)",
+                      "Default ordering (OFF avoids Hogwarts blue/black flash)"));
+        advanced.add(new Ui.Setting(a, "🧬", "Texel Buffer Atomic SSBO", null)
+                .toggle(a, Prefs.envBool(a, id, "DM_VK_MALI_TBUF_ATOMIC_SSBO", true), (b, on) -> { Prefs.setEnvBool(a, id, "DM_VK_MALI_TBUF_ATOMIC_SSBO", on); again.run(); })
+                .says("Rewrites R32ui atomic texel buffers to SSBO (default ON on Mali)",
+                      "Native storage texel buffer atomics (restart required)"));
+        advanced.add(new Ui.Setting(a, "⚡", "Texel Buffer GPU Sync", null)
+                .toggle(a, Prefs.envBool(a, id, "DM_VK_MALI_TBUF_GPU_SYNC", false), (b, on) -> { Prefs.setEnvBool(a, id, "DM_VK_MALI_TBUF_GPU_SYNC", on); again.run(); })
+                .says("Direct GPU-to-GPU tgt 10 buffer-texture sync",
+                      "Legacy CPU readback sync"));
         advanced.add(new Ui.Setting(a, "🩹", "G-buffer Recovery", null)
                 .toggle(a, Prefs.maliPassDupNull(a, id), (b, on) -> { Prefs.maliPassDupNull(a, id, on); again.run(); })
                 .says("BOTW needs this ON.", "BOTW needs this ON."));
@@ -364,6 +368,14 @@ final class GameSettings {
                 .toggle(a, Prefs.maliClipEmu(a, id), (b, on) -> { Prefs.maliClipEmu(a, id, on); again.run(); })
                 .says("Required for Demon Slayer 2. Experimental.",
                       "Required for Demon Slayer 2. Experimental."));
+        advanced.add(new Ui.Setting(a, "🧠", "Host Cached Staging", null)
+                .toggle(a, Prefs.envBool(a, id, "DM_VK_MALI_HOST_CACHED", false), (b, on) -> { Prefs.setEnvBool(a, id, "DM_VK_MALI_HOST_CACHED", on); again.run(); })
+                .says("Non-coherent HOST_CACHED shadow buffers (restart required)",
+                      "Default HOST_COHERENT shadow buffers"));
+        advanced.add(new Ui.Setting(a, "🧹", "Proactive Texture Pruning", null)
+                .toggle(a, Prefs.envBool(a, id, "DM_VK_MALI_MEM_PRUNE", false), (b, on) -> { Prefs.setEnvBool(a, id, "DM_VK_MALI_MEM_PRUNE", on); again.run(); })
+                .says("Prunes cold textures on >=8 GiB Mali without mem_budget",
+                      "Upstream reserve limit only"));
         advanced.info = "Feel free to experiment. Restart to apply changes.";
         int fgEng = Prefs.fgEngine(a, id);
         int fgMode = Prefs.fgMode(a, id);

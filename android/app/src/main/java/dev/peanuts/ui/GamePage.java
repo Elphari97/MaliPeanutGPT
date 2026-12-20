@@ -62,6 +62,9 @@ public final class GamePage {
         public Runnable again, close, top, play;
         public boolean edition, built;
         public Boolean recommended;   // null: no recommendation for this device
+        public String recStatus;      // CP3.1: MaliPeanutGPT RecommendedProfiles status subtitle (null if no profile)
+        public boolean recMatched;
+        public Runnable recOpen;
         public LinearLayout performance, saves, storage;   // upstream's page with every section, its Saves and Storage tabs (when their area shows)
         public java.util.function.Consumer<Meta> meta;
         /** The game's build (its Build area and, for a game without a build, the page's yellow button); scanned: a game without a build, not in upstream's
@@ -259,6 +262,7 @@ public final class GamePage {
         } else if (f.missing != null) {
             PUi.add(p, PUi.small(a, f.missing), 12);
         }
+        if (f.recOpen != null) PUi.add(p, recCard(a, f), 8);
         if (got != null && got.shader != null) PUi.add(p, shaderLine(a, got.shader), 10);   // the optional shader update: one line under Play
         cover(a, f, cover, version, publisher, facts);
     }
@@ -376,6 +380,7 @@ public final class GamePage {
             m.setMaxLines(6);
             PUi.add(side, m, 12);
         }
+        if (f.recOpen != null) PUi.add(side, recCard(a, f), 8);
         cover(a, f, cover, version, publisher, facts);
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(PUi.dp(a, PANEL_DP), ViewGroup.LayoutParams.MATCH_PARENT);
         frame.addView(side, at + 1, sp);
@@ -563,6 +568,37 @@ public final class GamePage {
             if (d != null && !d.isVirtual() && (d.getSources() & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) return true;
         }
         return false;
+    }
+
+    // ---- CP3.1: Recommended Settings card directly below Play ----
+
+    private static View recCard(Activity a, Facts f) {
+        LinearLayout t = PUi.row(a);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setMinimumHeight(PUi.dp(a, 52));
+        t.setPadding(PUi.dp(a, 8), PUi.dp(a, 6), PUi.dp(a, 10), PUi.dp(a, 6));
+        t.setBackground(PUi.ripple(a, PUi.round(PUi.col(a, R.color.bn_card), PUi.dp(a, 14), PUi.col(a, R.color.bn_card_stroke), PUi.dp(a, 1))));
+        t.addView(rowTile(a, f.recMatched ? "check" : "quality"), new LinearLayout.LayoutParams(PUi.dp(a, 36), PUi.dp(a, 36)));
+        LinearLayout col = new LinearLayout(a);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(PUi.dp(a, 10), 0, PUi.dp(a, 6), 0);
+        TextView name = PUi.text(a, "Recommended Settings", 14, R.color.bn_text, 600);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(name);
+        String status = f.recStatus != null ? f.recStatus : "Recommended profile available";
+        TextView line = PUi.text(a, status, 12, f.recMatched ? R.color.bn_leaf : R.color.bn_text_2, f.recMatched ? 600 : 400);
+        line.setSingleLine(true);
+        line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        col.addView(line);
+        t.addView(col, PUi.weight());
+        TextView chev = PUi.text(a, "\u203A", 18, R.color.bn_text_2, 400);
+        t.addView(chev, PUi.wrap());
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setContentDescription("Recommended Settings. " + status);
+        t.setOnClickListener(Feel.row(v -> f.recOpen.run()));
+        return t;
     }
 
     // ---- The optional shader update: one line, its words in a sheet ----
